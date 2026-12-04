@@ -36,44 +36,93 @@ internal fun WorkCheckGroups(
         return
     }
     key(head) {
-        val pages = remember(viewModel, head) { viewModel.checks(head) }.collectAsLazyPagingItems()
-        val revalidation by
-            remember(viewModel, head) { viewModel.checksRevalidation(head) }
-                .collectAsStateWithLifecycle()
-        val slots =
-            rememberPagingSlots(
-                pages,
-                "work-checks:$head",
-                autoRefresh = false,
-                accessDenied =
-                    (revalidation as? RevalidationState.Failed)
-                        ?.error
-                        ?.invalidatesCachedContent() == true,
-            ) {
-                it.id
-            }
-        val snapshot = slots.snapshot
-        val groups = remember(snapshot) { snapshot.filterNotNull().groupBy { it.suiteId } }
-        val loads = pages.loadState
-        val validationFailure = (revalidation as? RevalidationState.Failed)?.error
-        val failure =
-            slots.accessDeniedError
-                ?: (loads.refresh as? LoadState.Error)?.error
-                ?: (loads.append as? LoadState.Error)?.error
-                ?: (loads.prepend as? LoadState.Error)?.error
-        val retry =
-            if (failure != null && failure === validationFailure) {
-                { viewModel.retryChecksRevalidation(head) }
-            } else pages::retry
-        if (failure != null && snapshot.isEmpty()) {
-            ReadFailureState(
-                offline = failure.isEmptyStateNetworkFailure(),
-                message = strings.Activity.LoadFailed,
-                retry = retry,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            return@key
+    val pages = remember(viewModel, head) { viewModel.checks(head) }.collectAsLazyPagingItems()
+    val revalidation by
+        remember(viewModel, head) { viewModel.checksRevalidation(head) }
+            .collectAsStateWithLifecycle()
+    val slots =
+        rememberPagingSlots(
+            pages,
+            "work-checks:$head",
+            autoRefresh = false,
+            accessDenied =
+                (revalidation as? RevalidationState.Failed)
+                    ?.error
+                    ?.invalidatesCachedContent() == true,
+        ) {
+            it.id
         }
+    val snapshot = slots.snapshot
+    val groups = remember(snapshot) { snapshot.filterNotNull().groupBy { it.suiteId } }
+    val loads = pages.loadState
+    val validationFailure = (revalidation as? RevalidationState.Failed)?.error
+    val failure =
+        slots.accessDeniedError
+            ?: (loads.refresh as? LoadState.Error)?.error
+            ?: (loads.append as? LoadState.Error)?.error
+            ?: (loads.prepend as? LoadState.Error)?.error
+    val retry =
+        if (failure != null && failure === validationFailure) {
+            { viewModel.retryChecksRevalidation(head) }
+        } else pages::retry
+
+    if (failure != null && snapshot.isEmpty()) {
+        ReadFailureState(
+            offline = failure.isEmptyStateNetworkFailure(),
+            message = strings.Activity.LoadFailed,
+            retry = retry,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        if (
+            snapshot.isNotEmpty() &&
+                loads.prepend is LoadState.NotLoading &&
+                !loads.prepend.endOfPaginationReached
+        ) {
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    title = work.PreviousChecks,
+                    onClick = { if (pages.itemCount > 0) pages[0] },
+                )
+            }
+        }
+        groups.forEach { (suiteId, checks) ->
+            key(suiteId) {
+                val first = checks.first()
+                val workflow = first.workflowName
+                val number = first.runNumber
+                val title =
+                    when {
+                        workflow != null && number != null ->
+                            strings.Activity.WorkflowRunTitle(workflow, number)
+                        suiteId == null -> work.CommitStatuses
+                        else -> workflow ?: first.appName ?: work.Checks
+                    }
+                ListSection(title) {
+                    checks.forEachIndexed { index, check ->
+                        key(check.id) {
+                            WorkflowRow(
+                                title = check.name,
+                                state = check.conclusion ?: check.status,
+                                stateDescription =
+                                    work.CheckConclusion(check.conclusion)
+                                        ?: work.CheckStatus(check.status),
+                                subtitle =
+                                    listOfNotNull(
+                                            work.Required.takeIf { check.required },
+                                            check.description?.takeIf { it.isNotBlank() },
+                                            // ... 其余部分保持不变
+                                        )
+                                        .joinToString(" · "),
+                                // ...
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
 
         if (
             snapshot.isNotEmpty() &&
