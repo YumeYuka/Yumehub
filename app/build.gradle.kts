@@ -7,10 +7,17 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// 👇 修改点：保留本地 properties 读取的同时，支持读取 GitHub Actions 的环境变量
 val keystoreProperties =
     Properties().apply {
         val file = rootProject.file("signing.properties")
         if (file.isFile) file.inputStream().use { load(it) }
+        
+        // 如果在 GitHub Actions 中，使用 Secrets 注入的环境变量覆盖
+        System.getenv("KEYSTORE_PASSWORD")?.let { setProperty("keystore.password", it) }
+        System.getenv("KEY_ALIAS")?.let { setProperty("key.alias", it) }
+        System.getenv("KEY_PASSWORD")?.let { setProperty("key.password", it) }
+        System.getenv("KEYSTORE_PATH")?.let { setProperty("keystore.path", it) }
     }
 
 val hasReleaseSigning =
@@ -69,6 +76,7 @@ android {
         release {
             signingConfig = signingConfigs.getByName("release")
             // R8: shrink/obfuscate code and drop unused resources.
+            // 注意：如果你打包后发现应用闪退，可能是混淆规则未配全，可以临时改为 false 测试。
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
