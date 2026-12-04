@@ -28,6 +28,8 @@ jobs:
         run: |
           echo "$ENCODED_STRING" | base64 --decode > release.jks
 
+      - name: Clean Gradle Cache
+        run: rm -rf ~/.gradle/caches/modules-2/files-2.1/io.github.YumeYucca
       # 2. 执行 Release 打包
       - name: Build Release APK
         env:
