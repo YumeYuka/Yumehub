@@ -14,8 +14,8 @@ import moe.yumeyuka.yumehub.data.api.dto.CollaborationCommentDto
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.locale.CommonStrings
-import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.ui.component.CommentAuthorHeader
 import moe.yumeyuka.yumehub.ui.component.MutationRecoveryRow
 import moe.yumeyuka.yumehub.ui.component.ReactionBar

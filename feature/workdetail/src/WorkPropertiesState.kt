@@ -53,13 +53,6 @@ internal data class WorkPropertiesState(
 internal fun WorkPropertiesState.valuesFor(property: WorkProperty): List<WorkPropertyOption> =
     drafts[property] ?: writes[property]?.visible ?: value?.values?.get(property).orEmpty()
 
-internal fun WorkPropertiesState.hasPendingChanges(): Boolean {
-    val actual = value ?: return false
-    return drafts.any { (property, selected) ->
-        selected.map { it.id }.toSet() != actual.values[property].orEmpty().map { it.id }.toSet()
-    }
-}
-
 internal fun MutationCoordinator.findUncertainOperationId(
     kind: MutationKind,
     target: String,

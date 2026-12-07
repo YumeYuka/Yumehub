@@ -17,19 +17,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.yumeyucca.lucide.*
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.launch
 import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.UserAvatar
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
 import moe.yumeyuka.yumehub.ui.component.ListSection
-import moe.yumeyuka.yumehub.ui.component.placeholders.TextLinePlaceholder
 import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
+import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
+import moe.yumeyuka.yumehub.ui.component.UserAvatar
+import moe.yumeyuka.yumehub.ui.component.placeholders.TextLinePlaceholder
 import moe.yumeyuka.yumehub.ui.theme.WorkColors
 
 @Composable
@@ -324,9 +324,7 @@ private fun IssueFieldValueSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(scroll)
-                .padding(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (state.conflict || state.saveFailed || state.uncertain) {

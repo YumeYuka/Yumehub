@@ -40,31 +40,32 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
 import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.api.dto.WorkPropertyOption
-import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.UserAvatar
-import moe.yumeyuka.yumehub.ui.component.GithubBrandIcon
+import moe.yumeyuka.yumehub.locale.WorkDetailStrings
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.GithubBrandIcon
+import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
+import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
 import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
 import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
-import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.SectionHeader
+import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.formatActivityTime
 import moe.yumeyuka.yumehub.ui.component.labelColor
-import moe.yumeyuka.yumehub.ui.component.workStatusVisual
-import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.IconTilePlaceholder
+import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.PlaceholderTokens
 import moe.yumeyuka.yumehub.ui.component.placeholders.TextPlaceholder
-import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
+import moe.yumeyuka.yumehub.ui.component.workStatusVisual
 import moe.yumeyuka.yumehub.ui.theme.WorkColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -133,9 +134,7 @@ internal fun WorkInfoSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxSize()
-                .verticalScroll(scroll)
-                .padding(12.dp),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item?.let { work ->
@@ -656,7 +655,7 @@ internal fun WorkInfoRowPlaceholder(
         modifier =
             Modifier.fillMaxWidth()
                 .height(PlaceholderTokens.ListRowHeight)
-                .padding(horizontal = GlasmioListRowDefaults.horizontalPadding)
+                .padding(horizontal = AppListRowDefaults.horizontalPadding)
                 .glasmioGroupedListSeparator(
                     color = GlasmioTheme.colors.separator,
                     visible = showTopSeparator,
@@ -909,11 +908,9 @@ private fun propertyOptionIcon(property: WorkProperty, option: WorkPropertyOptio
                 size = 20.dp,
                 tint = labelColor(option.color),
             )
-        WorkProperty.Milestone ->
-            AppIcon(Lucide.Milestone, contentDescription = null, size = 20.dp)
+        WorkProperty.Milestone -> AppIcon(Lucide.Milestone, contentDescription = null, size = 20.dp)
         WorkProperty.LinkedItems -> LinkedItemIcon(option)
-        WorkProperty.SubIssues ->
-            AppIcon(Lucide.ListPlus, contentDescription = null, size = 20.dp)
+        WorkProperty.SubIssues -> AppIcon(Lucide.ListPlus, contentDescription = null, size = 20.dp)
         WorkProperty.Projects ->
             AppIcon(Lucide.FolderKanban, contentDescription = null, size = 20.dp)
         WorkProperty.Assignees -> {

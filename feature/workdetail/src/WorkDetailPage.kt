@@ -12,14 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.paging.LoadState
-import androidx.paging.compose.collectAsLazyPagingItems
-import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import io.github.yumeyucca.lucide.Info
 import io.github.yumeyucca.lucide.Lucide
@@ -30,14 +26,10 @@ import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.repository.RepositoryActivityEntry
-import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.data.repository.ThreadWindowState
 import moe.yumeyuka.yumehub.data.repository.WorkTimelineEntry
-import moe.yumeyuka.yumehub.data.repository.invalidatesCachedContent
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
-import moe.yumeyuka.yumehub.ui.component.rememberDiffExpansions
-import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
@@ -45,6 +37,7 @@ import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 import moe.yumeyuka.yumehub.ui.navigation.PageRefreshEffect
 import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
+import moe.yumeyuka.yumehub.ui.theme.detailTitleStyle
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -119,63 +112,20 @@ fun WorkDetailPage(
             viewModel.takeEditorSession()?.let(host.onOpenEditor)
         }
     }
-    LaunchedEffect(state.titleEditorOpen, currentPage) {
-        if (currentPage && state.titleEditorOpen) {
-            viewModel.takeTitleEditorSession()?.let(host.onOpenEditor)
-        }
-    }
     LaunchedEffect(state.bodyEditorOpen, currentPage) {
         if (currentPage && state.bodyEditorOpen) {
             viewModel.takeBodyEditorSession()?.let(host.onOpenEditor)
         }
     }
-    val head = state.item?.head?.sha.orEmpty()
-    val sectionKey =
-        when (state.section) {
-            CollaborationSection.Files,
-            CollaborationSection.Commits -> "work-${state.section}:$head"
-            else -> "work-${state.section}"
-        }
-    val expansions = rememberDiffExpansions(head)
-    val listStates = remember { mutableMapOf<String, LazyListState>() }
     val listState =
-        LocalAppPageState.current?.listState(sectionKey)
-            ?: listStates.getOrPut(sectionKey) { LazyListState() }
-    val entries =
-        remember(viewModel, sectionKey) { viewModel.entriesFor(state.section, head) }
-            ?.collectAsLazyPagingItems()
-    val validation =
-        remember(viewModel, sectionKey) {
-                viewModel.entriesRevalidation(state.section, state.item?.head?.sha)
-            }
-            ?.collectAsStateWithLifecycle()
-            ?.value as? RevalidationState.Failed
-    val timeline: ThreadWindowState<WorkTimelineEntry>? =
-        if (state.section == CollaborationSection.Discussion) {
-            // An issue link may be a PR alias; wait for detail before loading its timeline.
-            if (kind == CollaborationKind.Issue && state.item == null) ThreadWindowState()
-            else viewModel.timeline.state.collectAsStateWithLifecycle().value
-        } else null
-    val activityGroups =
-        remember(timeline?.items) {
-            timeline?.items?.let(::groupWorkActivities).orEmpty()
-        }
+        LocalAppPageState.current?.listState("work-Discussion") ?: remember { LazyListState() }
+    // An issue link may be a PR alias; wait for detail before loading its timeline.
+    val timeline: ThreadWindowState<WorkTimelineEntry> =
+        if (kind == CollaborationKind.Issue && state.item == null) ThreadWindowState()
+        else viewModel.timeline.state.collectAsStateWithLifecycle().value
+    val activityGroups = remember(timeline.items) { groupWorkActivities(timeline.items) }
     LoadFailureToast(state.error, state.error.orEmpty())
-    val pageFailure =
-        timeline?.error
-            ?: (entries?.loadState?.refresh as? LoadState.Error)
-            ?: (entries?.loadState?.append as? LoadState.Error)
-    LoadFailureToast(pageFailure, LocalAppStrings.current.Activity.LoadFailed)
-    val entrySlots = entries?.let { pages ->
-        rememberPagingSlots(
-            pages,
-            sectionKey,
-            autoRefresh = false,
-            accessDenied = validation?.error?.invalidatesCachedContent() == true,
-        ) { entry ->
-            entry.key
-        }
-    }
+    LoadFailureToast(timeline.error, LocalAppStrings.current.Activity.LoadFailed)
     val routeTitle =
         if (kind == CollaborationKind.PullRequest) strings.PullRequestTitle(number)
         else strings.IssueTitle(number)
@@ -185,19 +135,14 @@ fun WorkDetailPage(
         titleMaxLines = 2,
         titleLoading = state.item == null && state.error == null,
         titleSuffix = "#$number",
-        titleStyle =
-            GlasmioTheme.typography.headlineLarge.copy(
-                fontSize = 22.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.ExtraBold,
-            ),
+        titleStyle = detailTitleStyle(FontWeight.ExtraBold),
         titleOnClick =
             if (host.navigationEnabled && state.item != null) {
                 { infoVisible = true }
             } else null,
         back = true,
         listState = listState,
-        itemSpacing = if (state.section == CollaborationSection.Files) 8.dp else 12.dp,
+        itemSpacing = 12.dp,
         contentHeader = {
             if (state.item != null || state.error == null)
                 WorkDetailHeader(
@@ -275,12 +220,9 @@ fun WorkDetailPage(
     ) {
         CollaborationDetailScreen(
             state,
-            entries,
-            entrySlots,
             timeline,
             activityGroups,
             viewModel,
-            expansions = expansions,
             onOpenFiles = onOpenFiles,
             onOpenCommits = onOpenCommits,
             onOpenCommitGroup = onOpenCommitGroup,

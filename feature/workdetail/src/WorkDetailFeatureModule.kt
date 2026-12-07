@@ -17,7 +17,6 @@ val workDetailFeatureModule = module {
             get(),
             get(),
             get(),
-            get(),
             viewer,
         )
     }

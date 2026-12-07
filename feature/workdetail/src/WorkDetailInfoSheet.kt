@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import io.github.yumeyucca.lucide.*
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import java.io.IOException
 import kotlinx.serialization.SerializationException
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
@@ -34,14 +33,15 @@ import moe.yumeyuka.yumehub.data.api.dto.canMerge
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.repository.WorkMergeMessage
-import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.CommitMessageFields
+import moe.yumeyuka.yumehub.locale.WorkDetailStrings
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.CommitMessageFields
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
+import moe.yumeyuka.yumehub.ui.component.MessageBodyField
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
-import moe.yumeyuka.yumehub.ui.component.MessageBodyField
 import retrofit2.HttpException
 
 internal fun CollaborationItemDto.viewerReviewLabel(strings: WorkDetailStrings): String? =
@@ -77,9 +77,7 @@ internal fun WorkChecksSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(scroll)
-                .padding(contentPadding),
+            Modifier.fillMaxWidth().verticalScroll(scroll).padding(contentPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item?.let {
@@ -136,9 +134,7 @@ internal fun WorkReviewSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(scroll)
-                .padding(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (result != null) {
@@ -284,9 +280,7 @@ internal fun WorkMergeSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(scroll)
-                .padding(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             GlasmioGroupedList {
@@ -295,8 +289,7 @@ internal fun WorkMergeSheet(
                         title = label,
                         systemName = null,
                         trailing = {
-                            if (selected == method)
-                                AppIcon(Lucide.Check, contentDescription = null)
+                            if (selected == method) AppIcon(Lucide.Check, contentDescription = null)
                         },
                         onClick = if (busy) null else ({ selected = method }),
                     )
@@ -346,9 +339,7 @@ internal fun WorkSubscriptionSheet(
         if (visible) selectedState = subscriptionState
     }
     val canSelect =
-        state.subscription != null &&
-            state.subscription.canSubscribe &&
-            !state.subscriptionUpdating
+        state.subscription != null && state.subscription.canSubscribe && !state.subscriptionUpdating
     val options =
         listOf(
             "SUBSCRIBED" to strings.SubscribeAll,
@@ -384,9 +375,7 @@ internal fun WorkSubscriptionSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (state.subscription == null && state.subscriptionError != null) {

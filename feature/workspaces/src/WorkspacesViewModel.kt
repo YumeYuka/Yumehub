@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.DataDomain
@@ -210,10 +211,6 @@ internal class WorkspacesViewModel(
         else if (state.entries is WorkspacesLoad.Error) openPath(state.path, force = true)
     }
 
-    fun retryCommit() {
-        loadCommit(mutableUiState.value.path)
-    }
-
     fun loadBranches() {
         branches.open()
     }
@@ -305,7 +302,7 @@ internal class WorkspacesViewModel(
                         )
                     return@launch
                 }
-                val url = repositoryUrl ?: "https://github.com/${route.owner}/${route.name}"
+                val url = repositoryUrl ?: "$GithubWebOrigin/${route.owner}/${route.name}"
                 mutableUiState.value =
                     mutableUiState.value.copy(
                         repository = WorkspacesLoad.Ready(url),

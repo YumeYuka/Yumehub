@@ -13,13 +13,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import moe.yumeyuka.yumehub.data.api.dto.WorkCreationDraft
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.core.model.CollaborationListFilter
 import moe.yumeyuka.yumehub.core.model.CollaborationScopeFilter
 import moe.yumeyuka.yumehub.core.model.CollaborationStateFilter
 import moe.yumeyuka.yumehub.data.api.dto.AssigneeOptionDto
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationFilterOptions
+import moe.yumeyuka.yumehub.data.api.dto.WorkCreationDraft
 import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.WritePhase
@@ -135,7 +135,8 @@ internal class CollaborationListViewModel(
     fun itemsFor(filter: CollaborationListFilter) =
         source.repositoryItems(login, owner, repo, kind, filter)
 
-    fun card(item: moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto) = source.card(login, item)
+    fun card(item: moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto) =
+        source.card(login, item)
 
     fun revalidationFor(filter: CollaborationListFilter) =
         source.revalidation(login, source.repositoryItemsKey(owner, repo, kind, filter))
@@ -151,10 +152,17 @@ internal class CollaborationListViewModel(
             viewModelScope.launch {
                 try {
                     val encoded = draftStore.loadOrNull(login, createDraftKey)
-                    val restored = if (encoded != null) Json.decodeFromString<WorkCreationDraft>(encoded) else WorkCreationDraft(
-                        title = draftStore.load(login, "$createDraftKey/title"), body = draftStore.load(login, "$createDraftKey/body"),
-                    )
-                    mutableCreationState.update { if (it.draftRestored) it else it.copy(draft = restored, draftRestored = true) }
+                    val restored =
+                        if (encoded != null) Json.decodeFromString<WorkCreationDraft>(encoded)
+                        else
+                            WorkCreationDraft(
+                                title = draftStore.load(login, "$createDraftKey/title"),
+                                body = draftStore.load(login, "$createDraftKey/body"),
+                            )
+                    mutableCreationState.update {
+                        if (it.draftRestored) it
+                        else it.copy(draft = restored, draftRestored = true)
+                    }
                 } catch (error: kotlinx.serialization.SerializationException) {
                     mutableCreationState.update { it.copy(failed = true) }
                 }
@@ -165,19 +173,36 @@ internal class CollaborationListViewModel(
 
     fun updateCreationDraft(draft: WorkCreationDraft) {
         val current = mutableCreationState.value
-        if (!current.draftRestored || current.submitting || current.uncertain || current.draft == draft) return
-        mutableCreationState.value = current.copy(draft = draft, failed = false, errorMessage = null)
+        if (
+            !current.draftRestored ||
+                current.submitting ||
+                current.uncertain ||
+                current.draft == draft
+        )
+            return
+        mutableCreationState.value =
+            current.copy(draft = draft, failed = false, errorMessage = null)
         draftStore.saveEncoded(login, createDraftKey) { Json.encodeToString(draft) }
     }
 
     fun submitCreation(draft: WorkCreationDraft) {
         val current = mutableCreationState.value
-        if (!current.draftRestored || current.submitting || current.uncertain || draft.title.isBlank()) return
+        if (
+            !current.draftRestored ||
+                current.submitting ||
+                current.uncertain ||
+                draft.title.isBlank()
+        )
+            return
         submittingHere = true
         navigateOnSuccess = current.visible
-        mutableCreationState.value = current.copy(draft = draft, submitting = true, failed = false, errorMessage = null)
+        mutableCreationState.value =
+            current.copy(draft = draft, submitting = true, failed = false, errorMessage = null)
         viewModelScope.launch {
-            val encoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Json.encodeToString(draft) }
+            val encoded =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    Json.encodeToString(draft)
+                }
             val store = draftStore
             val account = login
             val draftKey = createDraftKey
@@ -214,17 +239,26 @@ internal class CollaborationListViewModel(
             val number = command.result
             if (receipt != null && command.phase == WritePhase.IDLE && number != null) {
                 val navigate = navigateOnSuccess && mutableCreationState.value.visible
-                mutableCreationState.value = WorkCreationState(draftRestored = true, formRevision = mutableCreationState.value.formRevision + 1,
-                    visible = mutableCreationState.value.visible && !navigate)
+                mutableCreationState.value =
+                    WorkCreationState(
+                        draftRestored = true,
+                        formRevision = mutableCreationState.value.formRevision + 1,
+                        visible = mutableCreationState.value.visible && !navigate,
+                    )
                 if (navigate) created.tryEmit(number to draft.title)
             } else {
-                mutableCreationState.update { it.copy(submitting = command.phase == WritePhase.PENDING,
-                    uncertain = command.phase == WritePhase.UNCERTAIN, uncertainOperationId = command.submissionId,
-                    failed = command.phase != WritePhase.PENDING, errorMessage = command.message) }
+                mutableCreationState.update {
+                    it.copy(
+                        submitting = command.phase == WritePhase.PENDING,
+                        uncertain = command.phase == WritePhase.UNCERTAIN,
+                        uncertainOperationId = command.submissionId,
+                        failed = command.phase != WritePhase.PENDING,
+                        errorMessage = command.message,
+                    )
+                }
             }
         }
     }
-
 
     fun acknowledgeCreationUncertain() {
         val opId = mutableCreationState.value.uncertainOperationId
@@ -233,28 +267,36 @@ internal class CollaborationListViewModel(
             val id =
                 opId
                     ?: coord.pending.value
-                        .firstOrNull { it.kind == creationKey.kind && it.target == creationKey.target }
+                        .firstOrNull {
+                            it.kind == creationKey.kind && it.target == creationKey.target
+                        }
                         ?.operationId
             if (id != null) coord.acknowledge(id)
         }
     }
 
-    private fun ensureCreationObserver(existing: moe.yumeyuka.yumehub.data.cache.MutationCoordinator? = null) {
+    private fun ensureCreationObserver(
+        existing: moe.yumeyuka.yumehub.data.cache.MutationCoordinator? = null,
+    ) {
         if (creationObserverStarted) return
         creationObserverStarted = true
         viewModelScope.launch {
             val coord = existing ?: source.mutations(login)
             coord.observeCommand(creationKey).collect { cmd ->
-                if (!submittingHere) mutableCreationState.update { state ->
-                    state.copy(submitting = cmd.phase == WritePhase.PENDING, uncertain = cmd.phase == WritePhase.UNCERTAIN,
-                        uncertainOperationId = cmd.submissionId.takeIf { cmd.phase == WritePhase.UNCERTAIN },
-                        failed = state.failed && !state.uncertain,
-                        errorMessage = if (state.uncertain) null else state.errorMessage)
-                }
+                if (!submittingHere)
+                    mutableCreationState.update { state ->
+                        state.copy(
+                            submitting = cmd.phase == WritePhase.PENDING,
+                            uncertain = cmd.phase == WritePhase.UNCERTAIN,
+                            uncertainOperationId =
+                                cmd.submissionId.takeIf { cmd.phase == WritePhase.UNCERTAIN },
+                            failed = state.failed && !state.uncertain,
+                            errorMessage = if (state.uncertain) null else state.errorMessage,
+                        )
+                    }
             }
         }
     }
-
 
     fun searchBranches(query: String) {
         val normalized = query.trim()
@@ -294,12 +336,6 @@ internal class CollaborationListViewModel(
         val state = mutableAssigneePicker.value
         if (state.assignees.isNotEmpty() && state.hasMore) loadMoreAssignees()
         else loadAssignees(state.query)
-    }
-
-
-    fun retryFilterOptions() {
-        optionsRequested = false
-        loadFilterOptions()
     }
 
     fun loadFilterOptions() {

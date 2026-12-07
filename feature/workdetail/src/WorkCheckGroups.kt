@@ -72,81 +72,80 @@ internal fun WorkCheckGroups(
                 retry = retry,
                 modifier = Modifier.fillMaxWidth(),
             )
-            return@key
-        }
-
-        if (
-            snapshot.isNotEmpty() &&
-                loads.prepend is LoadState.NotLoading &&
-                !loads.prepend.endOfPaginationReached
-        ) {
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = work.PreviousChecks,
-                    onClick = { if (pages.itemCount > 0) pages[0] },
-                )
+        } else {
+            if (
+                snapshot.isNotEmpty() &&
+                    loads.prepend is LoadState.NotLoading &&
+                    !loads.prepend.endOfPaginationReached
+            ) {
+                GlasmioGroupedList {
+                    GlasmioListRow(
+                        title = work.PreviousChecks,
+                        onClick = { if (pages.itemCount > 0) pages[0] },
+                    )
+                }
             }
-        }
-        groups.forEach { (suiteId, checks) ->
-            key(suiteId) {
-                val first = checks.first()
-                val workflow = first.workflowName
-                val number = first.runNumber
-                val title =
-                    when {
-                        workflow != null && number != null ->
-                            strings.Activity.WorkflowRunTitle(workflow, number)
-                        suiteId == null -> work.CommitStatuses
-                        else -> workflow ?: first.appName ?: work.Checks
-                    }
-                ListSection(title) {
-                    checks.forEachIndexed { index, check ->
-                        key(check.id) {
-                            WorkflowRow(
-                                title = check.name,
-                                state = check.conclusion ?: check.status,
-                                stateDescription =
-                                    work.CheckConclusion(check.conclusion)
-                                        ?: work.CheckStatus(check.status),
-                                subtitle =
-                                    listOfNotNull(
-                                            work.Required.takeIf { check.required },
-                                            check.description?.takeIf { it.isNotBlank() },
-                                        )
-                                        .joinToString(" · ")
-                                        .ifEmpty { null },
-                                showTopSeparator = index > 0,
-                                onClick = check.runUrl?.let { url -> { onOpenRun(url) } },
-                            )
+            groups.forEach { (suiteId, checks) ->
+                key(suiteId) {
+                    val first = checks.first()
+                    val workflow = first.workflowName
+                    val number = first.runNumber
+                    val title =
+                        when {
+                            workflow != null && number != null ->
+                                strings.Activity.WorkflowRunTitle(workflow, number)
+                            suiteId == null -> work.CommitStatuses
+                            else -> workflow ?: first.appName ?: work.Checks
+                        }
+                    ListSection(title) {
+                        checks.forEachIndexed { index, check ->
+                            key(check.id) {
+                                WorkflowRow(
+                                    title = check.name,
+                                    state = check.conclusion ?: check.status,
+                                    stateDescription =
+                                        work.CheckConclusion(check.conclusion)
+                                            ?: work.CheckStatus(check.status),
+                                    subtitle =
+                                        listOfNotNull(
+                                                work.Required.takeIf { check.required },
+                                                check.description?.takeIf { it.isNotBlank() },
+                                            )
+                                            .joinToString(" · ")
+                                            .ifEmpty { null },
+                                    showTopSeparator = index > 0,
+                                    onClick = check.runUrl?.let { url -> { onOpenRun(url) } },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        val loading =
-            failure == null &&
-                (loads.refresh is LoadState.Loading && snapshot.isEmpty() ||
-                    loads.append is LoadState.Loading ||
-                    loads.prepend is LoadState.Loading)
-        val hasMore = groups.isNotEmpty() && !loads.append.endOfPaginationReached
-        val syncFailure = validationFailure?.takeIf { !it.invalidatesCachedContent() }
-        SkeletonSwap(
-            loading = loading,
-            placeholder = { GlasmioGroupedList { ListRowPlaceholder() } },
-        ) {
-            when {
-                failure != null -> ReadFailureRow(strings.Activity.LoadFailed, retry)
-                hasMore ->
-                    GlasmioGroupedList {
-                        GlasmioListRow(
-                            title = strings.Activity.LoadMoreItems,
-                            onClick = { if (pages.itemCount > 0) pages[pages.itemCount - 1] },
-                        )
-                    }
-                syncFailure != null && snapshot.isNotEmpty() ->
-                    ReadFailureRow(strings.Common.CacheSyncFailed) {
-                        viewModel.retryChecksRevalidation(head)
-                    }
+            val loading =
+                failure == null &&
+                    (loads.refresh is LoadState.Loading && snapshot.isEmpty() ||
+                        loads.append is LoadState.Loading ||
+                        loads.prepend is LoadState.Loading)
+            val hasMore = groups.isNotEmpty() && !loads.append.endOfPaginationReached
+            val syncFailure = validationFailure?.takeIf { !it.invalidatesCachedContent() }
+            SkeletonSwap(
+                loading = loading,
+                placeholder = { GlasmioGroupedList { ListRowPlaceholder() } },
+            ) {
+                when {
+                    failure != null -> ReadFailureRow(strings.Activity.LoadFailed, retry)
+                    hasMore ->
+                        GlasmioGroupedList {
+                            GlasmioListRow(
+                                title = strings.Activity.LoadMoreItems,
+                                onClick = { if (pages.itemCount > 0) pages[pages.itemCount - 1] },
+                            )
+                        }
+                    syncFailure != null && snapshot.isNotEmpty() ->
+                        ReadFailureRow(strings.Common.CacheSyncFailed) {
+                            viewModel.retryChecksRevalidation(head)
+                        }
+                }
             }
         }
     }

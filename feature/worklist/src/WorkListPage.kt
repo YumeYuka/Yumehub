@@ -5,8 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.core.model.hasActiveCriteria
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
@@ -99,11 +97,13 @@ fun WorkListPage(
                 collaborationPagingStatus(
                     slots,
                     kind.title,
-                    emptyMessage = when {
-                        filtered -> strings.EditorSearch.NoMatches
-                        kind == CollaborationKind.PullRequest -> strings.WorkList.EmptyPullRequests
-                        else -> strings.WorkList.EmptyIssues
-                    },
+                    emptyMessage =
+                        when {
+                            filtered -> strings.EditorSearch.NoMatches
+                            kind == CollaborationKind.PullRequest ->
+                                strings.WorkList.EmptyPullRequests
+                            else -> strings.WorkList.EmptyIssues
+                        },
                     emptyScene = if (filtered) EmptyScene.Search else EmptyScene.Inbox,
                 )
                 pageSearchClearance(searching)

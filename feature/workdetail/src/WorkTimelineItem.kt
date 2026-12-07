@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.data.api.dto.PullRequestReviewDto
@@ -37,9 +36,10 @@ import moe.yumeyuka.yumehub.data.repository.RepositoryActivityEntry
 import moe.yumeyuka.yumehub.data.repository.WorkTimelineEntry
 import moe.yumeyuka.yumehub.data.repository.WorkTimelineEventKind
 import moe.yumeyuka.yumehub.data.repository.WorkTimelineEventKind.*
-import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import moe.yumeyuka.yumehub.ui.component.ReadingGroup
 import moe.yumeyuka.yumehub.ui.component.placeholders.ListRowPlaceholder
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
@@ -247,7 +247,7 @@ private fun TimelineActivityRow(
     content: @Composable (Modifier) -> Unit,
 ) {
     val colors = GlasmioTheme.colors
-    val inset = GlasmioListRowDefaults.horizontalPadding
+    val inset = AppListRowDefaults.horizontalPadding
     val enabled = onClick != null && requireNotNull(LocalAppPageHost.current).navigationEnabled
     DisableSelection {
         Row(

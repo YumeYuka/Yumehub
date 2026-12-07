@@ -122,17 +122,21 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
             }
         }
         viewModelScope.launch {
-            repository.changes(account).versions
+            repository
+                .changes(account)
+                .versions
                 .map { it[DataDomain.Work] }
                 .distinctUntilChanged()
                 .collect {
                     val state = mutableUiState.value
                     if (state.previews.isNotEmpty()) {
-                        mutableUiState.value = state.copy(
-                            previews = state.previews.mapValues { (notification, preview) ->
-                                repository.confirmedPreview(account, notification, preview)
-                            },
-                        )
+                        mutableUiState.value =
+                            state.copy(
+                                previews =
+                                    state.previews.mapValues { (notification, preview) ->
+                                        repository.confirmedPreview(account, notification, preview)
+                                    },
+                            )
                     }
                 }
         }
@@ -143,20 +147,21 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
 
     private fun ensureThreadObserver(coord: MutationCoordinator, threadId: String) {
         if (threadObservers[threadId]?.isActive == true) return
-        threadObservers[threadId] =
-            viewModelScope.launch {
-                coord.observe(threadKey(threadId)).collect { write ->
-                    val projected = write.desired.takeIf { write.phase == WritePhase.PENDING }
+        threadObservers[threadId] = viewModelScope.launch {
+            coord.observe(threadKey(threadId)).collect { write ->
+                val projected =
+                    write.desired.takeIf { write.phase == WritePhase.PENDING }
                         ?: write.confirmed.takeIf { write.phase == WritePhase.UNCERTAIN }
-                    if (projected != null) overlayStates[threadId] = projected else overlayStates.remove(threadId)
-                    if (write.phase == WritePhase.UNCERTAIN) {
-                        pendingUncertainTargets = pendingUncertainTargets + threadId
-                    } else if (write.phase == WritePhase.IDLE || write.phase == WritePhase.REJECTED) {
-                        pendingUncertainTargets = pendingUncertainTargets - threadId
-                    }
-                    applySnapshot(resource.state.value)
+                if (projected != null) overlayStates[threadId] = projected
+                else overlayStates.remove(threadId)
+                if (write.phase == WritePhase.UNCERTAIN) {
+                    pendingUncertainTargets = pendingUncertainTargets + threadId
+                } else if (write.phase == WritePhase.IDLE || write.phase == WritePhase.REJECTED) {
+                    pendingUncertainTargets = pendingUncertainTargets - threadId
                 }
+                applySnapshot(resource.state.value)
             }
+        }
     }
 
     fun revalidate() {
@@ -181,13 +186,11 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
 
     fun loadMore() {
         val state = mutableUiState.value
-        if (
-            state.isRefreshing ||
-                state.isLoadingMore ||
-                listJob?.isActive == true
-        )
+        if (state.isRefreshing || state.isLoadingMore || listJob?.isActive == true) return
+        if (pagingPaused) {
+            revalidate()
             return
-        if (pagingPaused) { revalidate(); return }
+        }
         val next = nextPage ?: return
         if (loadedThroughPage - loadedFromPage >= 9) {
             // 保持最近 10 页窗口；只加载下一页再整体替换会把已显示的上下文塌缩成单页。
@@ -206,7 +209,10 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
                 loadedFromPage <= 1
         )
             return
-        if (pagingPaused) { revalidate(); return }
+        if (pagingPaused) {
+            revalidate()
+            return
+        }
         val start = (loadedFromPage - 10).coerceAtLeast(1)
         loadPages(start, loadedFromPage - 1, replace = true)
     }
@@ -224,7 +230,7 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
     fun selectRepository(repository: String?) {
         val state = mutableUiState.value
         if (
-                state.repository == repository ||
+            state.repository == repository ||
                 repository != null && repository !in state.repositories
         ) {
             return
@@ -240,7 +246,6 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
 
     /** 点开即后台同步已读，不把整页锁住，也不等待写请求后才导航。 */
     fun markOpened(notification: NotificationDto) {
-        repository.rememberOpenedWork(account, notification)
         val threadId = notification.threadId ?: return
         if (notification.unread) process(ThreadAction(setOf(threadId), ThreadActionKind.MarkRead))
     }
@@ -262,7 +267,10 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
     private fun NotificationsUiState.query() =
         NotificationsQuery(filter.includeRead, filter.done, repository)
 
-    private fun observeQuery(selection: NotificationsUiState = mutableUiState.value, refresh: Boolean = true) {
+    private fun observeQuery(
+        selection: NotificationsUiState = mutableUiState.value,
+        refresh: Boolean = true,
+    ) {
         listGeneration++
         listJob?.cancel()
         observationJob?.cancel()
@@ -275,12 +283,17 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         observationJob = viewModelScope.launch {
             observed.state.collect { if (resource === observed) applySnapshot(it) }
         }
-        if (refresh && (observed.state.value.data == null || observed.state.value.updatedAt == 0L)) {
+        if (
+            refresh && (observed.state.value.data == null || observed.state.value.updatedAt == 0L)
+        ) {
             repository.refresh(account, query)
         }
     }
 
-    private fun applySnapshot(cached: CachedDataState<NotificationsSnapshot>, current: NotificationsUiState = mutableUiState.value) {
+    private fun applySnapshot(
+        cached: CachedDataState<NotificationsSnapshot>,
+        current: NotificationsUiState = mutableUiState.value,
+    ) {
         val snapshot = cached.data
         loadedFromPage = snapshot?.loadedFromPage ?: 1
         loadedThroughPage = snapshot?.loadedThroughPage ?: 0
@@ -288,15 +301,13 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         // 失效的磁盘窗口必须先重读，不能继续使用操作前的游标。
         pagingPaused = snapshot?.pagingPaused == true || snapshot != null && cached.updatedAt == 0L
         val baseNotifications = snapshot?.notifications.orEmpty()
-        val notifications =
-            baseNotifications.mapNotNull { notification ->
-                val threadId = notification.threadId ?: return@mapNotNull notification
-                val overlay = overlayStates[threadId] ?: return@mapNotNull notification
-                val matchesDone = overlay.done == current.filter.done
-                val matchesRead = current.filter.includeRead || overlay.unread
-                if (!matchesDone || !matchesRead) null
-                else notification.copy(unread = overlay.unread)
-            }
+        val notifications = baseNotifications.mapNotNull { notification ->
+            val threadId = notification.threadId ?: return@mapNotNull notification
+            val overlay = overlayStates[threadId] ?: return@mapNotNull notification
+            val matchesDone = overlay.done == current.filter.done
+            val matchesRead = current.filter.includeRead || overlay.unread
+            if (!matchesDone || !matchesRead) null else notification.copy(unread = overlay.unread)
+        }
         val error = cached.error as? Exception
         val previews =
             notifications
@@ -317,7 +328,9 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
                 hasMore = nextPage != null,
                 hasPrevious = loadedFromPage > 1,
                 loadError = error.takeUnless { appending || failedWindow != null },
-                appendError = if (failedWindow != null) current.appendError else error.takeIf { appending }?.messageForUser(),
+                appendError =
+                    if (failedWindow != null) current.appendError
+                    else error.takeIf { appending }?.messageForUser(),
                 uncertainThreadIds = pendingUncertainTargets.toSet(),
             )
     }
@@ -363,7 +376,12 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         }
     }
 
-    private enum class BatchOutcome { Confirmed, Rejected, Uncertain, NotSent }
+    private enum class BatchOutcome {
+        Confirmed,
+        Rejected,
+        Uncertain,
+        NotSent,
+    }
 
     private fun process(action: ThreadAction) {
         val state = mutableUiState.value
@@ -382,10 +400,20 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
             val key = threadKey(id)
             ensureThreadObserver(coord, id)
             val desired = action.kind.project(confirmed)
-            submitted[id] = coord.submit(key, confirmed, desired,
-                setOf(CacheTag(DataDomain.Notifications, row.repository?.fullName?.lowercase())),
-                send = { repository.sendThreadAction(account, id, action.kind); it },
-                readBack = { repository.readThreadState(account, id) })
+            submitted[id] =
+                coord.submit(
+                    key,
+                    confirmed,
+                    desired,
+                    setOf(
+                        CacheTag(DataDomain.Notifications, row.repository?.fullName?.lowercase()),
+                    ),
+                    send = {
+                        repository.sendThreadAction(account, id, action.kind)
+                        it
+                    },
+                    readBack = { repository.readThreadState(account, id) },
+                )
         }
         viewModelScope.launch {
             val confirmedIds = mutableSetOf<String>()
@@ -394,25 +422,42 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
             val notSentIds = mutableSetOf<String>()
             var lastFailureMessage: String? = null
             val outcomes = coroutineScope {
-                ids.map { id -> async {
-                    if (id !in submitted) return@async Triple(id, BatchOutcome.NotSent, null)
-                    val settled = coord.observe(threadKey(id)).first { it.phase != WritePhase.PENDING }
-                    Triple(id, when (settled.phase) {
-                        WritePhase.IDLE -> if (submitted[id] == true) BatchOutcome.Confirmed else BatchOutcome.NotSent
-                        WritePhase.REJECTED -> BatchOutcome.Rejected
-                        else -> BatchOutcome.Uncertain
-                    }, settled.message)
-                } }.awaitAll()
+                ids.map { id ->
+                        async {
+                            if (id !in submitted)
+                                return@async Triple(id, BatchOutcome.NotSent, null)
+                            val settled =
+                                coord.observe(threadKey(id)).first {
+                                    it.phase != WritePhase.PENDING
+                                }
+                            Triple(
+                                id,
+                                when (settled.phase) {
+                                    WritePhase.IDLE ->
+                                        if (submitted[id] == true) BatchOutcome.Confirmed
+                                        else BatchOutcome.NotSent
+                                    WritePhase.REJECTED -> BatchOutcome.Rejected
+                                    else -> BatchOutcome.Uncertain
+                                },
+                                settled.message,
+                            )
+                        }
+                    }
+                    .awaitAll()
             }
             for ((id, outcome, message) in outcomes) when (outcome) {
                 BatchOutcome.Confirmed -> confirmedIds.add(id)
-                BatchOutcome.Rejected -> { rejectedIds.add(id); lastFailureMessage = message }
+                BatchOutcome.Rejected -> {
+                    rejectedIds.add(id)
+                    lastFailureMessage = message
+                }
                 BatchOutcome.Uncertain -> uncertainIds.add(id)
                 BatchOutcome.NotSent -> notSentIds.add(id)
             }
             // 未知项绝不进入可以直接重发的 failedAction；只允许重发未发送或明确拒绝的条目。
             val retryable = rejectedIds + notSentIds
-            if (retryable.isNotEmpty() && state.query() == mutableUiState.value.query()) failedAction = action.copy(threadIds = retryable)
+            if (retryable.isNotEmpty() && state.query() == mutableUiState.value.query())
+                failedAction = action.copy(threadIds = retryable)
             val current = mutableUiState.value
             val actionLabel = action.kind.label
             val errorText =
@@ -423,14 +468,16 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
                         if (action.threadIds.size == 1)
                             CurrentAppStrings.current.Notifications.ActionFailure(
                                 actionLabel,
-                                lastFailureMessage ?: CurrentAppStrings.current.Notifications.RequestFailed,
+                                lastFailureMessage
+                                    ?: CurrentAppStrings.current.Notifications.RequestFailed,
                             )
                         else
                             CurrentAppStrings.current.Notifications.PartialFailure(
                                 actionLabel,
                                 confirmedIds.size,
                                 retryable.size + uncertainIds.size,
-                                lastFailureMessage ?: CurrentAppStrings.current.Notifications.RequestFailed,
+                                lastFailureMessage
+                                    ?: CurrentAppStrings.current.Notifications.RequestFailed,
                             )
                     else -> null
                 }
@@ -456,14 +503,13 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
                 ThreadActionKind.MarkDone -> CurrentAppStrings.current.Notifications.MarkDone
                 ThreadActionKind.MarkUndone -> CurrentAppStrings.current.Notifications.MoveToInbox
             }
-
 }
 
 internal fun Exception.messageForUser(): String =
     when (this) {
         is HttpException ->
             when (code()) {
-                401 -> CurrentAppStrings.current.Notifications.SessionExpired
+                401 -> CurrentAppStrings.current.Common.SessionExpired
                 403 -> CurrentAppStrings.current.Notifications.RequestForbidden
                 404 -> CurrentAppStrings.current.Notifications.NotFound
                 429 -> CurrentAppStrings.current.Notifications.RateLimited

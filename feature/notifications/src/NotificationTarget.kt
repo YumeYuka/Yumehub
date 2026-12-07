@@ -1,5 +1,7 @@
 package moe.yumeyuka.yumehub.feature.notifications
 
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.api.dto.NotificationDto
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -15,7 +17,7 @@ sealed interface NotificationTarget {
 
 internal data class NotificationRepositoryName(val owner: String, val name: String) {
     val webUrl: String
-        get() = "https://github.com/$owner/$name"
+        get() = "$GithubWebOrigin/$owner/$name"
 }
 
 internal fun parseNotificationRepository(fullName: String): NotificationRepositoryName? {
@@ -35,7 +37,7 @@ internal fun NotificationDto.toTarget(): NotificationTarget? {
         when {
             url?.host == "api.github.com" && url.pathSegments.firstOrNull() == "repos" ->
                 url.pathSegments.drop(1)
-            url?.host == "github.com" -> url.pathSegments
+            url?.host == GithubWebHost -> url.pathSegments
             else -> emptyList()
         }
     val subjectRepository =
@@ -57,7 +59,7 @@ internal fun NotificationDto.toTarget(): NotificationTarget? {
         }
     }
 
-    if (url != null && (url.host == "github.com" || url.host == "gist.github.com")) {
+    if (url != null && (url.host == GithubWebHost || url.host == "gist.github.com")) {
         return NotificationTarget.Web(url.toString())
     }
 

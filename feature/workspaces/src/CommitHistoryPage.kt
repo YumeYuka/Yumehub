@@ -15,6 +15,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.yumeyucca.lucide.FolderGit2
 import io.github.yumeyucca.lucide.Lucide
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
@@ -103,7 +104,7 @@ fun CommitHistoryPage(owner: String, name: String, ref: String) {
             onRetry = { if (host.navigationEnabled) viewModel.retry() },
             onLoadMore = viewModel::loadMore,
         ) { oid ->
-            if (host.navigationEnabled) open("https://github.com/$owner/$name/commit/$oid")
+            if (host.navigationEnabled) open("$GithubWebOrigin/$owner/$name/commit/$oid")
         }
     }
     WorkspaceBranchSheet(

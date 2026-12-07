@@ -3,8 +3,6 @@ package moe.yumeyuka.yumehub.feature.workdetail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
-import androidx.paging.cachedIn
-import androidx.paging.map
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -15,7 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -25,12 +22,11 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
-import moe.yumeyuka.yumehub.core.model.WorkTarget
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationCommentDto
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
 import moe.yumeyuka.yumehub.data.api.dto.PullRequestCheckRunDto
-import moe.yumeyuka.yumehub.data.api.dto.PullRequestFileDto
-import moe.yumeyuka.yumehub.data.api.dto.PullRequestReviewCommentDto
 import moe.yumeyuka.yumehub.data.api.dto.PullRequestReviewDto
 import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.api.dto.canMerge
@@ -45,7 +41,6 @@ import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.repository.GithubReactionContent
 import moe.yumeyuka.yumehub.data.repository.GithubReactionGroup
 import moe.yumeyuka.yumehub.data.repository.GithubReactionUpdate
-import moe.yumeyuka.yumehub.data.repository.NotificationsRepository
 import moe.yumeyuka.yumehub.data.repository.WorkDetailCommentChangedException
 import moe.yumeyuka.yumehub.data.repository.WorkDetailRepository
 import moe.yumeyuka.yumehub.data.repository.WorkDetailReviewChangedException
@@ -60,7 +55,6 @@ import moe.yumeyuka.yumehub.data.repository.withToggledReaction
 import moe.yumeyuka.yumehub.data.storage.mmkv.CommentDraftStore
 import moe.yumeyuka.yumehub.locale.CurrentAppStrings
 import moe.yumeyuka.yumehub.ui.component.MarkdownEditorState
-import moe.yumeyuka.yumehub.ui.component.diffContainsLine
 import moe.yumeyuka.yumehub.ui.navigation.EditorSession
 import moe.yumeyuka.yumehub.ui.navigation.EditorSessionKind
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -69,7 +63,6 @@ import retrofit2.HttpException
 internal enum class CollaborationEditorTarget {
     Comment,
     EditedComment,
-    LineComment,
 }
 
 internal enum class CommentHideReason(val apiValue: String) {
@@ -78,16 +71,6 @@ internal enum class CommentHideReason(val apiValue: String) {
     Resolved("RESOLVED"),
     Spam("SPAM"),
     Abuse("ABUSE"),
-}
-
-internal enum class CollaborationSection {
-    Discussion,
-    Reviews,
-    Files,
-    Commits;
-
-    val title: String
-        get() = label(CurrentAppStrings.current.WorkDetail)
 }
 
 internal enum class WorkStatusPanel {
@@ -104,36 +87,7 @@ internal enum class PullRequestReviewEvent(val apiValue: String) {
 
 @Serializable private data class ReviewForm(val body: String, val event: PullRequestReviewEvent)
 
-internal sealed interface CollaborationEntry {
-    val key: String
-
-    data class Comment(val value: CollaborationCommentDto) : CollaborationEntry {
-        override val key = "comment-${value.id}"
-    }
-
-    data class Review(val value: PullRequestReviewDto) : CollaborationEntry {
-        override val key = "review-${value.id}"
-    }
-
-    data class File(val headSha: String, val value: PullRequestFileDto) : CollaborationEntry {
-        override val key = "file-$headSha-${value.filename}"
-    }
-
-    data class Commit(val value: moe.yumeyuka.yumehub.data.repository.RepositoryActivityEntry) :
-        CollaborationEntry {
-        override val key = "commit-${value.id}"
-    }
-}
-
 internal data class CommentEditTarget(val comment: CollaborationCommentDto, val draft: String)
-
-internal data class ReviewLineTarget(
-    val path: String,
-    val line: Int,
-    val side: String,
-    val commitId: String,
-    val patch: String,
-)
 
 internal data class CollaborationDetailUiState(
     val item: CollaborationItemDto? = null,
@@ -144,33 +98,24 @@ internal data class CollaborationDetailUiState(
     val browserUrl: String? = null,
     val mergePhase: WritePhase = WritePhase.IDLE,
     val projectTitles: List<String>? = null,
-    val section: CollaborationSection = CollaborationSection.Discussion,
     val statusPanel: WorkStatusPanel? = null,
     val composerTarget: CollaborationEditorTarget? = null,
     val canComment: Boolean = false,
     val canReview: Boolean = false,
-    val canCommentOnLines: Boolean = false,
     val commentDraft: String = "",
     val reviewDraft: String = "",
     val reviewDraftReady: Boolean = false,
     val reviewEvent: PullRequestReviewEvent = PullRequestReviewEvent.Comment,
     val editingComment: CommentEditTarget? = null,
     val deleteComment: CollaborationCommentDto? = null,
-    val reviewLine: ReviewLineTarget? = null,
-    val lineCommentDraft: String = "",
-    val lastLineComment: PullRequestReviewCommentDto? = null,
     val submitting: Boolean = false,
     val sendingInBackground: Boolean = false,
-    val submittedSection: CollaborationSection? = null,
     val submissionError: String? = null,
     val uncertainOperations: List<PendingMutationSummary> = emptyList(),
     val subscription: WorkItemSubscription? = null,
     val subscriptionError: String? = null,
     val desiredSubscription: String? = null,
     val subscriptionUpdating: Boolean = false,
-    val notificationDone: Boolean = false,
-    val titleEditorOpen: Boolean = false,
-    val titleDraft: String = "",
     val bodyEditorOpen: Boolean = false,
     val bodyDraft: String = "",
     val branchQuery: String = "",
@@ -208,7 +153,6 @@ internal class CollaborationDetailViewModel(
     private val viewerLogin: String,
     private val draftStore: CommentDraftStore,
     private val subscriptions: WorkItemSubscriptionRepository,
-    private val notifications: NotificationsRepository,
     private val workspacesRepository: WorkspacesRepository,
     private val account: String,
 ) : ViewModel() {
@@ -287,13 +231,6 @@ internal class CollaborationDetailViewModel(
             MutationKind.COMMENT,
             "${detail.workTarget}:new-comment",
             CollaborationCommentDto.serializer(),
-        )
-
-    private fun lineCommentKey(target: ReviewLineTarget) =
-        MutationKey(
-            MutationKind.COMMENT,
-            "${detail.workTarget}:${lineDraftKey(target)}",
-            PullRequestReviewCommentDto.serializer(),
         )
 
     private fun reviewKey() =
@@ -418,47 +355,6 @@ internal class CollaborationDetailViewModel(
         }
     }
 
-    fun openTitleEditor() {
-        if (uiState.value.item?.viewerCanEdit == true && !uiState.value.submitting) {
-            mutableUiState.update {
-                it.copy(titleEditorOpen = true, titleDraft = it.item?.title.orEmpty())
-            }
-        }
-    }
-
-    fun takeTitleEditorSession(): EditorSession? {
-        val state = uiState.value
-        val item = state.item ?: return null
-        if (!state.titleEditorOpen || state.submitting) return null
-        lateinit var session: EditorSession
-        session =
-            EditorSession(
-                title = CurrentAppStrings.current.WorkDetail.EditTitle,
-                kind = EditorSessionKind.Markdown,
-                source = item.title,
-                onSourceChange = { source ->
-                    mutableUiState.update { it.copy(titleDraft = source) }
-                },
-                onSubmit = {
-                    updateTitleFromEditor(uiState.value.titleDraft)
-                    mutableUiState.update { it.copy(titleEditorOpen = false, titleDraft = "") }
-                    session.complete()
-                },
-                submitLabel = CurrentAppStrings.current.WorkDetail.SaveChanges,
-                onDismiss = {
-                    mutableUiState.update { it.copy(titleEditorOpen = false, titleDraft = "") }
-                },
-            )
-        session.update(
-            source = item.title,
-            editable = true,
-            submitting = false,
-            submitEnabled = true,
-            error = null,
-        )
-        return session
-    }
-
     fun openBodyEditor() {
         val state = uiState.value
         if (state.item?.viewerCanEdit == true && !state.submitting && !state.unknownField("body")) {
@@ -480,7 +376,7 @@ internal class CollaborationDetailViewModel(
                 source = item.body.orEmpty(),
                 originalSource = item.body,
                 pageUrl = state.browserUrl,
-                repositoryRootUrl = "https://github.com/$owner/$repo",
+                repositoryRootUrl = "$GithubWebOrigin/$owner/$repo",
                 onSourceChange = { source ->
                     mutableUiState.update { it.copy(bodyDraft = source) }
                 },
@@ -596,13 +492,6 @@ internal class CollaborationDetailViewModel(
     }
 
     val timeline by lazy { detail.timeline(viewModelScope) }
-    private val reviewEntries =
-        detail
-            .reviews()
-            .map { page ->
-                page.map<PullRequestReviewDto, CollaborationEntry> { CollaborationEntry.Review(it) }
-            }
-            .cachedIn(viewModelScope)
 
     fun checks(head: String): Flow<PagingData<PullRequestCheckRunDto>> = detail.checks(head)
 
@@ -611,35 +500,10 @@ internal class CollaborationDetailViewModel(
     fun retryChecksRevalidation(head: String) =
         detail.retryRevalidation(detail.checksPagingKey(head))
 
-    fun entriesRevalidation(section: CollaborationSection, head: String?) =
-        when (section) {
-            CollaborationSection.Discussion -> null
-            CollaborationSection.Reviews -> detail.revalidation(detail.reviewsPagingKey)
-            CollaborationSection.Files ->
-                head?.let { detail.revalidation(detail.filesPagingKey(it)) }
-            CollaborationSection.Commits ->
-                head?.let { detail.revalidation(detail.commitsPagingKey(it)) }
-        }
-
-    fun retryEntriesRevalidation(section: CollaborationSection, head: String?) {
-        when (section) {
-            CollaborationSection.Discussion -> Unit
-            CollaborationSection.Reviews -> detail.retryRevalidation(detail.reviewsPagingKey)
-            CollaborationSection.Files ->
-                head?.let { detail.retryRevalidation(detail.filesPagingKey(it)) }
-            CollaborationSection.Commits ->
-                head?.let { detail.retryRevalidation(detail.commitsPagingKey(it)) }
-        }
-    }
-
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             detail.state.collect { cached ->
                 confirmedDetailState = cached
-                val oldLine = uiState.value.reviewLine
-                if (oldLine != null && oldLine.commitId != cached.data?.head?.sha) {
-                    draftWrites.flush(lineDraftKey(oldLine))
-                }
                 mutableUiState.update { it.withDetail(cached) }
                 uiState.value.item?.nodeId?.takeIf(String::isNotBlank)?.let { id ->
                     if (subscriptionNodeId != id) {
@@ -650,8 +514,7 @@ internal class CollaborationDetailViewModel(
                 }
             }
         }
-        // 首屏只拉详情与当前分节第一页；属性（一次 load 是节点查询加若干分页查询）留到面板首次
-        // 打开时按需取。头部项目标签只多发一次可缺省的项目连接查询。
+        // 属性留到面板首次打开时加载，头部项目标签单独查询。
         detail.refresh()
         viewModelScope.launch {
             detail.headerProjects()
@@ -674,7 +537,6 @@ internal class CollaborationDetailViewModel(
         when (target) {
             CollaborationEditorTarget.Comment -> changeCommentDraft(source)
             CollaborationEditorTarget.EditedComment -> changeEditedComment(source)
-            CollaborationEditorTarget.LineComment -> changeLineComment(source)
         }
     }
 
@@ -691,7 +553,6 @@ internal class CollaborationDetailViewModel(
                     when (target) {
                         CollaborationEditorTarget.Comment -> strings.Comment
                         CollaborationEditorTarget.EditedComment -> strings.EditComment
-                        CollaborationEditorTarget.LineComment -> strings.LineComment
                     },
                 kind = EditorSessionKind.Markdown,
                 source = editorSource(state, target),
@@ -700,7 +561,7 @@ internal class CollaborationDetailViewModel(
                         target == CollaborationEditorTarget.EditedComment
                     },
                 pageUrl = state.browserUrl,
-                repositoryRootUrl = "https://github.com/$owner/$repo",
+                repositoryRootUrl = "$GithubWebOrigin/$owner/$repo",
                 onSourceChange = { source ->
                     if (activeEditorSession === session) changeComposerSource(target, source)
                 },
@@ -709,14 +570,9 @@ internal class CollaborationDetailViewModel(
                         when (target) {
                             CollaborationEditorTarget.Comment -> submitComment()
                             CollaborationEditorTarget.EditedComment -> saveEditedComment()
-                            CollaborationEditorTarget.LineComment -> submitLineComment()
                         }
                     }
                 },
-                headerContent =
-                    if (target == CollaborationEditorTarget.LineComment)
-                        ({ CollaborationEditorHeader(this) })
-                    else null,
                 submitLabel =
                     when (target) {
                         CollaborationEditorTarget.EditedComment -> strings.SaveChanges
@@ -745,7 +601,6 @@ internal class CollaborationDetailViewModel(
             state.composerTarget == target &&
                 when (target) {
                     CollaborationEditorTarget.EditedComment -> state.editingComment != null
-                    CollaborationEditorTarget.LineComment -> state.reviewLine != null
                     else -> true
                 }
         val allowed =
@@ -760,10 +615,6 @@ internal class CollaborationDetailViewModel(
                                 validCommentBody(source) &&
                                 source != it.comment.body.orEmpty()
                         } == true
-                    CollaborationEditorTarget.LineComment ->
-                        state.canCommentOnLines &&
-                            state.reviewLine?.commitId == state.item?.head?.sha &&
-                            validCommentBody(source)
                 }
         session.update(
             source = if (validTarget) source else session.source,
@@ -782,35 +633,6 @@ internal class CollaborationDetailViewModel(
         when (target) {
             CollaborationEditorTarget.Comment -> state.commentDraft
             CollaborationEditorTarget.EditedComment -> state.editingComment?.draft.orEmpty()
-            CollaborationEditorTarget.LineComment -> state.lineCommentDraft
-        }
-
-    fun entriesFor(
-        section: CollaborationSection,
-        head: String,
-    ): Flow<PagingData<CollaborationEntry>>? =
-        when (section) {
-            CollaborationSection.Discussion -> null
-            CollaborationSection.Reviews -> reviewEntries
-            CollaborationSection.Files ->
-                head.takeIf(String::isNotBlank)?.let { sha ->
-                    detail.files(sha).map { page ->
-                        page.map<PullRequestFileDto, CollaborationEntry> {
-                            CollaborationEntry.File(sha, it)
-                        }
-                    }
-                }
-            CollaborationSection.Commits ->
-                head.takeIf(String::isNotBlank)?.let { sha ->
-                    detail.commits(sha).map { page ->
-                        page.map<
-                            moe.yumeyuka.yumehub.data.repository.RepositoryActivityEntry,
-                            CollaborationEntry,
-                        > {
-                            CollaborationEntry.Commit(it)
-                        }
-                    }
-                }
         }
 
     private fun CollaborationDetailUiState.withDetail(
@@ -875,19 +697,7 @@ internal class CollaborationDetailViewModel(
                     openPullRequest &&
                     !item.draft &&
                     item.user?.login?.equals(viewerLogin, ignoreCase = true) == false,
-            canCommentOnLines = canComment && openPullRequest,
-            composerTarget =
-                composerTarget.takeUnless {
-                    it == CollaborationEditorTarget.LineComment &&
-                        reviewLine?.commitId != item?.head?.sha
-                },
-            reviewLine = reviewLine.takeIf { it?.commitId == item?.head?.sha },
-            lastLineComment = lastLineComment.takeIf { this.item?.head?.sha == item?.head?.sha },
         )
-    }
-
-    fun retryDetail() {
-        if (!uiState.value.submitting) detail.refresh(force = true)
     }
 
     fun refresh() {
@@ -1049,20 +859,6 @@ internal class CollaborationDetailViewModel(
         }
     }
 
-    fun completeNotification() {
-        val state = uiState.value
-        if (state.item == null || state.notificationDone || state.composerTarget != null) return
-        notifications.enqueueWorkDone(viewerLogin, WorkTarget(owner, repo, number, kind))
-        mutableUiState.update { it.copy(notificationDone = true) }
-    }
-
-    fun selectSection(section: CollaborationSection) {
-        if (kind == CollaborationKind.PullRequest || section == CollaborationSection.Discussion) {
-            if (uiState.value.section != section) composerDraftJob?.cancel()
-            mutableUiState.update { it.copy(section = section) }
-        }
-    }
-
     fun openComposer(target: CollaborationEditorTarget = CollaborationEditorTarget.Comment) {
         composerDraftJob?.cancel()
         if (target == CollaborationEditorTarget.Comment && !restoreCommentDraft.isCompleted) {
@@ -1086,7 +882,6 @@ internal class CollaborationDetailViewModel(
                 CollaborationEditorTarget.Comment ->
                     state.canComment || state.commentDraft.isNotEmpty()
                 CollaborationEditorTarget.EditedComment -> state.editingComment != null
-                CollaborationEditorTarget.LineComment -> state.reviewLine != null
             }
         if (allowed) mutableUiState.update { it.copy(composerTarget = target, statusPanel = null) }
     }
@@ -1094,11 +889,7 @@ internal class CollaborationDetailViewModel(
     private fun dismissComposer() {
         val state = uiState.value
         if (state.submitting) return
-        when (state.composerTarget) {
-            CollaborationEditorTarget.EditedComment -> cancelEditComment()
-            CollaborationEditorTarget.LineComment -> cancelLineComment()
-            else -> Unit
-        }
+        if (state.composerTarget == CollaborationEditorTarget.EditedComment) cancelEditComment()
         mutableUiState.update { it.copy(composerTarget = null) }
     }
 
@@ -1258,7 +1049,6 @@ internal class CollaborationDetailViewModel(
                 it.copy(
                     editingComment = CommentEditTarget(comment, restored ?: comment.body.orEmpty()),
                     composerTarget = CollaborationEditorTarget.EditedComment,
-                    section = CollaborationSection.Discussion,
                     submissionError = null,
                 )
             }
@@ -1350,7 +1140,6 @@ internal class CollaborationDetailViewModel(
             it.copy(
                 commentDraft = draft,
                 composerTarget = CollaborationEditorTarget.Comment,
-                section = CollaborationSection.Discussion,
                 submissionError = null,
             )
         }
@@ -1465,101 +1254,6 @@ internal class CollaborationDetailViewModel(
         }
     }
 
-    fun selectReviewLine(file: PullRequestFileDto, commit: String, oldLine: Int?, newLine: Int?) {
-        val state = uiState.value
-        if (
-            commit != state.item?.head?.sha ||
-                !state.canCommentOnLines ||
-                state.submitting ||
-                state.loading
-        )
-            return
-        val side = if (newLine != null) "RIGHT" else "LEFT"
-        val line = newLine ?: oldLine ?: return
-        val path = file.filename
-        val patch = file.patch ?: return
-        if (!diffContainsLine(patch, line, side)) return
-        val target = ReviewLineTarget(path, line, side, commit, patch)
-        if (state.reviewLine == target) return
-        state.reviewLine?.let { draftWrites.flush(lineDraftKey(it)) }
-        composerDraftJob?.cancel()
-        composerDraftJob = viewModelScope.launch {
-            val draft = draftStore.load(viewerLogin, "$draftPrefix/${lineDraftKey(target)}")
-            val current = uiState.value
-            if (
-                current.item?.head?.sha != commit ||
-                    !current.canCommentOnLines ||
-                    current.submitting ||
-                    current.uncertainOperations.any { it.target == lineCommentKey(target).target }
-            )
-                return@launch
-            mutableUiState.update {
-                it.copy(
-                    reviewLine = target,
-                    composerTarget = CollaborationEditorTarget.LineComment,
-                    lineCommentDraft = draft,
-                    lastLineComment = null,
-                    submissionError = null,
-                )
-            }
-        }
-    }
-
-    fun changeLineComment(draft: String) {
-        val state = uiState.value
-        val target = state.reviewLine ?: return
-        if (state.submitting) return
-        mutableUiState.update { it.copy(lineCommentDraft = draft) }
-        draftWrites.schedule(lineDraftKey(target), draft)
-    }
-
-    fun cancelLineComment() {
-        val state = uiState.value
-        if (state.submitting) return
-        state.reviewLine?.let { draftWrites.flush(lineDraftKey(it)) }
-        mutableUiState.update { it.copy(reviewLine = null) }
-    }
-
-    fun submitLineComment() {
-        val state = uiState.value
-        val target = state.reviewLine ?: return
-        val draft = state.lineCommentDraft
-        if (
-            !state.canCommentOnLines ||
-                state.submitting ||
-                state.loading ||
-                !validCommentBody(draft)
-        )
-            return
-        if (!diffContainsLine(target.patch, target.line, target.side)) return
-        submitCommand(
-            section = CollaborationSection.Files,
-            key = lineCommentKey(target),
-            draftSuffix = lineDraftKey(target),
-            draftText = draft,
-            onSuccess = { created ->
-                mutableUiState.update {
-                    if (it.reviewLine == target && it.lineCommentDraft == draft)
-                        it.copy(reviewLine = null, lineCommentDraft = "", lastLineComment = created)
-                    else it.copy(lastLineComment = created)
-                }
-            },
-            send = {
-                detail.createLineComment(
-                    draft,
-                    target.commitId,
-                    target.path,
-                    target.line,
-                    target.side,
-                )
-            },
-            readBack = { null },
-        )
-    }
-
-    private fun lineDraftKey(target: ReviewLineTarget): String =
-        "line/${target.commitId}/${target.path.length}:${target.path}/${target.side}/${target.line}"
-
     private fun clearDraft(suffix: String) {
         draftWrites.discard(suffix)
         draftStore.remove(viewerLogin, "$draftPrefix/$suffix")
@@ -1633,10 +1327,6 @@ internal class CollaborationDetailViewModel(
         if (state.item?.viewerCanEdit != true || state.submitting || state.unknownField("title")) {
             return
         }
-        updateTitleFromEditor(title)
-    }
-
-    private fun updateTitleFromEditor(title: String) {
         val snapshot =
             confirmedDetailState.data?.takeIf(detail::accepts) ?: uiState.value.item ?: return
         val trimmed = title.trim()
@@ -1751,7 +1441,6 @@ internal class CollaborationDetailViewModel(
         if (!state.canComment || state.loading || state.submitting || !validCommentBody(body))
             return
         submitCommand(
-            section = CollaborationSection.Discussion,
             key = newCommentKey(),
             draftSuffix = "comment",
             draftText = body,
@@ -1771,7 +1460,6 @@ internal class CollaborationDetailViewModel(
         val commit = state.item?.head?.sha ?: return
         val body = state.reviewDraft.takeUnless(String::isBlank)
         submitCommand(
-            section = CollaborationSection.Reviews,
             key = reviewKey(),
             draftSuffix = "review-form",
             encodeDraft = { Json.encodeToString(ReviewForm(state.reviewDraft, state.reviewEvent)) },
@@ -1861,7 +1549,6 @@ internal class CollaborationDetailViewModel(
     }
 
     private fun <R : Any> submitCommand(
-        section: CollaborationSection,
         key: MutationKey<R>,
         draftSuffix: String? = null,
         draftText: String = "",
@@ -1883,7 +1570,6 @@ internal class CollaborationDetailViewModel(
             it.copy(
                 submitting = true,
                 sendingInBackground = background,
-                submittedSection = section,
                 submissionError = null,
             )
         }
@@ -1974,8 +1660,10 @@ internal class CollaborationDetailViewModel(
                             else
                                 when (val error = latestError) {
                                     is WorkDetailCommentChangedException ->
-                                        "评论已在其他位置更新，请重新打开评论核对，草稿已保留"
-                                    is WorkDetailReviewChangedException -> "拉取请求已更新，请刷新后重新检查，草稿已保留。"
+                                        CurrentAppStrings.current.WorkDetail.CommentChangedDraftKept
+                                    is WorkDetailReviewChangedException ->
+                                        CurrentAppStrings.current.WorkDetail
+                                            .PullRequestChangedDraftKept
                                     null ->
                                         cmd.message
                                             ?: CurrentAppStrings.current.Common.MutationNotSubmitted
@@ -2017,37 +1705,41 @@ internal class CollaborationDetailViewModel(
 
 internal fun validCommentBody(body: String): Boolean = body.isNotBlank() && body.length <= 64_000
 
-internal fun collaborationErrorMessage(error: Throwable): String =
-    when (error) {
-        is WorkDetailTypeMismatchException -> "编号对应的内容类型不符，请从正确的议题或拉取请求列表打开"
-        is WorkDetailReviewChangedException -> "拉取请求已更新，请刷新后重新检查"
+internal fun collaborationErrorMessage(error: Throwable): String {
+    val strings = CurrentAppStrings.current
+    return when (error) {
+        is WorkDetailTypeMismatchException -> strings.WorkDetail.ContentTypeMismatch
+        is WorkDetailReviewChangedException -> strings.WorkDetail.PullRequestChanged
         is HttpException ->
-            when (error.code()) {
-                401 -> "会话已失效，请重新登录"
-                403,
-                429 -> "GitHub 拒绝请求，请检查权限或稍后重试"
-                404 -> "找不到该内容，或当前账号无权访问"
-                422 -> "GitHub 未接受该操作，请检查内容和当前状态"
-                else -> "GitHub 请求失败（HTTP ${error.code()}）"
+            when (val code = error.code()) {
+                401 -> strings.Common.SessionExpired
+                403 -> strings.Repository.ReadForbidden
+                404 -> strings.Repository.ReadNotFound
+                422 -> strings.Repository.WriteRejected
+                429 -> strings.Notifications.RateLimited
+                else -> strings.Repository.HttpFailed(code)
             }
-        is IOException -> "网络连接失败，请检查网络后重试"
-        is SerializationException -> "无法解析 GitHub 返回的数据"
+        is IOException -> strings.Repository.NetworkFailed
+        is SerializationException -> strings.Repository.ParseFailed
         is GithubPageException -> {
             val message = error.message.orEmpty()
             when {
-                message.contains("rate limit", ignoreCase = true) -> "GitHub 请求过于频繁，请稍后重试"
-                message.contains("Bad credentials", ignoreCase = true) -> "会话已失效，请重新登录"
-                else -> "GitHub 请求失败，请稍后重试"
+                message.contains("rate limit", ignoreCase = true) ->
+                    strings.Notifications.RateLimited
+                message.contains("Bad credentials", ignoreCase = true) ->
+                    strings.Common.SessionExpired
+                else -> strings.Notifications.RequestFailed
             }
         }
-        else -> "操作失败，请稍后重试"
+        else -> strings.Repository.OperationFailed
     }
+}
 
 private fun githubBrowserUrl(url: String?): String? =
     url?.toHttpUrlOrNull()
         ?.takeIf {
             it.isHttps &&
-                it.host == "github.com" &&
+                it.host == GithubWebHost &&
                 it.port == 443 &&
                 it.username.isEmpty() &&
                 it.password.isEmpty() &&

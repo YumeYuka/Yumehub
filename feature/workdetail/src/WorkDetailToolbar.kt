@@ -24,18 +24,9 @@ import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.api.dto.canMerge
 import moe.yumeyuka.yumehub.data.cache.WritePhase
-import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.theme.WorkColors
-
-internal fun CollaborationSection.label(strings: WorkDetailStrings): String =
-    when (this) {
-        CollaborationSection.Discussion -> strings.Discussion
-        CollaborationSection.Reviews -> strings.Reviews
-        CollaborationSection.Files -> strings.Files
-        CollaborationSection.Commits -> strings.Commits
-    }
 
 @Composable
 internal fun WorkDetailToolbar(
@@ -69,8 +60,7 @@ internal fun WorkDetailToolbar(
         GlasmioIconButton(
             onClick = onSubscription,
             enabled =
-                !state.item?.nodeId.isNullOrBlank() &&
-                    state.subscription?.canSubscribe != false,
+                !state.item?.nodeId.isNullOrBlank() && state.subscription?.canSubscribe != false,
             size = 48.dp,
         ) {
             AppIcon(
@@ -88,8 +78,7 @@ internal fun WorkDetailToolbar(
             val colors = LocalGlassColors.current
             CompositionLocalProvider(
                 LocalGlassColors provides
-                    if (merging) colors.copy(prominentContainer = WorkColors.open)
-                    else colors,
+                    if (merging) colors.copy(prominentContainer = WorkColors.open) else colors,
             ) {
                 GlasmioButton(
                     onClick = if (merging) onMerge else onComment,
