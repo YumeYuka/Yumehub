@@ -345,10 +345,10 @@ fun ActionsPage(
                 vm.artifactPageLoading != null ||
                 vm.artifactAppendFailed ||
                 vm.artifactFailure != null ||
-                artifacts?.next != null ||
-                (artifacts != null && files.isEmpty())
+                artifacts?.next != null
         val artifactCount = files.size + if (artifactStatus) 1 else 0
-        if (artifactCount > 0)
+        val artifactsEmpty = artifacts != null && files.isEmpty() && !artifactStatus
+        if (artifactCount > 0 || artifactsEmpty)
             item(key = "artifacts-heading") {
                 SectionHeader(strings.Release.Artifacts, Modifier.padding(bottom = 8.dp))
             }
@@ -376,6 +376,10 @@ fun ActionsPage(
                 }
             }
         }
+        if (artifactsEmpty)
+            item(key = "artifacts-empty") {
+                EmptyState(EmptyScene.Inbox, strings.Activity.NoArtifacts)
+            }
         if (artifactStatus)
             item(key = "artifacts-status") {
                 LazyGroupedRow(files.size, artifactCount) {
@@ -402,7 +406,6 @@ fun ActionsPage(
                                 enabled = host.navigationEnabled,
                                 onClick = vm::loadMoreArtifacts,
                             )
-                        else -> GlasmioListRow(title = strings.Activity.NoArtifacts)
                     }
                 }
             }
@@ -411,8 +414,7 @@ fun ActionsPage(
             vm.failure != null ||
                 vm.appending ||
                 vm.loading && detail == null ||
-                detail?.next != null ||
-                (detail != null && jobs.isEmpty())
+                detail?.next != null
         val jobCount = jobs.size + if (jobStatus) 1 else 0
         itemsIndexed(jobs, key = { _, job -> "job:${job.id}" }, contentType = { _, _ -> "job" }) {
             index,
@@ -425,6 +427,14 @@ fun ActionsPage(
                 WorkflowRow(job, onClick = null, separator = index > 0)
             }
         }
+        if (detail != null && jobs.isEmpty() && !jobStatus)
+            item(key = "jobs-empty") {
+                EmptyState(
+                    EmptyScene.Inbox,
+                    strings.Activity.NoJobs,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
         if (jobStatus)
             item(key = "jobs-status") {
                 LazyGroupedRow(
@@ -448,7 +458,6 @@ fun ActionsPage(
                                 enabled = host.navigationEnabled && !vm.loading,
                                 onClick = { vm.load(append = true) },
                             )
-                        else -> GlasmioListRow(title = strings.Activity.NoJobs)
                     }
                 }
             }

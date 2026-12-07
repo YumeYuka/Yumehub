@@ -157,6 +157,7 @@ internal fun ActionsHistoryPage(
                 }
             }
         val showAll = activity.AllRuns.contains(search.trim(), ignoreCase = true)
+        val catalogLoading = vm.catalog == null && !failed
         SearchSelectionSheet(
             visible = true,
             title = activity.WorkflowFilter,
@@ -177,7 +178,7 @@ internal fun ActionsHistoryPage(
                             }
                         }
                     LoadingContent(
-                        loading = vm.catalog == null && !failed,
+                        loading = catalogLoading,
                         placeholder = { TitleRowPlaceholder(showTopSeparator = showAll) },
                     ) {
                         Column {
@@ -191,20 +192,23 @@ internal fun ActionsHistoryPage(
                                     }
                                 }
                             }
-                            when {
-                                failed ->
-                                    GlasmioListRow(
-                                        title = activity.LoadFailed,
-                                        detail = strings.Common.Retry,
-                                        onClick = { retry++ },
-                                    )
-                                !showAll && options.isEmpty() ->
-                                    GlasmioListRow(title = activity.NoWorkflows)
-                            }
                         }
                     }
                 }
             }
+            if (failed && options.isEmpty())
+                item(key = "workflow-filter-error") {
+                    ReadFailureState(
+                        offline = false,
+                        message = activity.LoadFailed,
+                        retry = { retry++ },
+                        modifier = Modifier.fillParentMaxHeight(0.65f),
+                    )
+                }
+            else if (!showAll && options.isEmpty())
+                item(key = "workflow-filter-empty") {
+                    EmptyState(scene = EmptyScene.Inbox, title = activity.NoWorkflows)
+                }
         }
     }
     if (form && selected != null) {

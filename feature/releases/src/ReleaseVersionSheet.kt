@@ -25,7 +25,6 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 import io.github.yumeyucca.lucide.Check
 import io.github.yumeyucca.lucide.Lucide
@@ -36,6 +35,9 @@ import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.data.repository.invalidatesCachedContent
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.LazyGroupedRow
 import moe.yumeyuka.yumehub.ui.component.PagingSlotKeys
 import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
@@ -161,6 +163,22 @@ internal fun ReleaseVersionSheet(
                     retry = retry,
                     modifier = Modifier.fillParentMaxHeight(0.65f),
                 )
+            } else if (
+                footer &&
+                    !appending &&
+                    index == size - 1 &&
+                    match == null &&
+                    failure == null &&
+                    !canLoadMore &&
+                    matches.isEmpty()
+            ) {
+                EmptyState(
+                    scene = if (query.isEmpty()) EmptyScene.Inbox else EmptyScene.Search,
+                    title =
+                        if (query.isEmpty()) strings.Release.Empty
+                        else strings.Release.NoMatchingVersions,
+                    modifier = Modifier.fillParentMaxHeight(0.6f),
+                )
             } else {
                 LazyGroupedRow(index, size) {
                     LoadingContent(
@@ -187,13 +205,7 @@ internal fun ReleaseVersionSheet(
                                         if (pages.itemCount > 0) pages[pages.itemCount - 1]
                                     },
                                 )
-                            else ->
-                                GlasmioListRow(
-                                    title =
-                                        if (query.isEmpty()) strings.Release.Empty
-                                        else strings.Release.NoMatchingVersions,
-                                    showTopSeparator = false,
-                                )
+                            else -> Unit
                         }
                     }
                 }

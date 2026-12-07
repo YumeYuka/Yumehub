@@ -38,7 +38,6 @@ fun ChoiceSheet(
     label: (String) -> String = { it },
 ) {
     LaunchedEffect(visible) { if (visible) onQueryChange("") }
-    if (visible) LoadFailureToast(error, error.orEmpty())
     val pendingMore = hasMore && error == null
     val allocator = remember(query) { PagingSlotKeys("choice:$query") }
     val keys =
@@ -56,15 +55,24 @@ fun ChoiceSheet(
         showConfirm = false,
     ) { finish ->
         when {
-            error != null && choices.isEmpty() ->
+            error != null && choices.isEmpty() -> {
+                val message = error
                 item {
-                    GlasmioListRow(
-                        title = LocalAppStrings.current.Common.Retry,
-                        onClick = onRetry,
+                    ReadFailureState(
+                        offline = false,
+                        message = message,
+                        retry = onRetry,
+                        modifier = Modifier.fillParentMaxHeight(0.65f),
                     )
                 }
+            }
             !loading && choices.isEmpty() && !pendingMore ->
-                item { GlasmioGroupedList { GlasmioListRow(title = empty) } }
+                item {
+                    EmptyState(
+                        scene = if (query.isBlank()) EmptyScene.Inbox else EmptyScene.Search,
+                        title = empty,
+                    )
+                }
             else ->
                 itemsIndexed(keys, key = { _, key -> key }) { index, _ ->
                     val branch = choices.getOrNull(index)

@@ -50,6 +50,8 @@ import moe.yumeyuka.yumehub.locale.WorkDetailStrings
 import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.GithubBrandIcon
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
@@ -287,7 +289,10 @@ private fun WorkInfoSections(
             ) {
                 if (fields != null) {
                     if (fields.isEmpty()) {
-                        GlasmioListRow(title = strings.NoIssueFieldValue, showDisclosure = false)
+                        EmptyState(
+                            scene = EmptyScene.Inbox,
+                            title = strings.NoIssueFieldValue,
+                        )
                     } else {
                         fields.forEachIndexed { index, field ->
                             GlasmioListRow(
@@ -796,12 +801,12 @@ private fun WorkPropertySelectionSheet(
                         }
                 if (rows.isEmpty()) {
                     item(key = "work-property-empty") {
-                        GlasmioGroupedList {
-                            GlasmioListRow(
-                                title = strings.NoPropertyOptions,
-                                showDisclosure = false,
-                            )
-                        }
+                        EmptyState(
+                            scene =
+                                if (editor.query.isBlank()) EmptyScene.Inbox
+                                else EmptyScene.Search,
+                            title = strings.NoPropertyOptions,
+                        )
                     }
                 } else if (editor.property == WorkProperty.Labels) {
                     item(key = "work-property-labels") {

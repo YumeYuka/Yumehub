@@ -3,9 +3,11 @@ package moe.yumeyuka.yumehub.feature.actions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.yumeyucca.lucide.*
@@ -15,6 +17,8 @@ import moe.yumeyuka.yumehub.data.repository.WorkflowOption
 import moe.yumeyuka.yumehub.data.repository.WorkflowRepository
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.ListRowPlaceholder
@@ -130,8 +134,21 @@ internal fun WorkflowDispatchSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         failed ->
-                            GlasmioListRow(title = strings.Activity.LoadFailed, detail = strings.Common.Retry, onClick = { retry++ })
-                        unavailable -> GlasmioListRow(title = strings.Activity.ManualUnavailable)
+                            EmptyState(
+                                scene = EmptyScene.Inbox,
+                                title = strings.Activity.LoadFailed,
+                                modifier = Modifier.fillMaxWidth(),
+                                action = {
+                                    GlasmioButton(onClick = { retry++ }) {
+                                        Text(strings.Common.Retry, style = GlasmioTheme.textStyles.body)
+                                    }
+                                },
+                            )
+                        unavailable ->
+                            EmptyState(
+                                scene = EmptyScene.Inbox,
+                                title = strings.Activity.ManualUnavailable,
+                            )
                     }
                     fields.orEmpty().forEach { field ->
                         ListSection(field.key) {

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
@@ -16,9 +15,13 @@ import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.X
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.FilterChoiceRow
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
+import moe.yumeyuka.yumehub.ui.component.FilterChoiceRow
 import moe.yumeyuka.yumehub.ui.component.MutationRecoveryRow
+import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 
 @Composable
 internal fun RepositoryListsSheet(
@@ -60,8 +63,7 @@ internal fun RepositoryListsSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             if (state.phase == WritePhase.PENDING)
                 GlasmioListRow(title = strings.Common.MutationPending)
@@ -79,11 +81,14 @@ internal fun RepositoryListsSheet(
             when {
                 state.loading -> GlasmioGroupedList { GlasmioListRow(title = profile.LoadingLists) }
                 state.failed ->
-                    GlasmioGroupedList {
-                        GlasmioListRow(title = profile.ListLoadFailed, onClick = onRetry)
-                    }
+                    ReadFailureState(
+                        offline = false,
+                        message = profile.ListLoadFailed,
+                        retry = onRetry,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 state.lists.isEmpty() ->
-                    GlasmioGroupedList { GlasmioListRow(title = profile.EmptyLists) }
+                    EmptyState(scene = EmptyScene.Inbox, title = profile.EmptyLists)
                 else ->
                     GlasmioGroupedList {
                         state.lists.forEachIndexed { index, list ->

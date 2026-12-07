@@ -14,8 +14,10 @@ import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.PagingSlotKeys
+import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
@@ -142,7 +144,6 @@ internal fun WorkBaseBranchSheet(
                 initialLoading = state.branchLoading && branchChoices.isEmpty(),
             )
         }
-    if (state.branchError) LoadFailureToast(Unit, strings.PropertyLoadFailed)
     SearchSelectionSheet(
         visible = true,
         title = strings.ChangeBaseBranch,
@@ -160,7 +161,19 @@ internal fun WorkBaseBranchSheet(
         },
         confirmEnabled = canChangeBase && selected != null && selected != current,
     ) { _ ->
-        if (state.branchError) {
+        if (state.branchError && branchChoices.isEmpty()) {
+            item(key = "base-branch-retry") {
+                ReadFailureState(
+                    offline = false,
+                    message = strings.PropertyLoadFailed,
+                    retry = {
+                        if (state.branchCursor != null) viewModel.loadMoreBaseBranches()
+                        else viewModel.searchBaseBranches(state.branchQuery)
+                    },
+                    modifier = Modifier.fillParentMaxHeight(0.6f),
+                )
+            }
+        } else if (state.branchError) {
             item(key = "base-branch-retry") {
                 GlasmioGroupedList {
                     GlasmioListRow(
@@ -180,7 +193,11 @@ internal fun WorkBaseBranchSheet(
                 state.branchCursor == null
         ) {
             item(key = "base-branch-empty") {
-                GlasmioListRow(title = LocalAppStrings.current.Workspaces.NoMatchingBranches)
+                EmptyState(
+                    scene =
+                        if (state.branchQuery.isBlank()) EmptyScene.Inbox else EmptyScene.Search,
+                    title = LocalAppStrings.current.Workspaces.NoMatchingBranches,
+                )
             }
         }
         itemsIndexed(

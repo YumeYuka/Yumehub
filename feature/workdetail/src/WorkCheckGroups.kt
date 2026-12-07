@@ -14,6 +14,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.data.repository.invalidatesCachedContent
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
 import moe.yumeyuka.yumehub.ui.component.ReadFailureState
@@ -32,7 +34,7 @@ internal fun WorkCheckGroups(
     val strings = LocalAppStrings.current
     val work = strings.WorkDetail
     if (head.isNullOrBlank()) {
-        GlasmioGroupedList { GlasmioListRow(title = work.NoChecksCommit, showTopSeparator = false) }
+        EmptyState(scene = EmptyScene.Inbox, title = work.NoChecksCommit)
         return
     }
     key(head) {

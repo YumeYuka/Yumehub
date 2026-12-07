@@ -16,8 +16,11 @@ import io.github.yumeyucca.lucide.Lucide
 import moe.yumeyuka.yumehub.data.repository.UserRepositoryList
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.FilterChoiceRow
+import moe.yumeyuka.yumehub.ui.component.ReadFailureState
+import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
 
 @Composable
 internal fun StarredListSelectionSheet(
@@ -36,11 +39,10 @@ internal fun StarredListSelectionSheet(
     val strings = LocalAppStrings.current
     val profile = strings.Profile
     var draftId by remember(visible) { mutableStateOf(selectedListId) }
-    val filteredLists =
-        lists.filter {
-            it.name.contains(query.trim(), ignoreCase = true) ||
-                it.description.orEmpty().contains(query.trim(), ignoreCase = true)
-        }
+    val filteredLists = lists.filter {
+        it.name.contains(query.trim(), ignoreCase = true) ||
+            it.description.orEmpty().contains(query.trim(), ignoreCase = true)
+    }
     SearchSelectionSheet(
         visible = visible,
         title = profile.Lists,
@@ -48,7 +50,8 @@ internal fun StarredListSelectionSheet(
         queryKey = query,
         onQueryChange = onQueryChange,
         onDismiss = onDismiss,
-        confirmEnabled = draftId == selectedListId || draftId == null || lists.any { it.id == draftId },
+        confirmEnabled =
+            draftId == selectedListId || draftId == null || lists.any { it.id == draftId },
         onConfirm = {
             if (draftId != selectedListId) onSelectList(lists.find { it.id == draftId })
             onDismiss()
@@ -75,32 +78,43 @@ internal fun StarredListSelectionSheet(
                 )
             }
         }
-        item {
-            GlasmioGroupedList(modifier = Modifier.padding(top = 12.dp)) {
-                val status = when {
-                    lists.isEmpty() && loading -> profile.LoadingLists
-                    lists.isEmpty() && failed -> profile.ListLoadFailed
-                    lists.isEmpty() -> profile.EmptyLists
-                    filteredLists.isEmpty() -> profile.NoMatchingLists
-                    else -> null
+        when {
+            lists.isEmpty() && loading ->
+                item {
+                    GlasmioGroupedList(modifier = Modifier.padding(top = 12.dp)) {
+                        GlasmioListRow(
+                            title = profile.LoadingLists,
+                            showDisclosure = false,
+                            showTopSeparator = false,
+                        )
+                    }
                 }
-                if (status != null) {
-                    GlasmioListRow(
-                        title = status,
-                        showDisclosure = false,
-                        showTopSeparator = false,
-                        onClick = if (lists.isEmpty() && failed && !loading) onRetry else null,
+            lists.isEmpty() && failed ->
+                item {
+                    ReadFailureState(
+                        offline = false,
+                        message = profile.ListLoadFailed,
+                        retry = onRetry,
+                        modifier = Modifier.fillParentMaxHeight(0.65f),
                     )
                 }
-                filteredLists.forEachIndexed { index, list ->
-                    FilterChoiceRow(
-                        title = list.name,
-                        checked = draftId == list.id,
-                        showTopSeparator = index > 0,
-                        onClick = { draftId = list.id },
-                    )
+            lists.isEmpty() ->
+                item { EmptyState(scene = EmptyScene.Inbox, title = profile.EmptyLists) }
+            filteredLists.isEmpty() ->
+                item { EmptyState(scene = EmptyScene.Search, title = profile.NoMatchingLists) }
+            else ->
+                item {
+                    GlasmioGroupedList(modifier = Modifier.padding(top = 12.dp)) {
+                        filteredLists.forEachIndexed { index, list ->
+                            FilterChoiceRow(
+                                title = list.name,
+                                checked = draftId == list.id,
+                                showTopSeparator = index > 0,
+                                onClick = { draftId = list.id },
+                            )
+                        }
+                    }
                 }
-            }
         }
     }
 }

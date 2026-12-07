@@ -42,7 +42,6 @@ import io.github.neoruaa.glasmio.glass.glassBackdropSource
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
-import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.yumeyucca.lucide.Eye
 import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.Pencil
@@ -51,6 +50,8 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AnimatedIcon
 import moe.yumeyuka.yumehub.ui.component.EditorDock
 import moe.yumeyuka.yumehub.ui.component.EditorDockActionSize
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.LocalEditorFocusReady
 import moe.yumeyuka.yumehub.ui.component.MarkdownEditAction
 import moe.yumeyuka.yumehub.ui.component.MarkdownEditorState
@@ -215,10 +216,10 @@ internal fun EditorMarkdownContent(
                 )
             }
             if (preview && empty) {
-                GlasmioListRow(
+                EmptyState(
+                    scene = EmptyScene.Inbox,
                     title = LocalAppStrings.current.Repository.ContentEmpty,
                     modifier = Modifier.padding(top = contentInsets.calculateTopPadding()),
-                    systemName = null,
                 )
             }
         }

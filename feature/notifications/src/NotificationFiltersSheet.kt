@@ -16,6 +16,8 @@ import io.github.yumeyucca.lucide.Check
 import io.github.yumeyucca.lucide.Lucide
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
 import moe.yumeyuka.yumehub.ui.component.SectionHeader
 
@@ -32,16 +34,17 @@ internal fun NotificationFiltersSheet(
     val strings = LocalAppStrings.current.Notifications
     val common = LocalAppStrings.current.Common
     var query by remember(visible) { mutableStateOf("") }
-    var draftRepository by remember(visible, selectedRepository) {
-        mutableStateOf(selectedRepository)
-    }
+    var draftRepository by
+        remember(visible, selectedRepository) {
+            mutableStateOf(selectedRepository)
+        }
     var draftReason by remember(visible, selectedReason) { mutableStateOf(selectedReason) }
     val normalizedQuery = query.trim()
-    val repositoryOptions =
-        buildList {
-            add(null to strings.AllRepositories)
-            repositories.forEach { add(it to it) }
-        }.filter { (_, label) -> label.contains(normalizedQuery, ignoreCase = true) }
+    val repositoryOptions = buildList {
+        add(null to strings.AllRepositories)
+        repositories.forEach { add(it to it) }
+    }
+        .filter { (_, label) -> label.contains(normalizedQuery, ignoreCase = true) }
     val reasonOptions =
         NotificationReasonFilter.entries.filter {
             it.label(strings).contains(normalizedQuery, ignoreCase = true)
@@ -62,9 +65,7 @@ internal fun NotificationFiltersSheet(
     ) { _ ->
         if (repositoryOptions.isEmpty() && reasonOptions.isEmpty()) {
             item {
-                GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
-                    GlasmioListRow(title = strings.NoMatchingFilters, showDisclosure = false)
-                }
+                EmptyState(scene = EmptyScene.Search, title = strings.NoMatchingFilters)
             }
         } else {
             if (repositoryOptions.isNotEmpty()) {

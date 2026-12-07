@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -29,7 +30,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.yumeyucca.lucide.Check
 import io.github.yumeyucca.lucide.CornerDownRight
 import io.github.yumeyucca.lucide.Feather
@@ -37,21 +37,24 @@ import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.X
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.api.dto.AssigneeOptionDto
-import moe.yumeyuka.yumehub.data.api.dto.WorkCreationDraft
-import androidx.compose.runtime.snapshotFlow
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationLabelDto
 import moe.yumeyuka.yumehub.data.api.dto.IssueTemplateOptionDto
 import moe.yumeyuka.yumehub.data.api.dto.IssueTypeOptionDto
 import moe.yumeyuka.yumehub.data.api.dto.MilestoneOptionDto
+import moe.yumeyuka.yumehub.data.api.dto.WorkCreationDraft
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.ChoiceSheet
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
-import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
+import moe.yumeyuka.yumehub.ui.component.ChoiceSheet
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.ListSection
-import moe.yumeyuka.yumehub.ui.component.replaceFormText
-import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
 import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
+import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
+import moe.yumeyuka.yumehub.ui.component.ReadFailureState
+import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
+import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
+import moe.yumeyuka.yumehub.ui.component.replaceFormText
 
 @Composable
 internal fun WorkCreationSheet(
@@ -110,10 +113,21 @@ internal fun WorkCreationSheet(
     val submitting = creationState.submitting
     val uncertain = creationState.uncertain
     val failure = creationState.failed
-    fun draft() = WorkCreationDraft(subject.text.toString(), body.text.toString(), base, head,
-        issueTypeId, milestoneId, labelIds, selectedAssignees, templateName)
+    fun draft() =
+        WorkCreationDraft(
+            subject.text.toString(),
+            body.text.toString(),
+            base,
+            head,
+            issueTypeId,
+            milestoneId,
+            labelIds,
+            selectedAssignees,
+            templateName,
+        )
     LaunchedEffect(visible, ready, submitting, uncertain) {
-        if (visible && ready && !submitting && !uncertain) snapshotFlow { draft() }.collect(onDraftChange)
+        if (visible && ready && !submitting && !uncertain)
+            snapshotFlow { draft() }.collect(onDraftChange)
     }
     val noIssueType = IssueTypeOptionDto("", work.NoIssueType)
     val selectedIssueType = issueTypes.firstOrNull { it.id == issueTypeId } ?: noIssueType
@@ -146,7 +160,8 @@ internal fun WorkCreationSheet(
                 actions = {
                     GlasmioIconButton(
                         enabled =
-                            ready && !submitting &&
+                            ready &&
+                                !submitting &&
                                 !uncertain &&
                                 subject.text.isNotBlank() &&
                                 (kind == CollaborationKind.Issue ||
@@ -162,9 +177,7 @@ internal fun WorkCreationSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(scroll)
-                .padding(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (kind == CollaborationKind.Issue && issueTemplates.isNotEmpty()) {
@@ -303,7 +316,11 @@ internal fun WorkCreationSheet(
                     GlasmioListRow(
                         title = head.ifBlank { work.HeadBranch },
                         leading = {
-                            AppIcon(Lucide.Feather, contentDescription = work.HeadBranch, size = 20.dp)
+                            AppIcon(
+                                Lucide.Feather,
+                                contentDescription = work.HeadBranch,
+                                size = 20.dp,
+                            )
                         },
                         showTopSeparator = false,
                         enabled = editable,
@@ -312,7 +329,11 @@ internal fun WorkCreationSheet(
                     GlasmioListRow(
                         title = base.ifBlank { work.BaseBranch },
                         leading = {
-                            AppIcon(Lucide.CornerDownRight, contentDescription = work.BaseBranch, size = 20.dp)
+                            AppIcon(
+                                Lucide.CornerDownRight,
+                                contentDescription = work.BaseBranch,
+                                size = 20.dp,
+                            )
                         },
                         enabled = editable,
                         onClick = { branchTarget = BranchTarget.Base },
@@ -328,7 +349,8 @@ internal fun WorkCreationSheet(
                 GlasmioGroupedList {
                     GlasmioListRow(
                         title = strings.Common.MutationUncertain,
-                        subtitle = creationState.errorMessage ?: strings.Common.MutationNotSubmitted,
+                        subtitle =
+                            creationState.errorMessage ?: strings.Common.MutationNotSubmitted,
                         systemName = null,
                     )
                     GlasmioListRow(
@@ -445,12 +467,22 @@ internal fun WorkCreationSheet(
         when {
             assigneePicker.loading && visibleAssignees.isEmpty() -> Unit
             assigneePicker.failed && visibleAssignees.isEmpty() ->
-                item { ReadFailureRow(strings.Activity.LoadFailed, onAssigneeRetry) }
+                item {
+                    ReadFailureState(
+                        offline = false,
+                        message = strings.Activity.LoadFailed,
+                        retry = onAssigneeRetry,
+                        modifier = Modifier.fillParentMaxHeight(0.65f),
+                    )
+                }
             !assigneePicker.loading && visibleAssignees.isEmpty() && !assigneePicker.hasMore ->
                 item {
-                    GlasmioGroupedList {
-                        GlasmioListRow(title = strings.WorkDetail.NoPropertyOptions)
-                    }
+                    EmptyState(
+                        scene =
+                            if (assigneePicker.query.isBlank()) EmptyScene.Inbox
+                            else EmptyScene.Search,
+                        title = strings.WorkDetail.NoPropertyOptions,
+                    )
                 }
             else -> {
                 items(visibleAssignees, key = AssigneeOptionDto::id) { assignee ->

@@ -26,11 +26,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.EmptyScene
-import moe.yumeyuka.yumehub.ui.component.UserAvatar
-import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
+import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 import moe.yumeyuka.yumehub.ui.component.SectionHeader
+import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
 
 @Composable
@@ -56,8 +57,9 @@ internal fun HomeFavoritesEditor(
             val next = page.nextCursor
             check(next == null || pane.cursors.add(next))
             pane.items =
-                (pane.items + page.items.filter { !it.nodeId.isNullOrBlank() })
-                    .distinctBy { it.nodeId }
+                (pane.items + page.items.filter { !it.nodeId.isNullOrBlank() }).distinctBy {
+                    it.nodeId
+                }
             pane.next = next
         } catch (error: CancellationException) {
             throw error
@@ -119,7 +121,8 @@ internal fun HomeFavoritesEditor(
                     SectionHeader(title, modifier = Modifier.padding(bottom = 8.dp))
                 }
                 itemsIndexed(candidates, key = { _, repo -> "candidate:${repo.nodeId}" }) {
-                    index, repo ->
+                    index,
+                    repo ->
                     FavoriteRepositoryRow(
                         repository = repo,
                         first = index == 0,
@@ -132,13 +135,24 @@ internal fun HomeFavoritesEditor(
             }
             when {
                 pane.error != null ->
-                    item {
-                        GlasmioListRow(
-                            title = strings.Home.RepositoryLoadFailed,
-                            detail = strings.Common.Retry,
-                            enabled = enabled,
-                            onClick = pane::loadMore,
-                        )
+                    if (pane.items.isEmpty()) {
+                        item {
+                            ReadFailureState(
+                                offline = false,
+                                message = strings.Home.RepositoryLoadFailed,
+                                retry = pane::loadMore,
+                                modifier = Modifier.fillParentMaxHeight(0.65f),
+                            )
+                        }
+                    } else {
+                        item {
+                            GlasmioListRow(
+                                title = strings.Home.RepositoryLoadFailed,
+                                detail = strings.Common.Retry,
+                                enabled = enabled,
+                                onClick = pane::loadMore,
+                            )
+                        }
                     }
                 pane.loading || pane.next != null ->
                     item {
@@ -153,7 +167,9 @@ internal fun HomeFavoritesEditor(
                     item {
                         EmptyState(
                             scene = if (query.isBlank()) EmptyScene.Inbox else EmptyScene.Search,
-                            title = if (query.isBlank()) strings.MyRepositories.Empty else strings.MyRepositories.EmptyFiltered,
+                            title =
+                                if (query.isBlank()) strings.MyRepositories.Empty
+                                else strings.MyRepositories.EmptyFiltered,
                         )
                     }
             }

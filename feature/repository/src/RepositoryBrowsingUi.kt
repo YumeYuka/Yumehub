@@ -12,7 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
@@ -21,9 +20,13 @@ import io.github.neoruaa.glasmio.ui.GlasmioTopBar
 import io.github.yumeyucca.lucide.GitBranch
 import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.X
-import moe.yumeyuka.yumehub.locale.RepositoryStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.locale.RepositoryStrings
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
+import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 import moe.yumeyuka.yumehub.ui.component.SelectionList
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
@@ -66,12 +69,12 @@ private fun RepositoryRefField(
     val common = LocalAppStrings.current.Common
     var choosing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val failure =
-        when (refs) {
-            is RepositoryLoad.Error -> refs.message
-            is RepositoryLoad.Ready -> refs.refreshError
-            RepositoryLoad.Loading -> null
-        }
+    val choices =
+        (refs as? RepositoryLoad.Ready)
+            ?.value
+            ?.filter { it.contains(query.trim(), ignoreCase = true) }
+            .orEmpty()
+    val refreshError = (refs as? RepositoryLoad.Ready)?.refreshError
     GlasmioListRow(
         title = label,
         subtitle =
@@ -118,18 +121,22 @@ private fun RepositoryRefField(
                 loading = refs is RepositoryLoad.Loading,
                 placeholder = { GlasmioGroupedList { repeat(3) { TitleRowPlaceholder(it > 0) } } },
             ) {
-                if (refs is RepositoryLoad.Ready) {
-                    val choices = refs.value.filter { it.contains(query.trim(), ignoreCase = true) }
-                    if (choices.isEmpty())
-                        GlasmioGroupedList {
-                            GlasmioListRow(
-                                title =
-                                    if (query.isBlank()) strings.RefsEmpty
-                                    else strings.NoMatchingRefs,
-                                systemName = null,
-                            )
-                        }
-                    else
+                when {
+                    refs is RepositoryLoad.Error ->
+                        ReadFailureState(
+                            offline = false,
+                            message = refs.message,
+                            retry = onLoadRefs,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    refs is RepositoryLoad.Ready && choices.isEmpty() ->
+                        EmptyState(
+                            scene = if (query.isBlank()) EmptyScene.Inbox else EmptyScene.Search,
+                            title =
+                                if (query.isBlank()) strings.RefsEmpty else strings.NoMatchingRefs,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    refs is RepositoryLoad.Ready ->
                         SelectionList(
                             values = choices,
                             selectedValue = value,
@@ -140,9 +147,11 @@ private fun RepositoryRefField(
                             },
                             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                         )
+                    else -> Unit
                 }
             }
-            failure?.let { GlasmioGroupedList { RepositoryRetryRow(it, onLoadRefs) } }
+            if (choices.isNotEmpty() && refreshError != null)
+                GlasmioGroupedList { RepositoryRetryRow(refreshError, onLoadRefs) }
         }
     }
 }

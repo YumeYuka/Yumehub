@@ -8,13 +8,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import moe.yumeyuka.yumehub.locale.ExploreStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
+import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.FilterChoiceRow
-import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
 import moe.yumeyuka.yumehub.ui.component.ListSection
+import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
 
 @Composable
 internal fun ExploreFiltersSheet(
@@ -91,12 +91,10 @@ internal fun ExploreFiltersSheet(
         }
         if (sorts.isEmpty() && activities.isEmpty() && !showAll) {
             item {
-                GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
-                    GlasmioListRow(
-                        title = strings.Notifications.NoMatchingFilters,
-                        showDisclosure = false,
-                    )
-                }
+                EmptyState(
+                    scene = EmptyScene.Search,
+                    title = strings.Notifications.NoMatchingFilters,
+                )
             }
         }
     }
