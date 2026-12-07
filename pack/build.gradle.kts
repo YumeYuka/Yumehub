@@ -4,12 +4,12 @@ plugins { id("com.android.library") }
 
 configure<LibraryExtension> {
   namespace = "com.github.yumeyucca.yumebox.loader"
-  compileSdk = 37
-  compileSdkMinor = 2
-  ndkVersion = "27.1.12297006"
+  compileSdk = libs.versions.androidCompileSdk.get().toInt()
+  compileSdkMinor = libs.versions.androidCompileSdkMinor.get().toInt()
+  ndkVersion = libs.versions.androidNdk.get()
 
   defaultConfig {
-    minSdk = 33
+    minSdk = libs.versions.androidMinSdk.get().toInt()
     ndk { abiFilters += "arm64-v8a" }
     externalNativeBuild.cmake {
       arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"

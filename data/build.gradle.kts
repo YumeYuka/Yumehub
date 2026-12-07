@@ -8,7 +8,6 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 }
 
 dependencies {
-    implementation(project(":core:common"))
     implementation(project(":core:model"))
 
     implementation(libs.mmkv)

@@ -11,10 +11,11 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
     onVariants { variant ->
         val suffix = variant.name.replaceFirstChar(Char::uppercaseChar)
-        val tables = tasks.register<GenerateLanguageTables>("generate${suffix}LanguageTables") {
-            colors.set(layout.projectDirectory.file("res/raw/github_language_colors.json"))
-            grammars.set(layout.projectDirectory.file("resources/textmate/languages.json"))
-        }
+        val tables =
+            tasks.register<GenerateLanguageTables>("generate${suffix}LanguageTables") {
+                colors.set(layout.projectDirectory.file("res/raw/github_language_colors.json"))
+                grammars.set(layout.projectDirectory.file("resources/textmate/languages.json"))
+            }
         variant.sources.kotlin?.addGeneratedSourceDirectory(tables, GenerateLanguageTables::output)
         val assets = layout.projectDirectory.dir("assets")
         val pack =
@@ -29,7 +30,6 @@ configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
 }
 
 dependencies {
-    api(project(":core:common"))
     api(project(":core:model"))
     // :ui 允许依赖 :data（组件渲染 data 的 DTO、主题读取默认强调色）。
     api(project(":data"))

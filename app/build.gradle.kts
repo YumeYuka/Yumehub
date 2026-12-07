@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.android.application)
     id("github.android.packed-apk")
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.kotlin.serialization)
 }
 
 val keystoreProperties =
@@ -13,20 +12,19 @@ val keystoreProperties =
         if (file.isFile) file.inputStream().use { load(it) }
     }
 
+val releaseKeystore =
+    rootProject.file(keystoreProperties.getProperty("keystore.path", "release.keystore"))
+
 val hasReleaseSigning =
     listOf("keystore.password", "key.alias", "key.password").all {
         !keystoreProperties.getProperty(it).isNullOrBlank()
-    } &&
-        rootProject.file(keystoreProperties.getProperty("keystore.path", "release.keystore")).isFile
+    } && releaseKeystore.isFile
 
 android {
     signingConfigs {
         create("release") {
             if (keystoreProperties.isNotEmpty()) {
-                storeFile =
-                    rootProject.file(
-                        keystoreProperties.getProperty("keystore.path", "release.keystore"),
-                    )
+                storeFile = releaseKeystore
                 storePassword = keystoreProperties.getProperty("keystore.password")
                 keyAlias = keystoreProperties.getProperty("key.alias")
                 keyPassword = keystoreProperties.getProperty("key.password")
@@ -37,20 +35,20 @@ android {
     }
 
     namespace = "moe.yumeyuka.yumehub"
-    compileSdk = 37
-    compileSdkMinor = 2
+    compileSdk = libs.versions.androidCompileSdk.get().toInt()
+    compileSdkMinor = libs.versions.androidCompileSdkMinor.get().toInt()
 
     defaultConfig {
         applicationId = "moe.yumeyuka.yumehub"
         // Glasmio requires API 33.
-        minSdk = 33
+        minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = 37
         versionCode = 1
         versionName = "0.0.1"
 
         // Release package is arm64-v8a only: no 32-bit ABIs, no emulator ABIs.
         ndk {
-            ndkVersion = "27.1.12297006"
+            ndkVersion = libs.versions.androidNdk.get()
             abiFilters.clear()
             abiFilters += "arm64-v8a"
         }
@@ -149,7 +147,6 @@ dependencies {
     coreLibraryDesugaring(libs.android.desugar.jdk.nio)
 
     // 模块化拆分后的共享层；feature 模块在拆分过程中逐个接入。
-    implementation(project(":core:common"))
     implementation(project(":core:model"))
     implementation(project(":data"))
     implementation(project(":locale"))
@@ -192,14 +189,11 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
 
-    // Local storage and paging.
+    // Local storage.
     implementation(libs.mmkv)
-    implementation(libs.androidx.paging.runtime)
-    implementation(libs.androidx.paging.compose)
 
-    // Coroutines, serialization and dependency injection.
+    // Coroutines and dependency injection.
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.serialization.json)
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
 
@@ -219,8 +213,6 @@ dependencies {
 
     // OAuth and networking.
     implementation(libs.appauth)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.kotlinx.serialization)
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
 

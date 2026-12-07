@@ -1,12 +1,18 @@
 import com.android.build.api.dsl.LibraryExtension
+import org.gradle.api.artifacts.VersionCatalogsExtension
 
 plugins { id("com.android.library") }
 
-configure<LibraryExtension> {
-    compileSdk = 37
-    compileSdkMinor = 2
+val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
-    defaultConfig { minSdk = 33 }
+fun sdkVersion(alias: String): Int =
+    catalog.findVersion(alias).orElseThrow().requiredVersion.toInt()
+
+configure<LibraryExtension> {
+    compileSdk = sdkVersion("androidCompileSdk")
+    compileSdkMinor = sdkVersion("androidCompileSdkMinor")
+
+    defaultConfig { minSdk = sdkVersion("androidMinSdk") }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

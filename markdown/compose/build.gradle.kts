@@ -7,5 +7,4 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 dependencies {
     api(project(":markdown:core"))
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.jsoup)
 }

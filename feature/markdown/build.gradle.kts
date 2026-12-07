@@ -5,7 +5,6 @@ plugins { id("github.android.feature") }
 configure<com.android.build.api.dsl.LibraryExtension> {
     namespace = "moe.yumeyuka.yumehub.feature.markdown"
     defaultConfig { consumerProguardFiles("consumer-rules.pro") }
-    compileOptions.isCoreLibraryDesugaringEnabled = true
 }
 
 configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
@@ -13,11 +12,12 @@ configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
         val suffix = variant.name.replaceFirstChar(Char::uppercaseChar)
         val pack =
             tasks.register<PackTextAssets>("pack${suffix}TextAssets") {
-                val web = "github-markdown/webview"
+                val directory = "github-markdown"
+                val web = "$directory/webview"
                 source.set(layout.projectDirectory.dir("assets"))
                 archiveIncludes.set(listOf("$web/*.html", "$web/*.css", "$web/*.js"))
-                passthrough.set(listOf("github-markdown/fonts/*"))
-                archiveName.set("github-markdown.xz")
+                passthrough.set(listOf("$directory/fonts/*"))
+                archiveName.set("$directory.xz")
             }
         variant.sources.assets?.addGeneratedSourceDirectory(pack, PackTextAssets::output)
     }
@@ -29,6 +29,4 @@ dependencies {
     implementation(project(":markdown:core"))
     implementation(project(":markdown:compose"))
     implementation(libs.sketch.compose)
-    implementation(libs.sketch.svg)
-    coreLibraryDesugaring(libs.android.desugar.jdk.nio)
 }

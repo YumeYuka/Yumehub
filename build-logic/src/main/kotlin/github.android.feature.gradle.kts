@@ -9,7 +9,6 @@ fun library(alias: String) = catalog.findLibrary(alias).orElseThrow().get()
 
 // feature 只向下依赖共享层，禁止依赖其他 feature。
 dependencies {
-    add("implementation", project(":core:common"))
     add("implementation", project(":core:model"))
     add("implementation", project(":data"))
     add("implementation", project(":ui"))

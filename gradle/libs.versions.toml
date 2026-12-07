@@ -5,6 +5,11 @@ protobuf = "3.25.9"
 kotlin = "2.4.21"
 ktfmt = "0.65"
 
+androidMinSdk = "33"
+androidCompileSdk = "37"
+androidCompileSdkMinor = "2"
+androidNdk = "27.1.12297006"
+
 coreKtx = "1.19.1"
 coreSplashscreen = "1.2.0"
 loaderAnnotation = "1.11.0"
@@ -104,6 +109,5 @@ sora-oniguruma-native = { module = "io.github.rosemoe:oniguruma-native", version
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
