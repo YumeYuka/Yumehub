@@ -29,8 +29,8 @@ import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
 import moe.yumeyuka.yumehub.data.api.dto.UserDto
 import moe.yumeyuka.yumehub.data.api.dto.workTarget
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.placeholders.AvatarPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.AnimatedCardField
+import moe.yumeyuka.yumehub.ui.component.placeholders.AvatarPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingCard
 import moe.yumeyuka.yumehub.ui.component.placeholders.PlaceholderTokens
 import moe.yumeyuka.yumehub.ui.component.placeholders.TextLinePlaceholder
@@ -103,7 +103,9 @@ private fun WorkItemContent(
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     WorkItemMeta(Lucide.MessageSquare, comments)
-                    AnimatedCardField(participants) { WorkItemMeta(Lucide.UsersRound, it) }
+                    AnimatedCardField(participants, expand = false) {
+                        WorkItemMeta(Lucide.UsersRound, it)
+                    }
                     AnimatedCardField(shown.subIssuesTotal?.takeIf { it > 0 }) { total ->
                         WorkItemMeta(
                             Lucide.ListChecks,
@@ -124,6 +126,7 @@ private fun WorkItemContent(
                     item.participantAvatars.takeIf {
                         (item.participantsCount ?: it.size) > 1 && it.isNotEmpty()
                     },
+                    expand = false,
                 ) {
                     ActivityAvatarStack(it)
                 }

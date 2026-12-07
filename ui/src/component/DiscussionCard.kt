@@ -156,7 +156,10 @@ private fun DiscussionCardContent(item: DiscussionListItemDto, onClick: (() -> U
                 if (item.closed) {
                     DiscussionStatusIcon(closed = true, size = 16.dp)
                 }
-                AnimatedCardField(item.commentAuthors.takeIf { it.isNotEmpty() }) { authors ->
+                AnimatedCardField(
+                    item.commentAuthors.takeIf { it.isNotEmpty() },
+                    expand = false,
+                ) { authors ->
                     DiscussionParticipantAvatars(authors)
                 }
             }
