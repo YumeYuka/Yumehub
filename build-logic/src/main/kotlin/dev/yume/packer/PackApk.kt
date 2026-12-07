@@ -212,6 +212,8 @@ class ApkPacker(
         DEX_NAME.matches(name) ||
             (NATIVE_LIBRARY.matches(name) && !BOOTSTRAP_LIBRARY.matches(name)) ||
             name.startsWith("${PayloadFormat.ROOT}/") ||
+            // 图标一律由 AppIconResolver 解析成矢量，SFCompose 字形分片在运行时不会被读取。
+            name.startsWith("assets/glasmio/sfcompose/") ||
             shouldStripReleaseMetadata(name)
 
     private fun sign(buildTools: File, apk: File) {

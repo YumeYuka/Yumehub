@@ -6,36 +6,51 @@ import java.security.MessageDigest
 import java.util.zip.ZipFile
 import org.tukaani.xz.XZInputStream
 
-internal fun verifyPackedPayload(apk: File, original: File) {
-    val rawEntries = ZipFile(original).use { raw ->
-        raw.entries().asSequence().map { it.name }.filter {
-            it.matches(Regex("""classes[0-9]*\.dex""")) || it.matches(Regex("""lib/[^/]+/[^/]+\.so"""))
-        }.toMutableSet()
-    }
+private val DexEntry = Regex("""classes[0-9]*\.dex""")
+private val NativeEntry = Regex("""lib/[^/]+/[^/]+\.so""")
+
+private fun ZipFile.payloadEntries() =
+    entries()
+        .asSequence()
+        .map { it.name }
+        .filter { DexEntry.matches(it) || NativeEntry.matches(it) }
+
+internal fun verifyPackedPayload(apk: File, original: File, originalClasses: ManifestClasses) {
+    val rawEntries =
+        ZipFile(original).use { raw ->
+            raw.payloadEntries().toMutableSet()
+        }
     ZipFile(apk).use { zip ->
         verifyReleaseMetadata(zip, original)
-        val bootstrap = zip.entries().asSequence().map { it.name }.filter {
-            it.matches(Regex("""classes[0-9]*\.dex""")) || it.matches(Regex("""lib/[^/]+/[^/]+\.so"""))
-        }.toList()
-        check(bootstrap.sorted() == listOf("classes.dex", "lib/arm64-v8a/libloader.so")) {
+        val bootstrap = zip.payloadEntries().sorted().toList()
+        check(bootstrap == listOf("classes.dex", LOADER_APK_ENTRY)) {
             "Invalid bootstrap layout: $bootstrap"
         }
-        val metadata = requireNotNull(zip.getEntry(PayloadFormat.METADATA)) { "Missing loader metadata" }
+        val metadata =
+            requireNotNull(zip.getEntry(PayloadFormat.METADATA)) { "Missing loader metadata" }
         DataInputStream(zip.getInputStream(metadata)).use { input ->
-            check(input.readInt() == PayloadFormat.MAGIC && input.readInt() == PayloadFormat.VERSION) {
+            check(
+                input.readInt() == PayloadFormat.MAGIC && input.readInt() == PayloadFormat.VERSION,
+            ) {
                 "Unsupported payload format"
             }
             check(input.readUTF().length == 64)
-            check(input.readUTF() == APP)
-            check(input.readUTF() == FACTORY)
+            check(input.readUTF() == originalClasses.application)
+            check(input.readUTF() == originalClasses.componentFactory)
             fun verifyEntry(native: Boolean) {
-                if (native) check(input.readUTF() == "arm64-v8a") { "Unexpected native ABI" }
+                if (native) check(input.readUTF() == LOADER_ABI) { "Unexpected native ABI" }
                 val path = input.readUTF()
                 val name = input.readUTF()
-                check(!name.contains('/') && !name.contains('\\') && path.startsWith("${PayloadFormat.ROOT}/"))
-                val rawName = if (native) "lib/arm64-v8a/$name" else name
-                check(rawEntries.remove(rawName) ||
-                    (native && rawEntries.remove(rawName.removeSuffix(".so") + ".xz.so"))) {
+                check(
+                    !name.contains('/') &&
+                        !name.contains('\\') &&
+                        path.startsWith("${PayloadFormat.ROOT}/"),
+                )
+                val rawName = if (native) "lib/$LOADER_ABI/$name" else name
+                check(
+                    rawEntries.remove(rawName) ||
+                        (native && rawEntries.remove(rawName.removeSuffix(".so") + ".xz.so")),
+                ) {
                     "Unexpected or duplicate payload: $rawName"
                 }
                 val size = input.readLong()
@@ -53,7 +68,9 @@ internal fun verifyPackedPayload(apk: File, original: File) {
                         digest.update(buffer, 0, read)
                     }
                 }
-                check(count == size && digest.digest().contentEquals(expected)) { "Corrupt payload $path" }
+                check(count == size && digest.digest().contentEquals(expected)) {
+                    "Corrupt payload $path"
+                }
             }
             val dexCount = input.readInt()
             check(dexCount in 1..zip.size())

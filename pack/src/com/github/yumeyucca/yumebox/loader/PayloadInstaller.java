@@ -15,7 +15,6 @@ import dalvik.system.PathClassLoader;
 
 final class PayloadInstaller {
     private static final String CACHE_MARKER = ".complete";
-    private static final String LAZY_CORE_LIBRARY = "libmihomocore.so";
     private static volatile Installation installedPayload;
     private PayloadInstaller() {
     }
@@ -47,12 +46,6 @@ final class PayloadInstaller {
                     ensureDirectory(dexDir);
 
                     List<PayloadMetadata.NativeEntry> nativeEntries = selectNativeEntries(metadata.nativeEntries);
-                    List<PayloadMetadata.NativeEntry> eagerNativeEntries = new ArrayList<>();
-                    for (PayloadMetadata.NativeEntry entry : nativeEntries) {
-                        if (!LAZY_CORE_LIBRARY.equals(entry.outputName())) {
-                            eagerNativeEntries.add(entry);
-                        }
-                    }
                     File nativeDir = null;
                     if (!nativeEntries.isEmpty()) {
                         nativeDir = safeChild(new File(payloadDir, "lib"), nativeEntries.get(0).abi(), "ABI");
@@ -60,7 +53,7 @@ final class PayloadInstaller {
                     }
                     File completeMarker = new File(payloadDir, CACHE_MARKER);
                     boolean cacheComplete = hasCompleteMarker(completeMarker, metadata.id)
-                            && hasExpectedPayloadFiles(metadata.dexEntries, dexDir, eagerNativeEntries, nativeDir);
+                            && hasExpectedPayloadFiles(metadata.dexEntries, dexDir, nativeEntries, nativeDir);
                     if (completeMarker.exists() && !cacheComplete && !completeMarker.delete()) {
                         throw new IOException("Unable to invalidate incomplete payload cache: " + completeMarker);
                     }
@@ -76,14 +69,12 @@ final class PayloadInstaller {
                             makeReadOnly(target);
                             dexFiles.add(target);
                         }
-                        if (!eagerNativeEntries.isEmpty()) {
-                            for (PayloadMetadata.NativeEntry entry : eagerNativeEntries) {
-                                File target = safeChild(nativeDir, entry.outputName(), "native output name");
-                                if (!cacheComplete && !isValid(target, entry.size(), entry.sha256())) {
-                                    extract(archive, entry.assetName(), entry.size(), entry.sha256(), target);
-                                }
-                                makeReadOnly(target);
+                        for (PayloadMetadata.NativeEntry entry : nativeEntries) {
+                            File target = safeChild(nativeDir, entry.outputName(), "native output name");
+                            if (!cacheComplete && !isValid(target, entry.size(), entry.sha256())) {
+                                extract(archive, entry.assetName(), entry.size(), entry.sha256(), target);
                             }
+                            makeReadOnly(target);
                         }
                     } finally {
                         if (archive != 0) {
@@ -99,13 +90,7 @@ final class PayloadInstaller {
                             nativeDir
                     );
                     RuntimeBootstrap.installClassLoader(loadedApk, payloadLoader);
-                    installedPayload = new Installation(
-                            metadata,
-                            payloadLoader,
-                            nativeDir,
-                            appInfo.sourceDir,
-                            nativeEntries
-                    );
+                    installedPayload = new Installation(metadata, payloadLoader);
                 }
                 return installedPayload;
             } catch (IOException | ReflectiveOperationException error) {
@@ -321,60 +306,6 @@ final class PayloadInstaller {
         }
     }
 
-    static String findNativeLibrary(String fileName) {
-        synchronized (PayloadInstaller.class) {
-            Installation installation = installedPayload;
-            if (installation == null || installation.nativeDirectory() == null) {
-                return null;
-            }
-            try {
-                File library = safeChild(
-                        installation.nativeDirectory(),
-                        fileName,
-                        "native library name"
-                );
-                PayloadMetadata.NativeEntry metadata = null;
-                for (PayloadMetadata.NativeEntry entry : installation.nativeEntries()) {
-                    if (fileName.equals(entry.outputName())) {
-                        metadata = entry;
-                        break;
-                    }
-                }
-                if (metadata == null) {
-                    return null;
-                }
-                if (hasExpectedSize(library, metadata.size())) {
-                    return library.getAbsolutePath();
-                }
-                if (library.exists() && !library.delete()) {
-                    return null;
-                }
-                long archive = NativePayloadExtractor.openArchive(installation.apkPath());
-                try {
-                    extract(
-                            archive,
-                            metadata.assetName(),
-                            metadata.size(),
-                            metadata.sha256(),
-                            library
-                    );
-                } finally {
-                    NativePayloadExtractor.closeArchive(archive);
-                }
-                makeReadOnly(library);
-                return library.getAbsolutePath();
-            } catch (IOException invalidLibrary) {
-                return null;
-            }
-        }
-    }
-
-    record Installation(
-            PayloadMetadata metadata,
-            ClassLoader classLoader,
-            File nativeDirectory,
-            String apkPath,
-            List<PayloadMetadata.NativeEntry> nativeEntries
-    ) {
+    record Installation(PayloadMetadata metadata, ClassLoader classLoader) {
     }
 }
