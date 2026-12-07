@@ -122,6 +122,7 @@ internal fun MarkdownSurface(
                 geometry = geometry.takeIf { failure == null },
                 modifier = if (viewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
                 visible = visible && inViewport,
+                animateReveal = native && !webLayout,
                 onPresented = if (failure == null) actions.onReady else null,
                 placeholder = {
                     if (viewport) MarkdownPlaceholder(Modifier.padding(contentPadding).padding(16.dp))

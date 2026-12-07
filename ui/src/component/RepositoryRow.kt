@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.placeholders.AnimatedCardField
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingCard
 import moe.yumeyuka.yumehub.ui.component.placeholders.RepositoryCardPlaceholderContent
@@ -79,6 +80,7 @@ private fun RepositoryCardContent(
 ) {
     val colors = GlasmioTheme.colors
     val textStyles = GlasmioTheme.textStyles
+    val strings = LocalAppStrings.current.Repository
     ActivityCardContent(
         cover = if (showCover) ({ RepositoryCover(repository.openGraphImageUrl) }) else null,
         onClick = onClick,
@@ -86,7 +88,8 @@ private fun RepositoryCardContent(
         header = {
             Column(Modifier.fillMaxWidth()) {
                 RepositoryCardHeading(repository)
-                AnimatedCardField(repository.description?.takeIf(String::isNotBlank)) { description ->
+                AnimatedCardField(repository.description?.takeIf(String::isNotBlank)) { description
+                    ->
                     Text(
                         description,
                         modifier = Modifier.padding(top = 14.dp),
@@ -105,12 +108,15 @@ private fun RepositoryCardContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 AnimatedCardField(repository.stargazersCount) { stars ->
-                    Stat(Lucide.Star, stars.toString(), "星标 $stars")
+                    Stat(Lucide.Star, stars.toString(), strings.StarCount(stars))
                 }
                 AnimatedCardField(contributorsCount ?: repository.forksCount) { count ->
-                    if (contributorsCount != null)
-                        Stat(Lucide.UserRound, "$count 个贡献者", "$count 个贡献者")
-                    else Stat(Lucide.BookCopy, count.toString(), "派生 $count")
+                    if (contributorsCount != null) {
+                        val label = strings.ContributorCount(count)
+                        Stat(Lucide.UserRound, label, label)
+                    } else {
+                        Stat(Lucide.BookCopy, count.toString(), strings.ForkCount(count))
+                    }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     AnimatedCardField(repository.language?.takeIf(String::isNotBlank)) { language ->
@@ -224,7 +230,7 @@ private fun CompactRepositoryRow(
         title =
             repository.name?.takeIf { it.isNotBlank() }
                 ?: repository.fullName?.substringAfter('/')?.takeIf { it.isNotBlank() }
-                ?: "未命名仓库",
+                ?: LocalAppStrings.current.Repository.Untitled,
         subtitle = owner,
         leading = {
             UserAvatar(

@@ -27,11 +27,15 @@ import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import io.github.yumeyucca.lucide.*
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.placeholders.AnimatedCardField
 import moe.yumeyuka.yumehub.ui.theme.ActivityColors
 import moe.yumeyuka.yumehub.ui.theme.readableForeground
+
+private const val GithubRecommendationActor = "github"
+private const val GithubRecommendationAvatar = "$GithubWebOrigin/$GithubRecommendationActor.png"
 
 @Composable
 fun FeedActivity(
@@ -55,11 +59,9 @@ fun FeedActivity(
             event.type == "ReleaseEvent" ||
                 event.type == "IssuesEvent" ||
                 event.type == "DiscussionEvent" -> ActivityColors.success
-            event.type.startsWith("PullRequest") || event.type == "ForkEvent" ->
-                ActivityColors.done
+            event.type.startsWith("PullRequest") || event.type == "ForkEvent" -> ActivityColors.done
             event.type == "WatchEvent" -> ActivityColors.starred
-            event.type == "PublicEvent" || event.type == "MemberEvent" ->
-                ActivityColors.severe
+            event.type == "PublicEvent" || event.type == "MemberEvent" -> ActivityColors.severe
             event.type == "CreateEvent" -> ActivityColors.accent
             else -> ActivityColors.neutral
         }
@@ -109,9 +111,8 @@ fun FeedActivity(
                     },
                 ) {
                     UserAvatar(
-                        url =
-                            if (recommended) "https://github.com/github.png" else actor?.avatarUrl,
-                        login = if (recommended) "github" else actor?.login,
+                        url = if (recommended) GithubRecommendationAvatar else actor?.avatarUrl,
+                        login = if (recommended) GithubRecommendationActor else actor?.login,
                         type = if (recommended) null else actor?.type,
                         size = avatarSize,
                     )
@@ -244,7 +245,8 @@ private fun FeedUserDetails(user: UserDto) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        AnimatedCardField(user.takeIf { it.publicRepos != null || it.followers != null }) { profile ->
+        AnimatedCardField(user.takeIf { it.publicRepos != null || it.followers != null }) { profile
+            ->
             Text(
                 listOfNotNull(
                         profile.publicRepos?.let(strings.Explore.RepositoryCount),

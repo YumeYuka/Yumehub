@@ -36,7 +36,6 @@ private val IosEaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
 private val IosEaseIn = CubicBezierEasing(0.42f, 0f, 1f, 1f)
 
 internal val CardEnterSpec = tween<Float>(360, easing = IosEaseOut)
-internal val CardExitSpec = tween<Float>(200, easing = IosEaseIn)
 val CardSizeSpec =
     spring<IntSize>(dampingRatio = 1f, stiffness = 320f, visibilityThreshold = IntSize(1, 1))
 private val CardContentEnterSpec = tween<Float>(300, easing = IosEaseOut)
@@ -113,6 +112,7 @@ fun LoadingOverlay(
     reservedHeight: Int,
     layoutWidth: Int,
     visible: Boolean = true,
+    animateReveal: Boolean = true,
     onPresented: (() -> Unit)? = null,
     placeholder: @Composable () -> Unit,
     content: @Composable () -> Unit,
@@ -131,6 +131,7 @@ fun LoadingOverlay(
         modifier = modifier,
         contentPending = false,
         reservedHeight = reservedHeight,
+        animate = animateReveal && LocalCardMotionEnabled.current,
         placeholder = placeholder,
     ) {
         Box(

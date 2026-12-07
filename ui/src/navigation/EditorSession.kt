@@ -24,20 +24,20 @@ sealed interface EditorFileReadStatus {
 
 /** 导航中传递同一编辑会话；正文变动立即回写调用方，不在页面副本中积压草稿。 */
 class EditorSession(
-    title: String,
+    val title: String,
     val kind: EditorSessionKind,
     source: String,
     language: String? = null,
     editable: Boolean = true,
     submitEnabled: Boolean = false,
     val originalSource: String? = null,
-    pageUrl: String? = null,
-    repositoryRootUrl: String? = null,
-    scrollToAnchor: String? = null,
+    val pageUrl: String? = null,
+    val repositoryRootUrl: String? = null,
+    val scrollToAnchor: String? = null,
     private val onSourceChange: (String) -> Unit = {},
     private val onSubmit: (() -> Unit)? = null,
     val onRequestEdit: (() -> Unit)? = null,
-    filePath: String? = null,
+    val filePath: String? = null,
     val previewOnOpen: Boolean = false,
     val headerContent: (@Composable () -> Unit)? = null,
     val submitLabel: String? = null,
@@ -47,22 +47,11 @@ class EditorSession(
         null,
     private val onDismiss: () -> Unit = {},
 ) {
+    companion object {
+        val FontSizeRange = 10..24
+    }
+
     private var disposed = false
-    var title by mutableStateOf(title)
-        private set
-
-    var pageUrl by mutableStateOf(pageUrl)
-        private set
-
-    var repositoryRootUrl by mutableStateOf(repositoryRootUrl)
-        private set
-
-    var scrollToAnchor by mutableStateOf(scrollToAnchor)
-        private set
-
-    var filePath by mutableStateOf(filePath)
-        private set
-
     var fileReadStatus by mutableStateOf<EditorFileReadStatus?>(null)
     var readingOriginal by mutableStateOf(false)
     var readHtml by mutableStateOf<String?>(null)
@@ -105,7 +94,7 @@ class EditorSession(
         private set
 
     fun changeFontSize(value: Int) {
-        if (!submitting && !closeRequested) fontSize = value.coerceIn(10, 24)
+        if (!submitting && !closeRequested) fontSize = value.coerceIn(FontSizeRange)
     }
 
     fun changeWordWrap(value: Boolean) {
@@ -152,31 +141,6 @@ class EditorSession(
         this.submitting = submitting
         this.submitEnabled = submitEnabled
         this.error = error
-    }
-
-    fun openMarkdownDocument(
-        title: String,
-        filePath: String,
-        pageUrl: String,
-        repositoryRootUrl: String?,
-        scrollToAnchor: String?,
-    ) {
-        if (disposed || closeRequested) return
-        this.title = title
-        this.filePath = filePath
-        this.pageUrl = pageUrl
-        this.repositoryRootUrl = repositoryRootUrl
-        this.scrollToAnchor = scrollToAnchor
-        readHtml = null
-        readingOriginal = false
-        update(
-            source = "",
-            editable = false,
-            submitting = false,
-            submitEnabled = false,
-            error = null,
-        )
-        fileReadStatus = EditorFileReadStatus.Loading
     }
 
     fun openMarkdownLink(url: String, openEditor: (EditorSession) -> Unit): Boolean =

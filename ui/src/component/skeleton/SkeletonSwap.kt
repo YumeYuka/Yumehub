@@ -55,8 +55,8 @@ private const val PlaceholderSlot = "skeleton-swap-placeholder"
  * @param contentPending 正文是否暂缓组合（页面转场等）；为 true 时正文不组合，只留骨架。
  * @param entrance 是否属于页面入场；为 false 时只在等待数据时出骨架。
  * @param reservedHeight Cached pixel height for the loading slot, or 0 to measure the skeleton.
- * @param animateLargeHeightChanges Interpolate height even when the change exceeds the default
- *   limit.
+ * @param parentAnimatesHeight Report the target height when the body starts fading in. The parent
+ *   animates and clips the frame; neither slot is scaled to fit it.
  */
 @Composable
 fun SkeletonSwap(
@@ -65,12 +65,12 @@ fun SkeletonSwap(
     contentPending: Boolean = loading,
     entrance: Boolean = LocalSkeletonEntrance.current?.presented == false,
     reservedHeight: Int = 0,
-    animateLargeHeightChanges: Boolean = false,
+    parentAnimatesHeight: Boolean = false,
+    animate: Boolean = LocalCardMotionEnabled.current,
     placeholder: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val routeReady = LocalRouteEntryReady.current
-    val animate = LocalCardMotionEnabled.current
     // A measured document is being remounted. Wait for this renderer, not another entrance.
     val restoring = reservedHeight > 0
     var hasSettledBody by remember {
@@ -128,7 +128,7 @@ fun SkeletonSwap(
     val handoff = reveal?.takeUnless { waiting }
     val hold = waiting || handoff != null
     Layout(
-        modifier = modifier.clipToBounds(),
+        modifier = if (parentAnimatesHeight) modifier else modifier.clipToBounds(),
         content = {
             if (!deferBody) {
                 CompositionLocalProvider(LocalSkeletonEntrance provides null) {
@@ -166,16 +166,16 @@ fun SkeletonSwap(
                     ?: limits.minHeight)
                 .coerceIn(limits.minHeight, limits.maxHeight)
         val target = body?.height ?: reserved
-        val easeHeight =
-            animateLargeHeightChanges ||
-                abs(target - reserved) <= SkeletonTiming.MaxHeightTravel.roundToPx()
         val width =
             if (waiting) maxOf(body?.width ?: 0, skeleton?.width ?: 0, limits.minWidth)
             else body?.width ?: skeleton?.width ?: limits.minWidth
         val height =
             when {
                 waiting -> reserved
-                handoff != null && easeHeight && target != reserved ->
+                handoff == null || target == reserved -> target
+                // Retarget the parent once, when the fade starts after its minimum visible time.
+                parentAnimatesHeight -> if (handoff.targetValue == 1f) target else reserved
+                abs(target - reserved) <= SkeletonTiming.MaxHeightTravel.roundToPx() ->
                     lerp(reserved, target, handoff.value.coerceIn(0f, 1f))
                 else -> target
             }
@@ -189,9 +189,11 @@ fun SkeletonSwap(
                 handoff != null && progress > 0f ->
                     body?.placeRelativeWithLayer(0, 0) {
                         alpha = progress
-                        val scale = lerp(SkeletonTiming.BodyStartScale, 1f, progress)
-                        scaleX = scale
-                        scaleY = scale
+                        if (!parentAnimatesHeight) {
+                            val scale = lerp(SkeletonTiming.BodyStartScale, 1f, progress)
+                            scaleX = scale
+                            scaleY = scale
+                        }
                         val radius = (1f - progress) * bodyBlur
                         renderEffect =
                             if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Decal) else null

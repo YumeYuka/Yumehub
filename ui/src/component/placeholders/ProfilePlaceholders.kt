@@ -31,22 +31,6 @@ fun UserRowPlaceholder(modifier: Modifier = Modifier) {
     }
 }
 
-/** 个人页顶部三个操作卡：图标与单行标签居中。 */
-@Composable
-fun ProfileActionPlaceholder(modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        AvatarPlaceholder(23.dp)
-        TextLinePlaceholder(
-            GlasmioTheme.textStyles.footnote.copy(fontSize = 12.sp),
-            fraction = 0.6f,
-        )
-    }
-}
-
 /** 资料卡沿用 60dp 行高，图标、文本列与分隔线位置与真实资料一致。 */
 @Composable
 fun ProfileDetailsPlaceholder(modifier: Modifier = Modifier) {

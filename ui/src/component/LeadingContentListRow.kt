@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 
 /** 原生列表行的间距封装：图标与头像共用槽位、文字起点及分隔线缩进。 */
@@ -23,7 +23,7 @@ fun LeadingContentListRow(
     showTopSeparator: Boolean = false,
     leading: @Composable () -> Unit,
 ) {
-    val horizontalPadding = GlasmioListRowDefaults.horizontalPadding
+    val horizontalPadding = AppListRowDefaults.horizontalPadding
     val leadingSize = 32.dp
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val minHeight = (if (subtitle == null) 52.dp else 72.dp) * fontScale

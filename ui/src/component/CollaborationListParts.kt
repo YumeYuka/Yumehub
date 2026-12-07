@@ -8,7 +8,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import java.io.IOException
 import kotlinx.serialization.SerializationException
-import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.data.repository.invalidatesCachedContent
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
@@ -132,28 +131,3 @@ fun Throwable.isEmptyStateNetworkFailure(): Boolean {
     }
     return false
 }
-
-/** 统一的错误文案映射，网络与 GitHub 状态码都归到这里。 */
-fun collaborationErrorMessage(error: Throwable): String =
-    when (error) {
-        is HttpException ->
-            when (error.code()) {
-                401 -> "会话已失效，请重新登录"
-                403,
-                429 -> "GitHub 拒绝请求，请检查权限或稍后重试"
-                404 -> "找不到该内容，或当前账号无权访问"
-                422 -> "GitHub 未接受该操作，请检查内容和当前状态"
-                else -> "GitHub 请求失败（HTTP ${error.code()}）"
-            }
-        is IOException -> "网络连接失败，请检查网络后重试"
-        is SerializationException -> "无法解析 GitHub 返回的数据"
-        is GithubPageException -> {
-            val message = error.message.orEmpty()
-            when {
-                message.contains("rate limit", ignoreCase = true) -> "GitHub 请求过于频繁，请稍后重试"
-                message.contains("Bad credentials", ignoreCase = true) -> "会话已失效，请重新登录"
-                else -> "GitHub 请求失败，请稍后重试"
-            }
-        }
-        else -> "操作失败，请稍后重试"
-    }

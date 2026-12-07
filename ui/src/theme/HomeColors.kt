@@ -12,7 +12,7 @@ object HomeColors {
     val watchers = Color(0xFFF9D462)
     val license = Color(0xFFC7464E)
     val organizations = ProfileColors.organizationsBackground
-    val repositories = Color(0xFF393F46)
+    val repositories = ProfileColors.repositoriesBackground
     val starred = Color(0xFFEAC54F)
     val icon = Color.White
 }

@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 
 /** 单标题列表行的内容占位；由调用方保留分组外壳。 */
@@ -22,7 +22,7 @@ fun TitleRowPlaceholder(showTopSeparator: Boolean = false) {
     Row(
         Modifier.fillMaxWidth()
             .height(PlaceholderTokens.ListRowHeight)
-            .padding(horizontal = GlasmioListRowDefaults.horizontalPadding)
+            .padding(horizontal = AppListRowDefaults.horizontalPadding)
             .glasmioGroupedListSeparator(GlasmioTheme.colors.separator, visible = showTopSeparator),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -34,7 +34,7 @@ fun TitleRowPlaceholder(showTopSeparator: Boolean = false) {
 @Composable
 fun ListRowPlaceholder(modifier: Modifier = Modifier) {
     val styles = GlasmioTheme.textStyles
-    val horizontalPadding = GlasmioListRowDefaults.horizontalPadding
+    val horizontalPadding = AppListRowDefaults.horizontalPadding
     GlasmioGroupedList(modifier = modifier) {
         Row(
             Modifier.fillMaxWidth().height(68.dp).padding(horizontal = horizontalPadding),

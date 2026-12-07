@@ -17,7 +17,6 @@ public data class ReleaseStrings(
     val Latest: String,
     val Prerelease: String,
     val Empty: String,
-    val VersionNotFound: String,
     val NoNotes: String,
     val LoadFailed: String,
 )
@@ -40,7 +39,6 @@ internal val ZhHansReleaseStrings: ReleaseStrings =
         Latest = "最新版",
         Prerelease = "预发布",
         Empty = "暂无发行版",
-        VersionNotFound = "未找到该发行版",
         NoNotes = "暂无发布说明",
         LoadFailed = "发行版加载失败",
     )
@@ -65,7 +63,6 @@ internal val EnReleaseStrings: ReleaseStrings =
         Latest = "Latest",
         Prerelease = "Pre-release",
         Empty = "No releases",
-        VersionNotFound = "Release not found",
         NoNotes = "No release notes",
         LoadFailed = "Unable to load the release",
     )

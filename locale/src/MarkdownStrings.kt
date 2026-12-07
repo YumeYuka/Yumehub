@@ -18,7 +18,7 @@ public data class MarkdownStrings(
     val MediaLoadFailed: String,
     val MediaProgress: String,
     val ImageLoadFailed: String,
-    val Retry: String = "",
+    val Retry: String,
 )
 
 internal val ZhHansMarkdownStrings: MarkdownStrings =

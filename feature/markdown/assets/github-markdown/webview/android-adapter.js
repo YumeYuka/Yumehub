@@ -115,16 +115,6 @@
     window.github._updateHeight = scheduleMeasure;
     // 保留官方资源，宿主统一接管高度，避免每次 github.load 重复观察 body。
     window.github._addHeightListener = () => {};
-    const style = document.createElement('style');
-    style.textContent = 'html,body{margin:0;padding:0;min-height:0;height:auto;overflow-x:hidden;overflow-anchor:none;}'
-      + '#content{display:flow-root;overflow-wrap:anywhere;}'
-      + '#content img,#content video,#content svg{max-width:100%;}'
-      + '#content pre,#content table{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;}'
-      + '#content pre,#content pre *,#content table,#content table *{touch-action:pan-x pan-y;}'
-      + '#content table{display:block;}';
-    style.textContent += '#content pre.android-native-code{display:flow-root;box-sizing:border-box;'
-      + 'padding:0!important;border:0!important;background:transparent!important;overflow:visible!important;}';
-    document.head.appendChild(style);
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(scheduleMeasure).observe(document.getElementById('content'));
     }
@@ -283,7 +273,8 @@
         } catch (_) { return null; }
       };
       fragment.content.querySelectorAll('*').forEach(element => {
-        for (const attribute of Array.from(element.attributes)) {
+        for (let index = element.attributes.length - 1; index >= 0; index--) {
+          const attribute = element.attributes[index];
           const name = attribute.name.toLowerCase();
           if (name.startsWith('on') || ['srcdoc', 'action', 'formaction', 'ping', 'autofocus'].includes(name)) {
             element.removeAttribute(attribute.name);

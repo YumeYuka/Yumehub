@@ -87,19 +87,6 @@ fun workStatusVisual(
     }
 }
 
-@Composable
-fun WorkStatusIcon(
-    kind: CollaborationKind,
-    state: String?,
-    draft: Boolean = false,
-    merged: Boolean = false,
-    stateReason: String? = null,
-    size: Dp = WorkStatusTokens.IconSize,
-) {
-    val status = workStatusVisual(kind, state, draft, merged, stateReason)
-    AppIcon(status.icon, contentDescription = null, size = size, tint = status.color)
-}
-
 /** 列表与详情共用状态标签；只有详情页的标签有独立操作。 */
 @Composable
 fun WorkStatusTag(

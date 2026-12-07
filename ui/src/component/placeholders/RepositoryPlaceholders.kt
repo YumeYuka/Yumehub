@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioButtonDefaults
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import moe.yumeyuka.yumehub.ui.component.ActivityCardContent
 import moe.yumeyuka.yumehub.ui.component.ActivityCardSpacing
 import moe.yumeyuka.yumehub.ui.component.RepositoryCoverShape
@@ -113,7 +113,7 @@ fun RepositoryEntryRowsPlaceholder(modifier: Modifier = Modifier) {
 
 @Composable
 private fun RepositoryEntryRowPlaceholder(showTopSeparator: Boolean) {
-    val horizontalPadding = GlasmioListRowDefaults.horizontalPadding
+    val horizontalPadding = AppListRowDefaults.horizontalPadding
     Row(
         Modifier.fillMaxWidth()
             .height(PlaceholderTokens.ListRowHeight)

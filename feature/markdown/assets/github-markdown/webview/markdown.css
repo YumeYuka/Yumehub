@@ -33,7 +33,6 @@ a {
 a:not([target]):hover {
   border-radius: 5px;
   background-color: var(--link-hover);
-  transition-duration: 0.2s;
   transform: scale(1.015);
 }
 
@@ -1033,4 +1032,44 @@ ol li:last-child .tlb-text {
 
 .tlb-line-height {
     line-height: 1em !important;
+}
+
+/* Android WebView layout, applied before the first document is mounted. */
+html, body {
+  min-height: 0;
+  height: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+}
+
+#content {
+  display: flow-root;
+  overflow-wrap: anywhere;
+}
+
+#content img, #content video, #content svg {
+  max-width: 100%;
+}
+
+#content pre, #content table {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+#content pre, #content pre *, #content table, #content table * {
+  touch-action: pan-x pan-y;
+}
+
+#content table {
+  display: block;
+}
+
+#content pre.android-native-code {
+  display: flow-root;
+  box-sizing: border-box;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  overflow: visible !important;
 }

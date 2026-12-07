@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,14 +16,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 
 @Composable
 fun ReleaseMetadataPlaceholder(modifier: Modifier = Modifier) {
     GlasmioGroupedList(modifier = modifier) {
         ReleasePlaceholderRow(68.dp, false) {
             AvatarPlaceholder(32.dp)
+            Spacer(Modifier.width(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextPlaceholder(height = 15.dp, fraction = 0.46f)
                 TextPlaceholder(height = 11.dp, fraction = 0.28f)
@@ -30,6 +32,7 @@ fun ReleaseMetadataPlaceholder(modifier: Modifier = Modifier) {
         }
         ReleasePlaceholderRow(PlaceholderTokens.ListRowHeight, true) {
             IconTilePlaceholder(23.dp)
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) { TextPlaceholder(Modifier.width(40.dp), fraction = 1f) }
             TextPlaceholder(Modifier.width(76.dp), fraction = 1f)
         }
@@ -53,6 +56,7 @@ fun ReleaseVersionPlaceholder(showTopSeparator: Boolean) {
 fun ReleaseAssetPlaceholder(showTopSeparator: Boolean) {
     ReleasePlaceholderRow(68.dp, showTopSeparator) {
         IconTilePlaceholder(23.dp)
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             TextPlaceholder(height = 15.dp, fraction = 0.72f)
             TextPlaceholder(height = 11.dp, fraction = 0.23f)
@@ -67,13 +71,12 @@ private fun ReleasePlaceholderRow(
     separator: Boolean,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val inset = GlasmioListRowDefaults.horizontalPadding
+    val inset = AppListRowDefaults.horizontalPadding
     Row(
         Modifier.fillMaxWidth()
             .height(height)
             .padding(horizontal = inset)
             .glasmioGroupedListSeparator(GlasmioTheme.colors.separator, visible = separator),
-        horizontalArrangement = Arrangement.spacedBy(inset),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )

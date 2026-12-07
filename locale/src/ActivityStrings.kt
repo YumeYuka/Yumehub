@@ -14,7 +14,6 @@ public data class ActivityStrings(
     val Replies: (Int) -> String,
     val Reply: String,
     val DiscussionAuthorRole: (String) -> String?,
-    val CommentFailed: String,
     val CommentUnconfirmed: String,
     val ActionFailed: String,
     val MarkAsAnswer: String,
@@ -40,10 +39,8 @@ public data class ActivityStrings(
     val Rerun: String,
     val RerunFailed: String,
     val ArtifactExpired: String,
-    val DownloadZip: String,
     val DownloadFailed: String,
     val NoArtifacts: String,
-    val RunSummary: String,
     val RerunSubmitted: String,
     val DebugLogging: String,
     val RunBranch: String,
@@ -51,12 +48,9 @@ public data class ActivityStrings(
     val RunSubmitted: String,
     val RunUncertain: String,
     val WorkflowFilter: String,
-    val NoWorkflowRuns: String,
     val NoJobs: String,
-    val NoSteps: String,
     val WorkflowRunCount: (Int) -> String,
     val WorkflowRunTitle: (String, Int) -> String,
-    val ElapsedSeconds: (Int) -> String,
     val State: (String) -> String,
 )
 
@@ -85,7 +79,6 @@ internal val ZhHansActivityStrings: ActivityStrings =
                 else -> null
             }
         },
-        CommentFailed = "未能发表评论，草稿已保留。",
         CommentUnconfirmed = "未能确认评论是否已发表。请返回讨论核对后再试，草稿已保留。",
         ActionFailed = "操作失败，请重试",
         MarkAsAnswer = "标记为答案",
@@ -111,10 +104,8 @@ internal val ZhHansActivityStrings: ActivityStrings =
         Rerun = "重新运行",
         RerunFailed = "重新运行失败的作业",
         ArtifactExpired = "工件已过期",
-        DownloadZip = "下载 ZIP",
         DownloadFailed = "工件下载失败，请检查账号的 Actions 读取权限",
         NoArtifacts = "没有工件",
-        RunSummary = "运行摘要",
         RerunSubmitted = "已提交重新运行请求",
         DebugLogging = "启用调试日志",
         RunBranch = "运行分支",
@@ -122,12 +113,9 @@ internal val ZhHansActivityStrings: ActivityStrings =
         RunSubmitted = "已提交工作流运行",
         RunUncertain = "未能确认是否已提交，请先查看运行历史",
         WorkflowFilter = "筛选工作流",
-        NoWorkflowRuns = "此工作流尚无运行记录",
         NoJobs = "此次运行没有作业",
-        NoSteps = "此作业没有步骤",
         WorkflowRunCount = { "运行 $it 次" },
         WorkflowRunTitle = { name, number -> "$name #$number" },
-        ElapsedSeconds = { if (it < 60) "$it 秒" else "${it / 60} 分 ${it % 60} 秒" },
         State = { value ->
             when (value.lowercase(java.util.Locale.ROOT)) {
                 "open" -> "进行中"
@@ -183,7 +171,6 @@ internal val EnActivityStrings: ActivityStrings =
                 else -> null
             }
         },
-        CommentFailed = "Could not post the comment. Your draft was kept.",
         CommentUnconfirmed =
             "Could not confirm posting. Go back and check the discussion before retrying. Your draft was kept.",
         ActionFailed = "Could not complete the action. Please retry.",
@@ -210,10 +197,8 @@ internal val EnActivityStrings: ActivityStrings =
         Rerun = "Re-run jobs",
         RerunFailed = "Re-run failed jobs",
         ArtifactExpired = "Artifact expired",
-        DownloadZip = "Download ZIP",
         DownloadFailed = "Artifact download failed. Check your Actions read access.",
         NoArtifacts = "No artifacts",
-        RunSummary = "Run summary",
         RerunSubmitted = "Re-run requested",
         DebugLogging = "Enable debug logging",
         RunBranch = "Run from branch",
@@ -221,11 +206,8 @@ internal val EnActivityStrings: ActivityStrings =
         RunSubmitted = "Workflow run submitted",
         RunUncertain = "Submission wasn't confirmed. Check the run history first.",
         WorkflowFilter = "Filter workflows",
-        NoWorkflowRuns = "This workflow hasn't run yet",
         NoJobs = "No jobs in this run",
-        NoSteps = "No steps in this job",
         WorkflowRunCount = { if (it == 1) "1 run" else "$it runs" },
         WorkflowRunTitle = { name, number -> "$name #$number" },
-        ElapsedSeconds = { if (it < 60) "${it}s" else "${it / 60}m ${it % 60}s" },
         State = { it.lowercase(java.util.Locale.ROOT).replace('_', ' ') },
     )

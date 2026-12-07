@@ -132,7 +132,6 @@ import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
-import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
@@ -153,6 +152,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import moe.yumeyuka.yumehub.locale.LocalAppStrings
 
 private val CapsuleLoupeHeight = 48.dp
 
@@ -160,6 +160,7 @@ private val CapsuleLoupeHeight = 48.dp
 private val CaretWidth = 2.dp
 private val CaretHeight = 24.dp
 private val HandleRadius = 9.dp
+private val HandleTouchSize = 48.dp
 
 internal val LocalGlasmioTextEditingHost =
     staticCompositionLocalOf<GlasmioTextEditingHost?> { null }
@@ -189,17 +190,6 @@ internal fun rememberGlasmioTextEditingHost(): GlasmioTextEditingHost {
     val windowView = LocalView.current.rootView
     val recording = rememberLayerBackdrop()
     return remember(windowView, recording) { GlasmioTextEditingHost(windowView, recording) }
-}
-
-/** A modal must own its chrome in its own window, rather than using the activity overlay. */
-@Composable
-internal fun GlasmioTextEditingWindow(backdrop: Backdrop, content: @Composable () -> Unit) {
-    if (LocalGlasmioTextEditingHost.current == null) content()
-    else
-        GlasmioTextSelectionHost(
-            backdrop = rememberCrossWindowBackdrop(backdrop),
-            content = content,
-        )
 }
 
 /**
@@ -1826,9 +1816,10 @@ private fun GlasmioEditingHandle(
 ) {
     val density = LocalDensity.current
     val color = LocalGlassColors.current.accent
-    val halfTouch = with(density) { 24.dp.toPx() }
+    val halfTouch = with(density) { HandleTouchSize.toPx() / 2f }
     val radius = with(density) { HandleRadius.toPx() }
     val collapsed = editor.value.selection.collapsed
+    val strings = LocalAppStrings.current.EditorMenu
     val shape = editingHandleShape(editor.value.selection, start)
     val tip = Offset(halfTouch, halfTouch) - editingHandleHeadOffset(shape, radius)
     val path = remember(shape, radius) { editingHandlePath(shape, radius) }
@@ -1838,10 +1829,14 @@ private fun GlasmioEditingHandle(
                 val position = if (collapsed) editor.drawnCaretHandleTip(root) ?: anchor else anchor
                 IntOffset((position.x - tip.x).roundToInt(), (position.y - tip.y).roundToInt())
             }
-            .size(48.dp)
+            .size(HandleTouchSize)
             .semantics {
                 contentDescription =
-                    if (editor.value.selection.collapsed) "光标" else if (start) "选区起点" else "选区终点"
+                    when {
+                        collapsed -> strings.Caret
+                        start -> strings.SelectionStart
+                        else -> strings.SelectionEnd
+                    }
             }
             .pointerInput(editor, start) {
                 awaitEachGesture {

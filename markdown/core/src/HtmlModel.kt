@@ -59,9 +59,6 @@ internal constructor(
 
     /** 适用于 code/pre/source；不会按视觉样式折叠空白或插入段落换行。 */
     fun textContent(): String = buildString { appendNodeText(this@HtmlElement) }
-
-    /** 只序列化已清洗的 IR；SVG 属性保持标准大小写，可交给原生 SVG 解码器。 */
-    fun toHtml(): String = buildString { appendNodeHtml(this@HtmlElement) }
 }
 
 private fun StringBuilder.appendNodeText(node: HtmlNode) {
@@ -70,44 +67,6 @@ private fun StringBuilder.appendNodeText(node: HtmlNode) {
         is HtmlElement -> node.children.forEach(::appendNodeText)
     }
 }
-
-private fun StringBuilder.appendNodeHtml(node: HtmlNode) {
-    when (node) {
-        is HtmlText -> appendEscaped(node.text, attribute = false)
-        is HtmlElement -> {
-            append('<').append(node.tag)
-            if (node.tag == "svg" && node.attr("xmlns") == null) {
-                append(" xmlns=\"http://www.w3.org/2000/svg\"")
-            }
-            if (node.tag == "svg" && node.attr("xmlns:xlink") == null) {
-                append(" xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
-            }
-            node.attributes.forEach { (name, value) ->
-                append(' ').append(name).append("=\"")
-                appendEscaped(value, attribute = true)
-                append('"')
-            }
-            append('>')
-            node.children.forEach(::appendNodeHtml)
-            if (node.tag !in HtmlVoidTags) append("</").append(node.tag).append('>')
-        }
-    }
-}
-
-private fun StringBuilder.appendEscaped(text: String, attribute: Boolean) {
-    text.forEach { character ->
-        when (character) {
-            '&' -> append("&amp;")
-            '<' -> append("&lt;")
-            '>' -> append("&gt;")
-            '"' -> if (attribute) append("&quot;") else append(character)
-            else -> append(character)
-        }
-    }
-}
-
-internal val HtmlVoidTags =
-    setOf("area", "br", "col", "hr", "img", "input", "source", "track", "wbr")
 
 enum class HtmlSemanticKind {
     GENERIC,

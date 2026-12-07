@@ -93,21 +93,3 @@ fun NotificationRowPlaceholder(modifier: Modifier = Modifier) {
         }
     }
 }
-
-/** 通知摘要占位：与摘要正文共用头像、行高和横向间距。 */
-@Composable
-fun NotificationPreviewPlaceholder(modifier: Modifier = Modifier) {
-    val metadataStyle =
-        GlasmioTheme.textStyles.footnote.copy(
-            fontSize = NotificationRowTokens.MetadataSize,
-            lineHeight = NotificationRowTokens.MetadataLineHeight,
-        )
-    Row(
-        modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        AvatarPlaceholder(NotificationRowTokens.AvatarSize)
-        TextLinePlaceholder(metadataStyle, Modifier.weight(1f), fraction = 0.78f)
-    }
-}

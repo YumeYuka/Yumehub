@@ -15,7 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 
 /** 提交卡占位：上方单行提交说明，下方 24dp 头像、提交人与右侧时间。 */
@@ -42,7 +42,7 @@ fun WorkspaceCommitPlaceholder(modifier: Modifier = Modifier) {
 /** 目录条目占位：20dp 图标、名称与右侧更新时间。 */
 @Composable
 fun WorkspacePlaceholderRow(showTopSeparator: Boolean) {
-    val horizontalPadding = GlasmioListRowDefaults.horizontalPadding
+    val horizontalPadding = AppListRowDefaults.horizontalPadding
     Row(
         Modifier.fillMaxWidth()
             .height(PlaceholderTokens.ListRowHeight)

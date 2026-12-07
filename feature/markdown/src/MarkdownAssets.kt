@@ -4,10 +4,18 @@ import android.content.res.AssetManager
 import java.io.InputStream
 import moe.yumeyuka.yumehub.ui.component.TextAssetArchive
 
-private val markdownArchive = TextAssetArchive("github-markdown.xz")
+internal const val MarkdownAssetHost = "appassets.androidplatform.net"
+private const val MarkdownAssetDirectory = "github-markdown"
+internal const val MarkdownWebAssetDirectory = "$MarkdownAssetDirectory/webview/"
+private const val MarkdownFontAssetDirectory = "$MarkdownAssetDirectory/fonts/"
+
+private val markdownArchive = TextAssetArchive("$MarkdownAssetDirectory.xz")
 
 internal fun AssetManager.openMarkdownAsset(name: String): InputStream =
-    markdownArchive.open(this, "github-markdown/webview/$name")
+    markdownArchive.open(this, "$MarkdownWebAssetDirectory$name")
+
+internal fun AssetManager.openMarkdownFont(name: String): InputStream =
+    open("$MarkdownFontAssetDirectory$name")
 
 /** 只缓存 APK 中不变的文本；调用方在 IO dispatcher 预热，不保留 AssetManager/Context。 */
 internal class MarkdownAssets private constructor(val installAdapterScript: String) {

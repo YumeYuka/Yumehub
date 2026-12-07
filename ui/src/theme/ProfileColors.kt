@@ -16,20 +16,4 @@ object ProfileColors {
         get() =
             if (GlasmioTheme.colors.isDark) GlasmioTheme.colors.secondaryContent
             else Color(0xFF9194A1)
-
-    val statusBackground: Color
-        @Composable
-        get() =
-            if (GlasmioTheme.colors.isDark) GlasmioTheme.colors.secondaryContent.copy(alpha = 0.08f)
-            else Color(0xFFF1F1F2)
-
-    val busyStatusBackground: Color
-        @Composable
-        get() =
-            if (GlasmioTheme.colors.isDark) GlasmioTheme.colors.elevatedBackground
-            else Color(0xFFFFFAE5)
-
-    val busyStatusContent: Color
-        @Composable
-        get() = if (GlasmioTheme.colors.isDark) GlasmioTheme.colors.content else Color(0xFF735C0F)
 }

@@ -22,7 +22,7 @@ import io.github.neoruaa.glasmio.core.GlasmioTheme
 /**
  * Markdown 正文和编辑器预览共用的正文骨架。
  *
- * 骨架保留标题、段落、引用和列表的大致排版关系，避免官方 HTML 或原生文档完成首帧前 只显示一块空白。它不承载文档语义，也不使用闪烁动画；真实内容出现时由调用方交叉淡入。
+ * 骨架保留标题、段落、引用和列表的大致排版关系，在正文首帧就绪前提供静态占位。
  */
 @Composable
 fun MarkdownPlaceholder(modifier: Modifier = Modifier, compact: Boolean = false) {

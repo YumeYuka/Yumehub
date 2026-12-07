@@ -105,27 +105,10 @@ class HeaderMotionController(initialKey: Any) {
     var committedKey: Any = initialKey
         private set
 
-    val interactionKey: Any
-        get() =
-            if (
-                frameState.value.phase == GlasmioNavigationPhase.Canceling ||
-                    frameState.value.phase == GlasmioNavigationPhase.Tracking
-            ) {
-                frameState.value.fromEntryKey
-            } else {
-                frameState.value.toEntryKey
-            }
-
     fun updateSpec(entryKey: Any, spec: NavigationHeaderSpec) {
         if (specs[entryKey] != spec) {
             specs[entryKey] = spec
         }
-    }
-
-    fun removeSpec(entryKey: Any) {
-        specs.remove(entryKey)
-        leadingWidths.remove(entryKey)
-        trailingWidths.remove(entryKey)
     }
 
     fun specFor(entryKey: Any): NavigationHeaderSpec = specs[entryKey] ?: NavigationHeaderSpec()

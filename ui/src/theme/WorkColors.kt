@@ -35,19 +35,6 @@ object WorkColors {
 
     val onStatus: Color = Color.White
 
-    val branchBackground: Color
-        @Composable
-        get() =
-            if (GlasmioTheme.colors.isDark) Color(0xFF388BFD).copy(alpha = 0.1f)
-            else Color(0xFFDDF4FF)
-
     val branchForeground: Color
         @Composable get() = if (GlasmioTheme.colors.isDark) Color(0xFF4493F8) else Color(0xFF0969DA)
-
-    val branchBorder: Color
-        @Composable
-        get() =
-            (if (GlasmioTheme.colors.isDark) Color(0xFF388BFD) else Color(0xFF54AEFF)).copy(
-                alpha = 0.4f,
-            )
 }

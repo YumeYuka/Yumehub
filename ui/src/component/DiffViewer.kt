@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -308,7 +308,7 @@ internal fun DiffViewer(
         )
     val measurer = rememberTextMeasurer()
     // 行号沿用文件头图标的起始缩进；两侧按实际位数共用列宽，至少预留两位。
-    val gutterInset = GlasmioListRowDefaults.horizontalPadding
+    val gutterInset = AppListRowDefaults.horizontalPadding
     val numberWidth =
         with(LocalDensity.current) {
             measurer.measure("9".repeat(projection.lineNumberDigits), style).size.width.toDp() +

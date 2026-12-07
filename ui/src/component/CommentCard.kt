@@ -28,7 +28,7 @@ import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.yumeyucca.lucide.EllipsisVertical
 import io.github.yumeyucca.lucide.Lucide
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
@@ -67,7 +67,7 @@ private fun CommentMenu(
         }
         if (expanded) {
             // Match the Release row's inset without moving the trigger or its morph source.
-            val rowInset = GlasmioListRowDefaults.horizontalPadding
+            val rowInset = AppListRowDefaults.horizontalPadding
             val insetDelta = with(LocalDensity.current) {
                 (rowInset.roundToPx() - CommentMenuEndPadding.roundToPx()).toFloat()
             }

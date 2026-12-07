@@ -19,6 +19,7 @@ import java.net.URI
 import java.util.UUID
 import kotlin.math.abs
 import moe.yumeyuka.markdown.core.isSafeHtmlMailto
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.ui.component.MarkdownActions
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import org.json.JSONObject
@@ -48,7 +49,7 @@ internal class MarkdownWebView(
     private var onAnchor: (Double, String) -> Unit = { _, _ -> }
     private var onFailure: () -> Unit = {}
     private var lastHeight: Double? = null
-    private val template = if (dark) "template_dark.html" else "template.html"
+    private val template = if (dark) DarkTemplate else LightTemplate
     private val templateUrl = "$Origin$WebPath$template"
     private var released = false
     private var broken = false
@@ -96,17 +97,31 @@ internal class MarkdownWebView(
     }
 
     fun canPark(expectedWidth: Int): Boolean {
-        if (released || broken || !ready || !confirmed || viewportScrolling || nativeCodeBlocks ||
-            drawnWidth != expectedWidth || width != drawnWidth || height != drawnHeight || drawnHeight <= 0
-        ) return false
+        if (
+            released ||
+                broken ||
+                !ready ||
+                !confirmed ||
+                viewportScrolling ||
+                nativeCodeBlocks ||
+                drawnWidth != expectedWidth ||
+                width != drawnWidth ||
+                height != drawnHeight ||
+                drawnHeight <= 0
+        )
+            return false
         val measured = (lastHeight ?: return false) * resources.displayMetrics.density
-        val applied = if (inlineReadme()) measured else measured.coerceAtMost(MarkdownMaxHeightPx.toDouble())
+        val applied =
+            if (inlineReadme()) measured else measured.coerceAtMost(MarkdownMaxHeightPx.toDouble())
         return abs(applied - drawnHeight) <= 1.0
     }
 
     fun canRestore(document: NativeMarkdownDocument, width: Int, height: Int): Boolean =
-        canPark(width) && drawnHeight == height && viewerLogin == document.viewerLogin &&
-            content == document.request && html == document.html
+        canPark(width) &&
+            drawnHeight == height &&
+            viewerLogin == document.viewerLogin &&
+            content == document.request &&
+            html == document.html
 
     fun park() {
         setMediaActive(false)
@@ -146,7 +161,7 @@ internal class MarkdownWebView(
             setGeolocationEnabled(false)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-        addJavascriptInterface(NativeBridge(), "native")
+        addJavascriptInterface(NativeBridge(), BridgeName)
         webViewClient =
             object : WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -170,7 +185,7 @@ internal class MarkdownWebView(
                     if (url != templateUrl) {
                         ready = false
                         stopLoading()
-                        removeJavascriptInterface("native")
+                        removeJavascriptInterface(BridgeName)
                     }
                 }
 
@@ -227,7 +242,8 @@ internal class MarkdownWebView(
         mediaActive = active
         isFocusable = active
         isFocusableInTouchMode = active
-        importantForAccessibility = if (active) IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        importantForAccessibility =
+            if (active) IMPORTANT_FOR_ACCESSIBILITY_AUTO
             else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         if (!active) clearFocus()
         updateOffscreenPreRaster()
@@ -289,7 +305,8 @@ internal class MarkdownWebView(
         if (needsRebind) {
             needsRebind = false
             val id = messageId
-            evaluateJavascript("window.androidMarkdown.rebind(${JSONObject.quote(id)});") { result ->
+            evaluateJavascript("window.androidMarkdown.rebind(${JSONObject.quote(id)});") { result
+                ->
                 if (active() && messageId == id && result != "true") onFailure()
             }
         }
@@ -398,7 +415,7 @@ internal class MarkdownWebView(
     private fun resource(request: WebResourceRequest): WebResourceResponse? {
         val uri = request.url
         if (uri.scheme != "https" || uri.userInfo != null) return blocked()
-        if (uri.host != "appassets.androidplatform.net") {
+        if (uri.host != MarkdownAssetHost) {
             return if (request.isForMainFrame) blocked() else null
         }
         if (uri.port != -1 && uri.port != 443) return blocked()
@@ -407,6 +424,7 @@ internal class MarkdownWebView(
         if (!path.startsWith(WebPath)) return blocked()
         val file = path.removePrefix(WebPath)
         if (file !in AssetNames || (request.isForMainFrame && file != template)) return blocked()
+        val isFont = file == FontAsset
         return try {
             val mime =
                 when {
@@ -417,7 +435,7 @@ internal class MarkdownWebView(
                 }
             WebResourceResponse(
                 mime,
-                if (file.endsWith(".ttf")) null else "UTF-8",
+                if (isFont) null else "UTF-8",
                 200,
                 "OK",
                 mapOf(
@@ -426,8 +444,8 @@ internal class MarkdownWebView(
                     "Referrer-Policy" to "no-referrer",
                     "Cache-Control" to "no-store",
                 ),
-                if (file.endsWith(".ttf")) {
-                    context.assets.open("github-markdown/fonts/$file")
+                if (isFont) {
+                    context.assets.openMarkdownFont(file)
                 } else {
                     context.assets.openMarkdownAsset(file)
                 },
@@ -607,7 +625,8 @@ internal class MarkdownWebView(
                         if (taskEnabled) {
                             val position = payload.optInt("taskPosition", -1)
                             if (position >= 0 && payload.opt("taskChecked") is Boolean) {
-                                confirmed = false // The DOM has an optimistic edit not proven by its source HTML.
+                                // The DOM has an optimistic edit not proven by its source HTML.
+                                confirmed = false
                                 actions
                                     ?.invoke()
                                     ?.onTaskChanged
@@ -783,7 +802,7 @@ internal class MarkdownWebView(
         released = true
         ready = false
         // 初始化中途失败时也尽力执行全部释放步骤，避免前一步失败阻止 destroy。
-        runCatching { removeJavascriptInterface("native") }
+        runCatching { removeJavascriptInterface(BridgeName) }
         runCatching { stopLoading() }
         runCatching { onPause() }
         runCatching { clearHistory() }
@@ -792,12 +811,16 @@ internal class MarkdownWebView(
     }
 
     private companion object {
-        const val Origin = "https://appassets.androidplatform.net"
-        const val WebPath = "/github-markdown/webview/"
+        const val Origin = "https://$MarkdownAssetHost"
+        const val WebPath = "/$MarkdownWebAssetDirectory"
+        const val BridgeName = "native"
+        const val LightTemplate = "template.html"
+        const val DarkTemplate = "template_dark.html"
+        const val FontAsset = "Ubuntu-Regular.ttf"
         val AssetNames =
             setOf(
-                "template.html",
-                "template_dark.html",
+                LightTemplate,
+                DarkTemplate,
                 "colors_light.css",
                 "colors_dark.css",
                 "markdown.css",
@@ -806,7 +829,7 @@ internal class MarkdownWebView(
                 "font.css",
                 "suggested_changes.css",
                 "markdown.js",
-                "Ubuntu-Regular.ttf",
+                FontAsset,
             )
         const val Policy =
             "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
@@ -832,7 +855,7 @@ internal fun resolveMarkdownLink(
             it.scheme.equals("https", ignoreCase = true) &&
                 !it.host.isNullOrEmpty() &&
                 it.rawUserInfo == null &&
-                it.host != "appassets.androidplatform.net"
+                it.host != MarkdownAssetHost
         }
         ?.toASCIIString()
 }
@@ -844,7 +867,7 @@ internal fun markdownBaseUrl(pageUrl: String?, repositoryRootUrl: String?): Stri
     val parts = uri.path.orEmpty().trim('/').split('/').filter { it.isNotEmpty() }
     val isDirectory =
         page.trimEnd('/') == repositoryRootUrl?.trimEnd('/') ||
-            (uri.host == "github.com" && (parts.size == 2 || parts.getOrNull(2) == "tree"))
+            (uri.host == GithubWebHost && (parts.size == 2 || parts.getOrNull(2) == "tree"))
     return if (isDirectory)
         URI(
                 uri.scheme,

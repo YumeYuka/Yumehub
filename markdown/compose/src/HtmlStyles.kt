@@ -165,7 +165,6 @@ data class HtmlTypography(
 /** px 型间距以 dp 表示；随字号变化的 CSS em 单独保留，供布局按实际字体尺寸换算。 */
 data class HtmlSpacing(
     val blockGap: Dp = 16.dp,
-    val paragraphGap: Dp = 16.dp,
     val headingTop: Dp = 24.dp,
     val headingBottom: Dp = 16.dp,
     val headingUnderlinePaddingEm: Float = 0.3f,
@@ -181,11 +180,6 @@ data class HtmlSpacing(
     val tableCellVertical: Dp = 6.dp,
     val codePadding: Dp = 12.dp,
     val codeRadius: Dp = 6.dp,
-    val inlineCodeHorizontalEm: Float = 0.4f,
-    val inlineCodeVerticalEm: Float = 0.2f,
-    val kbdHorizontalEm: Float = 0.31f,
-    val kbdVerticalEm: Float = 0.18f,
-    val kbdRadiusEm: Float = 0.25f,
     val alertHorizontalPadding: Dp = 16.dp,
     val alertVerticalPadding: Dp = 8.dp,
     val alertBorderWidthEm: Float = 0.25f,

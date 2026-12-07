@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -43,6 +46,14 @@ val AccentPalette: List<Color> =
     )
 
 internal val LocalTopBarBlurEnabled = compositionLocalOf { false }
+
+@Composable
+fun detailTitleStyle(weight: FontWeight): TextStyle =
+    GlasmioTheme.typography.headlineLarge.copy(
+        fontSize = 22.sp,
+        lineHeight = 32.sp,
+        fontWeight = weight,
+    )
 
 @Composable
 fun YumehubTheme(
@@ -135,47 +146,51 @@ private fun iosColorScheme(
     val blackContrast = (accentLuminance + 0.05f) / 0.05f
     val whiteContrast = 1.05f / (accentLuminance + 0.05f)
     val onAccent = if (blackContrast >= whiteContrast) Color.Black else Color.White
+    val outline = Color(0xFF8E8E93)
     return if (isDark) {
+        val mutedSurface = Color(0xFF1C1C1E)
+        val raisedSurface = Color(0xFF2C2C2E)
         darkColorScheme(
             primary = accent,
             onPrimary = onAccent,
             primaryContainer = accent.copy(alpha = 0.26f),
             onPrimaryContainer = accent,
-            background = Color.Black,
+            background = surface,
             onBackground = Color.White,
-            surface = Color.Black,
+            surface = surface,
             onSurface = Color.White,
-            surfaceVariant = Color(0xFF1C1C1E),
+            surfaceVariant = mutedSurface,
             onSurfaceVariant = Color(0xB2EBEBF5),
-            surfaceDim = Color.Black,
-            surfaceBright = Color(0xFF2C2C2E),
-            surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = Color(0xFF1C1C1E),
-            surfaceContainer = Color(0xFF1C1C1E),
-            surfaceContainerHigh = Color(0xFF2C2C2E),
+            surfaceDim = surface,
+            surfaceBright = raisedSurface,
+            surfaceContainerLowest = surface,
+            surfaceContainerLow = mutedSurface,
+            surfaceContainer = mutedSurface,
+            surfaceContainerHigh = raisedSurface,
             surfaceContainerHighest = Color(0xFF3A3A3C),
-            outline = Color(0xFF8E8E93),
+            outline = outline,
             outlineVariant = Color(0x2BFFFFFF),
             error = Color(0xFFFF4245),
         )
     } else {
+        val mutedSurface = Color(0xFFF2F2F7)
         lightColorScheme(
             primary = accent,
             onPrimary = onAccent,
             primaryContainer = accent.copy(alpha = 0.16f),
             onPrimaryContainer = accent,
-            background = Color(0xFFF2F2F7),
+            background = mutedSurface,
             onBackground = Color.Black,
-            surface = Color.White,
+            surface = surface,
             onSurface = Color.Black,
-            surfaceVariant = Color(0xFFF2F2F7),
+            surfaceVariant = mutedSurface,
             onSurfaceVariant = Color(0x993C3C43),
-            surfaceContainerLowest = Color.White,
-            surfaceContainerLow = Color(0xFFF2F2F7),
-            surfaceContainer = Color(0xFFF2F2F7),
+            surfaceContainerLowest = surface,
+            surfaceContainerLow = mutedSurface,
+            surfaceContainer = mutedSurface,
             surfaceContainerHigh = Color(0xFFE8E8ED),
             surfaceContainerHighest = Color(0xFFDDDDE3),
-            outline = Color(0xFF8E8E93),
+            outline = outline,
             outlineVariant = Color(0xFFE6E6E6),
             error = Color(0xFFFF383C),
         )

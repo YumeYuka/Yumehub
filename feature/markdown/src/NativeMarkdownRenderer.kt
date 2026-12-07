@@ -63,8 +63,15 @@ internal object NativeMarkdownRenderer : MarkdownRenderer {
             actions.onTaskChanged != null,
             actions.onCommitSuggestion != null,
         ) {
-            MarkdownSurface(content, modifier, actions, repository, session.isCurrent,
-                hostActive = hostActive, native = true)
+            MarkdownSurface(
+                content,
+                modifier,
+                actions,
+                repository,
+                session.isCurrent,
+                hostActive = hostActive,
+                native = true,
+            )
         }
     }
 
@@ -312,7 +319,7 @@ internal fun nativeMarkdownHttpsUri(value: String): URI? = runCatching {
         uri.scheme.equals("https", true) &&
             !uri.host.isNullOrBlank() &&
             uri.rawUserInfo == null &&
-            !uri.host.equals("appassets.androidplatform.net", true)
+            !uri.host.equals(MarkdownAssetHost, true)
     }
 
 private fun nativeMarkdownLocalAnchor(href: String, pageUrl: String?): String? {

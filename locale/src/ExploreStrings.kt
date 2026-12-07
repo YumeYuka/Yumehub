@@ -22,7 +22,6 @@ public data class ExploreStrings(
     val Follows: String,
     val Suggestions: String,
     val ReadMore: String,
-    val OpenOnGitHub: String,
     val Merged: String,
     val Closed: String,
     val Draft: String,
@@ -63,7 +62,6 @@ internal val ZhHansExploreStrings: ExploreStrings =
         Follows = "关注",
         Suggestions = "建议",
         ReadMore = "阅读更多",
-        OpenOnGitHub = "在 GitHub 中查看",
         Merged = "已合并",
         Closed = "已关闭",
         Draft = "草稿",
@@ -77,13 +75,14 @@ internal val ZhHansExploreStrings: ExploreStrings =
         RecommendedUser = { login -> "推荐关注 $login" },
         RecommendedRepository = { repository -> "推荐了 $repository" },
         FeedEvent = { type, target, action ->
-            val verb = when (action) {
-                "opened" -> "创建"
-                "merged" -> "合并"
-                "closed" -> "关闭"
-                "reopened" -> "重新打开"
-                else -> "更新"
-            }
+            val verb =
+                when (action) {
+                    "opened" -> "创建"
+                    "merged" -> "合并"
+                    "closed" -> "关闭"
+                    "reopened" -> "重新打开"
+                    else -> "更新"
+                }
             when (type) {
                 "WatchEvent" -> "已向 1 个仓库添加星标"
                 "ForkEvent" -> "派生了 $target"
@@ -126,7 +125,6 @@ internal val EnExploreStrings: ExploreStrings =
         Follows = "Follows",
         Suggestions = "Recommendations",
         ReadMore = "Read more",
-        OpenOnGitHub = "Open on GitHub",
         Merged = "Merged",
         Closed = "Closed",
         Draft = "Draft",
@@ -140,13 +138,14 @@ internal val EnExploreStrings: ExploreStrings =
         RecommendedUser = { login -> "Recommended $login" },
         RecommendedRepository = { repository -> "Recommended $repository" },
         FeedEvent = { type, target, action ->
-            val verb = when (action) {
-                "opened" -> "opened"
-                "merged" -> "merged"
-                "closed" -> "closed"
-                "reopened" -> "reopened"
-                else -> "updated"
-            }
+            val verb =
+                when (action) {
+                    "opened" -> "opened"
+                    "merged" -> "merged"
+                    "closed" -> "closed"
+                    "reopened" -> "reopened"
+                    else -> "updated"
+                }
             when (type) {
                 "WatchEvent" -> "starred a repository"
                 "ForkEvent" -> "forked $target"
@@ -156,7 +155,9 @@ internal val EnExploreStrings: ExploreStrings =
                 "IssuesEvent" -> "$verb an issue in $target"
                 "PullRequestEvent" -> "$verb a pull request in $target"
                 "PublicEvent" -> "made $target public"
-                "MemberEvent" -> if (action == "removed") "removed a collaborator from $target" else "added a collaborator to $target"
+                "MemberEvent" ->
+                    if (action == "removed") "removed a collaborator from $target"
+                    else "added a collaborator to $target"
                 else -> "updated $target"
             }
         },

@@ -116,14 +116,14 @@ import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 
 @Immutable
 data class GlasmioTextSelectionLabels(
-    val cut: String = "Cut",
-    val copy: String = "Copy",
-    val paste: String = "Paste",
-    val selectAll: String = "Select All",
-    val autofill: String = "AutoFill",
-    val more: String = "More",
-    val expanded: String = "Expanded",
-    val collapsed: String = "Collapsed",
+    val cut: String,
+    val copy: String,
+    val paste: String,
+    val selectAll: String,
+    val autofill: String,
+    val more: String,
+    val expanded: String,
+    val collapsed: String,
 )
 
 /**
@@ -140,7 +140,7 @@ fun GlasmioTextSelectionMenu(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     additionalItems: List<GlasmioCascadingMenuItem> = emptyList(),
-    labels: GlasmioTextSelectionLabels = GlasmioTextSelectionLabels(),
+    labels: GlasmioTextSelectionLabels,
     backdrop: Backdrop = LocalGlassBackdrop.current,
     onToolbarBoundsChanged: ((Rect) -> Unit)? = null,
     expanded: Boolean = true,
@@ -490,7 +490,7 @@ private fun TextSelectionQuickActions(
 @Composable
 fun GlasmioTextSelectionHost(
     modifier: Modifier = Modifier,
-    labels: GlasmioTextSelectionLabels = GlasmioTextSelectionLabels(),
+    labels: GlasmioTextSelectionLabels,
     additionalItems: List<GlasmioCascadingMenuItem> = emptyList(),
     backdrop: Backdrop = LocalGlassBackdrop.current,
     content: @Composable () -> Unit,
