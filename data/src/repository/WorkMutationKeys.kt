@@ -91,9 +91,7 @@ internal fun CollaborationItemDto.withProperty(
                 subIssuesTotal = options.size,
                 subIssuesCompleted = options.count { it.state.equals("CLOSED", true) },
             )
-        WorkProperty.LinkedItems ->
-            if (head == null) copy(linkedPullRequests = options.size)
-            else copy(closingIssues = options.size)
+        WorkProperty.LinkedItems,
         WorkProperty.Projects,
         WorkProperty.Milestone -> this
     }

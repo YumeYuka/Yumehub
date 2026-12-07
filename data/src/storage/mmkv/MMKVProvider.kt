@@ -15,10 +15,6 @@ interface KeyValueStorage {
 
     fun encode(key: String, value: Int): Boolean
 
-    fun decodeLong(key: String, defaultValue: Long = 0L): Long
-
-    fun encode(key: String, value: Long): Boolean
-
     fun decodeFloat(key: String, defaultValue: Float = 0f): Float
 
     fun encode(key: String, value: Float): Boolean
@@ -51,11 +47,6 @@ internal class RealMMKVStorage(private val mmkv: MMKV) : KeyValueStorage {
     override fun decodeInt(key: String, defaultValue: Int): Int = mmkv.decodeInt(key, defaultValue)
 
     override fun encode(key: String, value: Int): Boolean = mmkv.encode(key, value)
-
-    override fun decodeLong(key: String, defaultValue: Long): Long =
-        mmkv.decodeLong(key, defaultValue)
-
-    override fun encode(key: String, value: Long): Boolean = mmkv.encode(key, value)
 
     override fun decodeFloat(key: String, defaultValue: Float): Float =
         mmkv.decodeFloat(key, defaultValue)

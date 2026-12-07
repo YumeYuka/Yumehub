@@ -24,7 +24,6 @@ import moe.yumeyuka.yumehub.data.api.dto.IssueFields
 import moe.yumeyuka.yumehub.data.api.dto.IssuePropertyChoices
 import moe.yumeyuka.yumehub.data.api.dto.PullRequestCheckRunDto
 import moe.yumeyuka.yumehub.data.api.dto.PullRequestFileDto
-import moe.yumeyuka.yumehub.data.api.dto.PullRequestReviewCommentDto
 import moe.yumeyuka.yumehub.data.api.dto.PullRequestReviewDto
 import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.api.dto.WorkPropertyOption
@@ -122,8 +121,6 @@ class WorkDetailRepository(
         private val resource: CachedResource<CollaborationItemDto> =
             this@WorkDetailRepository.resource(account, owner, repository, kind, number)
         val state = resource.state
-        private val commentsKey = "comments-graphql.v1:${kind.name}:$target"
-        private val reviewsKey = "reviews-graphql.v1:${kind.name}:$target"
         private val timelineKey = "work-timeline-graphql.v1:${kind.name}:$target"
 
         fun mutations(): MutationCoordinator = cache.mutations(account)
@@ -147,9 +144,6 @@ class WorkDetailRepository(
                 WorkCommentWrite(edit, deletion, marker?.operationId)
             }
         }
-
-        val reviewsPagingKey: String
-            get() = reviewsKey
 
         fun commitsPagingKey(head: String): String = "work-commits.v1:$target:$head"
 
@@ -180,9 +174,7 @@ class WorkDetailRepository(
 
         fun refreshEntries() {
             paging.invalidate(account, timelineKey)
-            paging.invalidate(account, commentsKey)
             if (kind == CollaborationKind.PullRequest) {
-                paging.invalidate(account, reviewsKey)
                 resource.cached?.head?.sha?.takeUnless(String::isBlank)?.let { head ->
                     paging.invalidate(account, "work-commits.v1:$target:$head")
                     paging.invalidate(account, filesKey(head))
@@ -540,30 +532,6 @@ class WorkDetailRepository(
                         .launchIn(scope)
                 }
 
-        fun comments(): Flow<PagingData<CollaborationCommentDto>> =
-            githubGraphQlPager(
-                account,
-                commentsKey,
-                paging,
-                { requireNotNull(it.nodeId) },
-                serializer = CollaborationCommentDto.serializer(),
-                tags = setOf(workTag),
-            ) {
-                graph::comments
-            }
-
-        fun reviews(): Flow<PagingData<PullRequestReviewDto>> =
-            githubGraphQlPager(
-                account,
-                reviewsKey,
-                paging,
-                { requireNotNull(it.nodeId) },
-                serializer = PullRequestReviewDto.serializer(),
-                tags = setOf(workTag),
-            ) {
-                graph::reviews
-            }
-
         fun commits(head: String) =
             githubGraphQlPager(
                 account,
@@ -656,7 +624,7 @@ class WorkDetailRepository(
 
         suspend fun createComment(body: String): CollaborationCommentDto {
             val created = graph.createComment(requireNotNull(state.value.data?.nodeId), body)
-            changed(commentsKey)
+            changed()
             return created
         }
 
@@ -666,26 +634,25 @@ class WorkDetailRepository(
         ): CollaborationCommentDto {
             requireUnchanged(comment)
             val updated = graph.updateComment(requireNotNull(comment.nodeId), body)
-            changed(commentsKey)
+            changed()
             return updated
         }
 
         suspend fun deleteComment(comment: CollaborationCommentDto) {
             requireUnchanged(comment)
             graph.deleteComment(requireNotNull(comment.nodeId))
-            changed(commentsKey)
+            changed()
         }
 
         suspend fun minimizeComment(comment: CollaborationCommentDto, classifier: String) {
             requireUnchanged(comment)
             graph.minimizeComment(requireNotNull(comment.nodeId), classifier)
-            changed(commentsKey)
+            changed()
         }
 
         private suspend fun requireUnchanged(comment: CollaborationCommentDto) {
             val latest = graph.readComment(requireNotNull(comment.nodeId))
             if (latest.body != comment.body || latest.updatedAt != comment.updatedAt) {
-                paging.invalidate(account, commentsKey)
                 paging.invalidate(account, timelineKey)
                 throw WorkDetailCommentChangedException()
             }
@@ -702,25 +669,7 @@ class WorkDetailRepository(
                 throw WorkDetailReviewChangedException()
             }
             val created = graph.createReview(requireNotNull(latest.nodeId), commit, event, body)
-            changed(reviewsKey, checksKey(commit))
-            return created
-        }
-
-        suspend fun createLineComment(
-            body: String,
-            commit: String,
-            path: String,
-            line: Int,
-            side: String,
-        ): PullRequestReviewCommentDto {
-            val latest = requireHead(commit)
-            if (latest.state != "open" || latest.locked) {
-                paging.invalidate(account, timelineKey)
-                throw WorkDetailReviewChangedException()
-            }
-            val created =
-                graph.createLineComment(requireNotNull(latest.nodeId), body, path, line, side)
-            changed(reviewsKey, filesKey(commit))
+            changed(checksKey(commit))
             return created
         }
 

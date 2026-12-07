@@ -74,7 +74,7 @@ val dataModule = module {
         }
     }
     single { SessionFailures() }
-    single { NetworkModule.provideOkHttpClient(get(), get()) }
+    single { NetworkModule.provideOkHttpClient(androidContext(), get(), get()) }
     single { ReleasePreviewImages() }
     single { HomeFavoritesStore(get(), get()) }
     single { PagingSnapshotStore(get(), get()) }

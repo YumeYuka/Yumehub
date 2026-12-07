@@ -694,17 +694,6 @@ internal fun JsonObject.workCardParticipants(): List<UserDto> =
 
 internal fun JsonObject.workCardBodyPreview(): String? = graphText("bodyText")?.trim()?.take(480)
 
-internal const val WorkCardCheckFields =
-    "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
-
-internal fun JsonObject.workCardCheckState(): String? =
-    (get("commits") as? JsonObject)
-        ?.safeNodes()
-        ?.firstOrNull()
-        ?.let { it["commit"] as? JsonObject }
-        ?.let { it["statusCheckRollup"] as? JsonObject }
-        ?.graphText("state")
-
 private fun JsonObject.toCollaborationItem(
     expected: CollaborationKind? = null,
 ): CollaborationItemDto? {
@@ -739,11 +728,8 @@ private fun JsonObject.toCollaborationItem(
         issueTypeColor = issueType?.graphText("color"),
         subIssuesTotal = subIssues?.count("total"),
         subIssuesCompleted = subIssues?.count("completed"),
-        linkedPullRequests = connectionCount("closedByPullRequestsReferences"),
-        closingIssues = connectionCount("closingIssuesReferences"),
         headRefName = if (pull) graphText("headRefName") else null,
         baseRefName = if (pull) graphText("baseRefName") else null,
-        checkState = workCardCheckState(),
         additions = get("additions")?.jsonPrimitive?.intOrNull,
         deletions = get("deletions")?.jsonPrimitive?.intOrNull,
         draft = pull && (get("isDraft")?.jsonPrimitive?.booleanOrNull ?: false),
@@ -830,7 +816,6 @@ private const val WorkIssueListItemFields =
     issueType { name color }
     subIssuesSummary { total completed }
     stateReason
-    closedByPullRequestsReferences { totalCount }
 """
 
 private const val WorkPullListItemFields =
@@ -845,8 +830,6 @@ private const val WorkPullListItemFields =
     assignedActors(first: 10) {
         nodes { __typename ... on Actor { login avatarUrl } }
     }
-    closingIssuesReferences { totalCount }
-    $WorkCardCheckFields
 """
 
 private val WorkSearchQuery =

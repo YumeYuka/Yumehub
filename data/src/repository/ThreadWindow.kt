@@ -101,11 +101,4 @@ internal constructor(
             }
         }
     }
-
-    fun updateItems(update: (T) -> T) {
-        val current = mutable.value
-        if (current.items.isNotEmpty()) {
-            mutable.value = current.copy(items = current.items.map(update))
-        }
-    }
 }

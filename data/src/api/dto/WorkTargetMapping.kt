@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.data.api.dto
 
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.core.model.WorkTarget
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -9,7 +10,7 @@ fun CollaborationItemDto.workTarget(): WorkTarget? {
     val url = htmlUrl?.toHttpUrlOrNull() ?: return null
     if (
         !url.isHttps ||
-            url.host != "github.com" ||
+            url.host != GithubWebHost ||
             url.port != 443 ||
             url.username.isNotEmpty() ||
             url.password.isNotEmpty()

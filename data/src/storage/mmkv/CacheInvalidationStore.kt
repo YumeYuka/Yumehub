@@ -92,16 +92,6 @@ internal class CacheInvalidationStore(provider: MMKVProvider, private val json: 
 
     fun sync() = storage.sync()
 
-    suspend fun clearAccount(account: String) {
-        withContext(Dispatchers.IO) {
-            val key = accountKey(account)
-            mutex.withLock {
-                storage.removeValueForKey(key)
-                marks.remove(key)
-            }
-        }
-    }
-
     private fun load(key: String): Marks =
         try {
             storage.decodeString(key)?.let { json.decodeFromString(Marks.serializer(), it) }

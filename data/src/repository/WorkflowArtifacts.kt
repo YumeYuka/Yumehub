@@ -3,6 +3,7 @@ package moe.yumeyuka.yumehub.data.repository
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.cache.RemoteFetch
+import moe.yumeyuka.yumehub.data.network.NetworkModule
 import moe.yumeyuka.yumehub.data.network.useResponse
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.HttpUrl
@@ -24,9 +25,8 @@ data class WorkflowArtifact(
 data class WorkflowArtifacts(val files: List<WorkflowArtifact>, val total: Int, val next: Int?)
 
 private fun artifactApi(owner: String, name: String) =
-    HttpUrl.Builder()
-        .scheme("https")
-        .host("api.github.com")
+    NetworkModule.apiBaseUrl
+        .newBuilder()
         .addPathSegment("repos")
         .addPathSegment(owner)
         .addPathSegment(name)

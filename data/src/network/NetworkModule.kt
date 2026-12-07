@@ -1,5 +1,6 @@
 package moe.yumeyuka.yumehub.data.network
 
+import android.content.Context
 import android.os.Build
 import java.time.Duration
 import kotlinx.serialization.json.Json
@@ -8,6 +9,7 @@ import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.auth.SessionFailures
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
@@ -19,11 +21,15 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 object SingleSubmission
 
 object NetworkModule {
+    internal val apiBaseUrl = "https://api.github.com/".toHttpUrl()
+    internal val jsonMediaType = "application/json".toMediaType()
+
     fun provideOkHttpClient(
+        context: Context,
         tokenStore: TokenStore,
         sessionFailures: SessionFailures,
     ): OkHttpClient {
-        val userAgent = buildUserAgent()
+        val userAgent = buildUserAgent(context)
         return OkHttpClient.Builder()
             .callTimeout(Duration.ofSeconds(30))
             .dispatcher(Dispatcher().apply { maxRequestsPerHost = 8 })
@@ -55,7 +61,7 @@ object NetworkModule {
                     val sentToken = explicitToken
                     if (
                         response.code == 401 &&
-                            response.request.url.host == API_HOST &&
+                            response.request.url.host == apiBaseUrl.host &&
                             sentToken != null &&
                             sentToken == tokenStore.accessToken.value
                     ) {
@@ -70,7 +76,7 @@ object NetworkModule {
         // 业务 API 与其他有限请求共用客户端的总时限。
         val singleSubmission = singleSubmissionClient(okHttpClient)
         return Retrofit.Builder()
-            .baseUrl(BASE_URL)
+            .baseUrl(apiBaseUrl)
             // 在调用方创建请求时绑定账号，不在 OkHttp 队列出队后读取新账号的令牌。
             .callFactory { request ->
                 val token = tokens.accessToken.value
@@ -79,7 +85,7 @@ object NetworkModule {
                         request.header("Authorization") == null &&
                             token.isNotBlank() &&
                             request.url.isHttps &&
-                            request.url.host == API_HOST
+                            request.url.host == apiBaseUrl.host
                     )
                         request.newBuilder().header("Authorization", "Bearer $token").build()
                     else request
@@ -88,7 +94,7 @@ object NetworkModule {
                     else okHttpClient
                 client.newCall(bound)
             }
-            .addConverterFactory(json.asConverterFactory(JSON_MEDIA_TYPE))
+            .addConverterFactory(json.asConverterFactory(jsonMediaType))
             .build()
     }
 
@@ -107,14 +113,14 @@ object NetworkModule {
     fun provideGitHubGraphQlApi(retrofit: Retrofit): GitHubGraphQlApi =
         retrofit.create(GitHubGraphQlApi::class.java)
 
-    private fun buildUserAgent(): String =
-        "Yumehub/1.0.0 (Android ${Build.VERSION.RELEASE}) ${Build.MANUFACTURER} ${Build.MODEL}"
+    private fun buildUserAgent(context: Context): String {
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val product = if (version.isNullOrBlank()) "Yumehub" else "Yumehub/$version"
+        return "$product (Android ${Build.VERSION.RELEASE}) ${Build.MANUFACTURER} ${Build.MODEL}"
+    }
 
-    private const val BASE_URL = "https://api.github.com/"
-    private const val API_HOST = "api.github.com"
     private const val BearerPrefixLength = 7
     private val BodylessWriteMethods = setOf("PUT", "DELETE", "POST", "PATCH")
-    private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 }
 
 private class SingleUseBody(private val body: RequestBody) : RequestBody() {

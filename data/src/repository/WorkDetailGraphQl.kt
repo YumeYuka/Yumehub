@@ -300,8 +300,6 @@ internal class WorkDetailGraphQl(
             mergedAt = if (isPull) node.graphText("mergedAt") else null,
             commitCount =
                 if (isPull) node.graphObject("commits").requiredInt("totalCount") else null,
-            reviewCount =
-                if (isPull) (node["reviews"] as? JsonObject)?.requiredInt("totalCount") else null,
             changedFiles = if (isPull) node.requiredInt("changedFiles") else null,
             additions = if (isPull) node.requiredInt("additions") else null,
             deletions = if (isPull) node.requiredInt("deletions") else null,
@@ -383,34 +381,6 @@ internal class WorkDetailGraphQl(
         content: GithubReactionContent,
         reacted: Boolean,
     ): List<GithubReactionGroup> = session.toggleGithubReaction(subjectId, content, reacted)
-
-    suspend fun comments(after: String?): GithubGraphQlPage<CollaborationCommentDto> {
-        val data =
-            session.execute(
-                CommentsQuery,
-                variables { put("after", after?.let(::JsonPrimitive) ?: JsonNull) },
-            )
-        val connection =
-            data.graphObject("repository").graphObject("issueOrPullRequest").graphObject("comments")
-        return GithubGraphQlPage(
-            connection.graphNodes().map(::comment),
-            connection.graphCursor(after),
-        )
-    }
-
-    suspend fun reviews(after: String?): GithubGraphQlPage<PullRequestReviewDto> {
-        val data =
-            session.execute(
-                ReviewsQuery,
-                variables { put("after", after?.let(::JsonPrimitive) ?: JsonNull) },
-            )
-        val connection =
-            data.graphObject("repository").graphObject("pullRequest").graphObject("reviews")
-        return GithubGraphQlPage(
-            connection.graphNodes().map(::review),
-            connection.graphCursor(after),
-        )
-    }
 
     suspend fun commits(head: String, after: String?): GithubGraphQlPage<RepositoryActivityEntry> {
         val data =
@@ -685,63 +655,7 @@ internal class WorkDetailGraphQl(
             )
         return review(data.graphObject("addPullRequestReview").graphObject("pullRequestReview"))
     }
-
-    suspend fun createLineComment(
-        id: String,
-        body: String,
-        path: String,
-        line: Int,
-        side: String,
-    ): PullRequestReviewCommentDto {
-        val data =
-            session.execute(
-                """
-                mutation WorkReviewThread(${'$'}id: ID!, ${'$'}body: String!, ${'$'}path: String!, ${'$'}line: Int!, ${'$'}side: DiffSide!) {
-                    addPullRequestReviewThread(input: {pullRequestId: ${'$'}id, body: ${'$'}body, path: ${'$'}path, line: ${'$'}line, side: ${'$'}side}) {
-                        thread { comments(last: 1) { nodes {
-                            id databaseId body bodyHTML(unfurlReferences: true) path line url
-                            commit { oid } author { login avatarUrl __typename }
-                        } } }
-                    }
-                }
-                """
-                    .trimIndent(),
-                buildJsonObject {
-                    put("id", id)
-                    put("body", body)
-                    put("path", path)
-                    put("line", line)
-                    put("side", side)
-                },
-                write = true,
-            )
-        val node =
-            data
-                .graphObject("addPullRequestReviewThread")
-                .graphObject("thread")
-                .graphObject("comments")
-                .graphNodes()
-                .singleOrNull() ?: throw GithubPageException()
-        return pullRequestReviewComment(node, side)
-    }
 }
-
-internal fun pullRequestReviewComment(
-    node: JsonObject,
-    side: String,
-): PullRequestReviewCommentDto =
-    PullRequestReviewCommentDto(
-        id = node.databaseId(),
-        nodeId = node.graphRequiredText("id"),
-        body = node.graphText("body"),
-        bodyHtml = node.graphText("bodyHTML"),
-        path = node.graphRequiredText("path"),
-        line = node.requiredInt("line"),
-        side = side,
-        htmlUrl = node.graphText("url"),
-        commitId = node.graphObject("commit").graphRequiredText("oid"),
-        user = node.actor(),
-    )
 
 private fun JsonObject.databaseId(): Long =
     (get("databaseId") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
@@ -1020,7 +934,6 @@ private val DetailQuery =
                     $WorkFields pullRequestState: state isDraft merged mergedAt
                     headRefOid headRefName baseRefOid baseRefName
                     commits { totalCount }
-                    reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount }
                     changedFiles additions deletions mergeable reviewDecision mergeStateStatus
                     reviewRequests(first: 25) {
                         totalCount
@@ -1036,29 +949,6 @@ private val DetailQuery =
                     viewerLatestReviewRequest { id }
                     requiredStatusChecks(first: 25) { totalCount nodes { context state description } }
                 }
-            }
-        }
-    }
-"""
-        .trimIndent()
-private val CommentsQuery =
-    """
-    query WorkComments(${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!, ${'$'}after: String) {
-        repository(owner: ${'$'}owner, name: ${'$'}name) {
-            issueOrPullRequest(number: ${'$'}number) {
-                ... on Issue { comments(first: 30, after: ${'$'}after) { $PageInfo nodes { $CommentFields } } }
-                ... on PullRequest { comments(first: 30, after: ${'$'}after) { $PageInfo nodes { $CommentFields } } }
-            }
-        }
-    }
-"""
-        .trimIndent()
-private val ReviewsQuery =
-    """
-    query WorkReviews(${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!, ${'$'}after: String) {
-        repository(owner: ${'$'}owner, name: ${'$'}name) {
-            pullRequest(number: ${'$'}number) {
-                reviews(first: 30, after: ${'$'}after) { $PageInfo nodes { $ReviewFields } }
             }
         }
     }

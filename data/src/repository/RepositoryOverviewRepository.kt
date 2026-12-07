@@ -58,8 +58,6 @@ data class RepositoryOverview(
     val watchers: Int,
     val issues: Int,
     val pullRequests: Int,
-    val totalIssues: Int,
-    val totalPullRequests: Int,
     val discussions: Int,
     val releases: Int,
     val hasProjects: Boolean,
@@ -254,13 +252,7 @@ class RepositoryOverviewRepository(
         return actual
     }
 
-    suspend fun isPinned(account: String, id: String): Boolean =
-        readPins(session(account)).ids.contains(id)
-
     suspend fun dashboardFavoriteIds(account: String): List<String> = readPins(session(account)).ids
-
-    suspend fun dashboardFavorites(account: String): List<RepositoryDto> =
-        readPins(session(account)).repositories
 
     suspend fun dashboardPins(account: String): DashboardPinsSnapshot {
         val pins = readPins(session(account))
@@ -480,8 +472,6 @@ internal fun parseRepositoryOverview(node: JsonObject): RepositoryOverview =
         watchers = node.requiredObject("watchers").requiredInt("totalCount"),
         issues = node.requiredObject("issues").requiredInt("totalCount"),
         pullRequests = node.requiredObject("pullRequests").requiredInt("totalCount"),
-        totalIssues = node.requiredObject("allIssues").requiredInt("totalCount"),
-        totalPullRequests = node.requiredObject("allPullRequests").requiredInt("totalCount"),
         discussions = node.requiredObject("discussions").requiredInt("totalCount"),
         releases = node.requiredObject("releases").requiredInt("totalCount"),
         hasProjects = node.hasEntry("projectsV2", "url"),
@@ -578,8 +568,6 @@ query RepositoryHome(${'$'}owner: String!, ${'$'}name: String!) {
     hasIssuesEnabled hasDiscussionsEnabled isArchived
     watchers { totalCount } issues(states: OPEN) { totalCount }
     pullRequests(states: OPEN) { totalCount } discussions { totalCount } releases { totalCount }
-    allIssues: issues(first: 1) { totalCount }
-    allPullRequests: pullRequests(first: 1) { totalCount }
     projectsV2(first: 1, orderBy: {field: RELEVANCE, direction: DESC}) { nodes { url } }
     workflows(first: 1, orderBy: {field: NAME, direction: ASC}) { nodes { id } }
     contributors(first: 1) { nodes { id } }

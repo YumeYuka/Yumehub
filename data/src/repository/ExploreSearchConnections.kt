@@ -146,7 +146,7 @@ internal fun parseSearchCode(connection: JsonObject, after: String?): SearchSlic
 internal val ActorSearchQuery =
     """
     query ExploreActors(${'$'}query: String!, ${'$'}after: String) {
-      search(query: ${'$'}query, type: USER, first: 30, after: ${'$'}after) {
+      search(query: ${'$'}query, type: USER, first: $ExploreSearchPageSize, after: ${'$'}after) {
         userCount pageInfo { hasNextPage endCursor }
         nodes { __typename ... on User { login name avatarUrl }
                 ... on Organization { login name avatarUrl } }
@@ -158,7 +158,7 @@ internal val ActorSearchQuery =
 internal val CodeSearchQuery =
     """
     query GlobalCodeSearch(${'$'}query: String!, ${'$'}after: String) {
-      codeSearch(query: ${'$'}query, first: 30, after: ${'$'}after) {
+      codeSearch(query: ${'$'}query, first: $ExploreSearchPageSize, after: ${'$'}after) {
         pageInfo { hasNextPage endCursor }
         nodes { repository { name owner { login avatarUrl } } refName path language { name }
                 snippets { lines startingLineNumber endingLineNumber jumpToLineNumber } }

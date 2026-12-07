@@ -1,6 +1,5 @@
 package moe.yumeyuka.yumehub.data.storage.mmkv
 
-import com.tencent.mmkv.MMKV
 import kotlin.properties.ReadOnlyProperty
 import kotlin.reflect.KProperty
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,28 +11,12 @@ abstract class MMKVPreference
 internal constructor(
     @PublishedApi internal val mmkv: KeyValueStorage,
 ) {
-    constructor(
-        mmkvID: String? = null,
-        externalMmkv: MMKV? = null,
-    ) : this(
-        RealMMKVStorage(
-            externalMmkv ?: mmkvID?.let { MMKV.mmkvWithID(it) } ?: MMKV.defaultMMKV(),
-        ),
-    )
-
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
     protected open fun persistPreference(key: String, write: () -> Unit) = write()
-
-    protected fun bool(default: Boolean = false) =
-        MMKVProperty(
-            default = default,
-            getter = { key, defaultValue -> mmkv.decodeBool(key, defaultValue) },
-            setter = { key, value -> mmkv.encode(key, value) },
-        )
 
     protected fun boolFlow(default: Boolean = false) =
         MMKVFlowProperty(
@@ -53,20 +36,6 @@ internal constructor(
         MMKVFlowProperty(
             default = default,
             getter = { key, defaultValue -> mmkv.decodeInt(key, defaultValue) },
-            setter = { key, value -> mmkv.encode(key, value) },
-        )
-
-    protected fun longFlow(default: Long = 0L) =
-        MMKVFlowProperty(
-            default = default,
-            getter = { key, defaultValue -> mmkv.decodeLong(key, defaultValue) },
-            setter = { key, value -> mmkv.encode(key, value) },
-        )
-
-    protected fun floatFlow(default: Float = 0f) =
-        MMKVFlowProperty(
-            default = default,
-            getter = { key, defaultValue -> mmkv.decodeFloat(key, defaultValue) },
             setter = { key, value -> mmkv.encode(key, value) },
         )
 
@@ -90,51 +59,18 @@ internal constructor(
         )
 
     protected fun stringListFlow(default: List<String> = emptyList()) =
-        jsonListFlow(
-            default = default,
-            decode = { source -> decodeFromString<List<String>>(source) },
-            encode = { value -> encodeToString(value) },
-        )
-
-    protected fun intListFlow(default: List<Int> = emptyList()) =
-        jsonListFlow(
-            default = default,
-            decode = { source -> decodeFromString<List<Int>>(source) },
-            encode = { value -> encodeToString(value) },
-        )
-
-    protected fun <T> jsonListFlow(
-        default: List<T> = emptyList(),
-        decode: Json.(String) -> List<T>,
-        encode: Json.(List<T>) -> String,
-    ) =
         MMKVFlowProperty(
             default = default,
             getter = { key, defaultValue ->
                 runCatching {
-                        mmkv.decodeString(key)?.let { source -> json.decode(source) }
+                        mmkv.decodeString(key)?.let { json.decodeFromString<List<String>>(it) }
                             ?: defaultValue
                     }
                     .getOrDefault(defaultValue)
             },
-            setter = { key, value -> mmkv.encode(key, json.encode(value)) },
+            setter = { key, value -> mmkv.encode(key, json.encodeToString(value)) },
             skipEqualityCheck = true,
         )
-
-    protected class MMKVProperty<T>(
-        private val default: T,
-        private val getter: (key: String, default: T) -> T,
-        private val setter: (key: String, value: T) -> Unit,
-        private val skipEqualityCheck: Boolean = false,
-    ) : ReadOnlyProperty<Any?, T> {
-        override fun getValue(thisRef: Any?, property: KProperty<*>): T =
-            getter(property.name, default)
-
-        operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
-            if (!skipEqualityCheck && value == getter(property.name, default)) return
-            setter(property.name, value)
-        }
-    }
 
     protected class MMKVFlowProperty<T>(
         private val default: T,

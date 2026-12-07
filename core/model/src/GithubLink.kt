@@ -4,6 +4,11 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
 
+const val GithubWebHost = "github.com"
+const val GithubWebOrigin = "https://$GithubWebHost"
+
+private val GithubDotcomHosts = setOf(GithubWebHost, "www.$GithubWebHost")
+
 /** 网页链接的领域目标；页面路由仍由 app 映射，feature 不互相依赖。 */
 sealed interface GithubLinkTarget {
     data object Home : GithubLinkTarget
@@ -138,11 +143,11 @@ fun resolveGithubGitObject(
 /** 只接管当前 dotcom 页面可承接的目标；未知路径、查询和锚点保留原 URL 供浏览器处理。 */
 fun parseGithubLink(url: String): GithubLinkTarget? {
     val uri = githubWebUri(url) ?: return null
-    if (uri.host.lowercase(Locale.ROOT) !in setOf("github.com", "www.github.com")) return null
+    if (uri.host.lowercase(Locale.ROOT) !in GithubDotcomHosts) return null
     val path = uri.rawPath.orEmpty().removePrefix("/").trimEnd('/')
     val segments =
         if (path.isEmpty()) emptyList()
-        else path.split('/').map { URI("https://github.com/$it").path.removePrefix("/") }
+        else path.split('/').map { URI("$GithubWebOrigin/$it").path.removePrefix("/") }
     if (
         segments.any { segment ->
             segment.isEmpty() ||
@@ -332,7 +337,7 @@ fun githubWebUri(url: String): URI? {
         }
     val scheme = uri.scheme?.lowercase(Locale.ROOT)
     val host = uri.host?.lowercase(Locale.ROOT) ?: return null
-    val dotcom = host in setOf("github.com", "www.github.com")
+    val dotcom = host in GithubDotcomHosts
     val enterprise = scheme == "https" && host.endsWith(".ghe.com") && host.length > 8
     if (
         scheme !in setOf("https", "github") ||

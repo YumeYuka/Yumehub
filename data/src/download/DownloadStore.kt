@@ -318,7 +318,6 @@ class DownloadStore(
                                 status = DownloadStatus.COMPLETED,
                                 sha256 = result,
                                 speed = 0,
-                                completedAtMillis = System.currentTimeMillis(),
                             )
                     update(id) { completed }
                     output = null

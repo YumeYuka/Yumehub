@@ -34,8 +34,6 @@ interface TwoFactorDeviceKeyStore {
 
     fun signApproval(login: String, payload: String, digits: Int?): String
 
-    fun deleteKey(login: String)
-
     fun deleteAlias(alias: String)
 }
 
@@ -122,10 +120,6 @@ class DeviceKeyManager(
             message += ("|$digits").toByteArray(Charsets.UTF_8)
         }
         return encode(sign(alias, message))
-    }
-
-    override fun deleteKey(login: String) {
-        runCatching { keyStore.deleteEntry(signAlias(login)) }
     }
 
     override fun deleteAlias(alias: String) {

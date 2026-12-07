@@ -66,7 +66,6 @@ data class WorkspaceEntry(
     val path: String,
     val directory: Boolean,
     val submodule: Boolean,
-    val submoduleGitUrl: String? = null,
 )
 
 data class WorkspaceLinkTarget(val gitObject: GithubGitObject, val repositoryUrl: String)
@@ -122,13 +121,6 @@ class WorkspacesRepository(
             session.execute(query, variables, write = write)
         }
     }
-
-    suspend fun loadBranchChoices(
-        account: String,
-        owner: String,
-        name: String,
-        query: String,
-    ): WorkspaceBranchesPage = loadBranches(account, owner, name, query = query)
 
     suspend fun loadBranches(
         account: String,
@@ -808,8 +800,7 @@ class WorkspacesRepository(
                     entries {
                       name
                       type
-                      mode
-                      submodule { gitUrl }
+                      submodule { __typename }
                     }
                     id
                   }
@@ -964,7 +955,6 @@ internal fun parseWorkspaceDirectory(entries: JsonArray, path: String): List<Wor
                 path = if (path.isEmpty()) name else "$path/$name",
                 directory = type == "tree",
                 submodule = type == "commit" || submodule != null,
-                submoduleGitUrl = submodule?.string("gitUrl"),
             )
         rows.add(name.lowercase(java.util.Locale.ROOT) to row)
     }

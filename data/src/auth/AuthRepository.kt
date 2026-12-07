@@ -38,7 +38,6 @@ import net.openid.appauth.ResponseTypeValues
 import net.openid.appauth.TokenRequest
 import net.openid.appauth.TokenResponse
 import okhttp3.Credentials
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -323,7 +322,10 @@ class GitHubAuthRepository(
 
     private suspend fun revokeTokenRemotely(accessToken: String) {
         val requestBody =
-            JSONObject().put("access_token", accessToken).toString().toRequestBody(JSON_MEDIA_TYPE)
+            JSONObject()
+                .put("access_token", accessToken)
+                .toString()
+                .toRequestBody(NetworkModule.jsonMediaType)
         val request =
             Request.Builder()
                 .url(GitHubAuthConfig.revocationEndpoint)
@@ -368,6 +370,5 @@ class GitHubAuthRepository(
         private const val USER_CANCELED_ERROR_CODE = 1002
         private val INVALID_REFRESH_ERRORS = setOf("bad_refresh_token", "invalid_grant")
         private val base64UrlSafeFlags = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-        private val JSON_MEDIA_TYPE = "application/json".toMediaType()
     }
 }

@@ -39,8 +39,6 @@ interface TwoFactorRepository {
     suspend fun approve(login: String, generation: Long, request: MobileAuthRequest, digits: Int?)
 
     suspend fun reject(login: String, generation: Long, request: MobileAuthRequest)
-
-    fun forgetDeviceKey(login: String)
 }
 
 class GitHubTwoFactorRepository(
@@ -226,8 +224,6 @@ class GitHubTwoFactorRepository(
         if ((data as? JsonObject)?.get(field) !is JsonObject)
             throw TwoFactorUncertainSubmissionException("GitHub 未确认验证请求结果")
     }
-
-    override fun forgetDeviceKey(login: String) = deviceKeyManager.deleteKey(login)
 
     private suspend fun execute(
         login: String,

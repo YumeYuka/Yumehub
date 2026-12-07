@@ -39,7 +39,6 @@ data class DownloadTask(
     val sha256: String? = null,
     val error: DownloadError? = null,
     val sourceArchive: Boolean = false,
-    val completedAtMillis: Long? = null,
 ) {
     val active: Boolean
         get() =

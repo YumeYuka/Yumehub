@@ -155,7 +155,6 @@ internal fun parseGraphQlSearch(
                         headRefName = text("headRefName"),
                         baseRefName = text("baseRefName"),
                         reviewDecision = text("reviewDecision"),
-                        checkState = node.workCardCheckState(),
                         stateReason = text("stateReason"),
                         repositoryName =
                             (node["repository"] as? JsonObject)
@@ -205,10 +204,12 @@ internal fun parseGraphQlSearch(
     return GraphQlSearchPage(repositories, work, count, cursor)
 }
 
+const val ExploreSearchPageSize = 30
+
 internal val SearchQuery =
     """
     query ExploreSearch(${'$'}query: String!, ${'$'}type: SearchType!, ${'$'}after: String) {
-        search(query: ${'$'}query, type: ${'$'}type, first: 30, after: ${'$'}after) {
+        search(query: ${'$'}query, type: ${'$'}type, first: $ExploreSearchPageSize, after: ${'$'}after) {
             repositoryCount issueCount
             pageInfo { hasNextPage endCursor }
             nodes {
@@ -234,7 +235,6 @@ internal val SearchQuery =
                     repository { nameWithOwner }
                     labels(first: 6) { nodes { name color } }
                     participants(first: 3) { totalCount nodes { login avatarUrl } }
-                    $WorkCardCheckFields
                 }
             }
         }

@@ -27,7 +27,6 @@ data class CollaborationItemDto(
     val labels: List<CollaborationLabelDto> = emptyList(),
     @SerialName("created_at") val createdAt: String? = null,
     val commitCount: Int? = null,
-    val reviewCount: Int? = null,
     @SerialName("changed_files") val changedFiles: Int? = null,
     val additions: Int? = null,
     val deletions: Int? = null,
@@ -56,10 +55,7 @@ data class CollaborationItemDto(
     val issueTypeColor: String? = null,
     val subIssuesTotal: Int? = null,
     val subIssuesCompleted: Int? = null,
-    val linkedPullRequests: Int? = null,
-    val closingIssues: Int? = null,
     val headRefName: String? = null,
-    val checkState: String? = null,
     val requiredStatusCheckCount: Int? = null,
     val allStatusChecksPassed: Boolean = false,
     val requiredStatusChecks: List<PullRequestStatusCheckDto> = emptyList(),
@@ -253,11 +249,6 @@ data class PullRequestFileDto(
 )
 
 @Serializable
-data class PullRequestChecksResponse(
-    @SerialName("check_runs") val checkRuns: List<PullRequestCheckRunDto>,
-)
-
-@Serializable
 data class PullRequestCheckRunDto(
     val id: String,
     val name: String,
@@ -270,40 +261,4 @@ data class PullRequestCheckRunDto(
     val workflowName: String? = null,
     val runNumber: Int? = null,
     val runUrl: String? = null,
-)
-
-@Serializable data class CreateCollaborationCommentRequest(val body: String)
-
-@Serializable
-data class CreatePullRequestReviewRequest(
-    val event: String,
-    @SerialName("commit_id") val commitId: String,
-    val body: String? = null,
-)
-
-@Serializable
-data class PullRequestReviewCommentDto(
-    val id: Long,
-    val body: String? = null,
-    val path: String,
-    val line: Int? = null,
-    val side: String? = null,
-    @SerialName("commit_id") val commitId: String? = null,
-    @SerialName("original_commit_id") val originalCommitId: String? = null,
-    @SerialName("original_line") val originalLine: Int? = null,
-    @SerialName("start_line") val startLine: Int? = null,
-    @SerialName("start_side") val startSide: String? = null,
-    val user: UserDto? = null,
-    @SerialName("html_url") val htmlUrl: String? = null,
-    @SerialName("node_id") val nodeId: String? = null,
-    @SerialName("body_html") val bodyHtml: String? = null,
-)
-
-@Serializable
-data class CreatePullRequestReviewCommentRequest(
-    val body: String,
-    @SerialName("commit_id") val commitId: String,
-    val path: String,
-    val line: Int,
-    val side: String,
 )

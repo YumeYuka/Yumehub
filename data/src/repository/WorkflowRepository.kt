@@ -4,6 +4,7 @@ import java.time.Instant
 import java.util.PriorityQueue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.*
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
@@ -12,6 +13,7 @@ import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 
 data class WorkflowOption(val id: String, val name: String, val active: Boolean)
@@ -149,7 +151,7 @@ class WorkflowRepository(
     private val api: GitHubGraphQlApi,
     private val tokens: TokenStore,
     private val paging: PagingRepository,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val cache: CachedDataRepository,
 ) {
     private fun session(account: String) = GithubGraphQlSession(api, tokens, account)
@@ -312,16 +314,6 @@ class WorkflowRepository(
             load
         }
 
-    suspend fun runDocument(
-        account: String,
-        owner: String,
-        name: String,
-        run: Long,
-    ): WorkflowRunDocument {
-        val session = session(account)
-        return loadRunDocument(client, owner, name, run).also { session.ensureCurrent() }
-    }
-
     suspend fun runJobs(
         account: String,
         owner: String,
@@ -462,6 +454,17 @@ class WorkflowRepository(
         cache.invalidateAndPersist(account, setOf(CacheTag(DataDomain.Work, null)))
         cache.changes(account).publish(DataDomain.Work)
     }
+}
+
+private fun runWebUrl(owner: String, name: String, run: Long): HttpUrl {
+    require(run > 0)
+    return HttpUrl.Builder()
+        .scheme("https")
+        .host(GithubWebHost)
+        .addPathSegment(owner)
+        .addPathSegment(name)
+        .addPathSegments("actions/runs/$run")
+        .build()
 }
 
 internal fun parseWorkflowInputs(node: JsonObject): List<WorkflowInput> {

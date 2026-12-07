@@ -2,7 +2,6 @@ package moe.yumeyuka.yumehub.data.repository
 
 import java.lang.ref.WeakReference
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -18,6 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.core.model.WorkTarget
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.NotificationDto
@@ -257,76 +257,6 @@ class NotificationsRepository(
         updateThreads(account, threadId, action, affectedRuntime)
     }
 
-    suspend fun resolveWorkThreadId(account: String, target: WorkTarget): String {
-        val session = session(account)
-        val expectedRepository = "${target.owner}/${target.repository}"
-        require(validRepository(expectedRepository) && target.number > 0)
-        val runtime = runtime(account)
-        val identity = target.normalized()
-        synchronized(runtime.resources) { runtime.workThreadIds[identity] }
-            ?.let {
-                return it
-            }
-        val query = NotificationsQuery(includeRead = true, repository = expectedRepository)
-        val seen = mutableSetOf<String>()
-        var after: String? = null
-        for (page in 1..10) {
-            val result = loadNotificationPage(session, query, after)
-            val notification = result.items.firstOrNull { it.workTarget() == identity }
-            notification?.id?.takeIf(String::isNotBlank)?.let { threadId ->
-                synchronized(runtime.resources) { runtime.workThreadIds[identity] = threadId }
-                return threadId
-            }
-            val next = result.nextCursor ?: break
-            if (!seen.add(next)) throw GithubPageException()
-            after = next
-        }
-        throw WorkNotificationUnavailableException()
-    }
-
-    /** 页面返回后仍由会话级仓库完成通知写入，不让详情页的锁阻塞返回。 */
-    fun enqueueWorkDone(account: String, target: WorkTarget): Job =
-        runtime(account).scope.launch {
-            try {
-                val threadId = resolveWorkThreadId(account, target)
-                val baseline = readThreadState(account, threadId)
-                if (baseline.done) return@launch
-                val coord = cache.mutations(account)
-                coord.submit(
-                    moe.yumeyuka.yumehub.data.cache.MutationKey(
-                        moe.yumeyuka.yumehub.data.cache.MutationKind.NOTIFICATION,
-                        threadId,
-                        NotificationThreadState.serializer(),
-                    ),
-                    confirmed = baseline,
-                    desired = baseline.copy(done = true),
-                    tags = setOf(CacheTag(DataDomain.Notifications, null)),
-                    send = {
-                        sendThreadAction(account, threadId, NotificationThreadAction.MarkDone)
-                        it
-                    },
-                    readBack = { readThreadState(account, threadId) },
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // 详情页已经离开组合；下一次进入通知列表时由服务端状态和刷新流程核对。
-            }
-        }
-
-    fun rememberOpenedWork(account: String, notification: NotificationDto) {
-        checkAccount(account)
-        val target = notification.workTarget() ?: return
-        val threadId = notification.id?.takeIf(String::isNotBlank) ?: return
-        val runtime = runtime(account)
-        synchronized(runtime.resources) {
-            runtime.workThreadIds[target] = threadId
-            while (runtime.workThreadIds.size > 64) {
-                runtime.workThreadIds.remove(runtime.workThreadIds.keys.first())
-            }
-        }
-    }
-
     private fun NotificationDto.workTarget(): WorkTarget? {
         val subject = subject ?: return null
         val kind =
@@ -340,7 +270,7 @@ class NotificationsRepository(
         val route = if (kind == CollaborationKind.Issue) "issues" else "pull"
         if (
             !url.isHttps ||
-                url.host != "github.com" ||
+                url.host != GithubWebHost ||
                 url.port != 443 ||
                 url.encodedUsername.isNotEmpty() ||
                 url.encodedPassword.isNotEmpty() ||
@@ -469,12 +399,6 @@ class NotificationsRepository(
         }
     }
 
-    private fun checkAccount(expected: String) {
-        if (expected.isBlank() || !account.equals(expected, ignoreCase = true)) {
-            throw CancellationException("Notifications account changed")
-        }
-    }
-
     private fun session(account: String) = GithubGraphQlSession(graphQlApi, tokenStore, account)
 
     private fun NotificationsQuery.normalized(): NotificationsQuery =
@@ -490,7 +414,6 @@ class NotificationsRepository(
 
     private class Runtime(val scope: CoroutineScope) {
         val submissions = Semaphore(3)
-        val workThreadIds = LinkedHashMap<WorkTarget, String>(16, 0.75f, true)
         val resources =
             mutableMapOf<ResourceKey, WeakReference<CachedResource<NotificationsSnapshot>>>()
         private val mutexes = mutableMapOf<NotificationsQuery, WeakReference<Mutex>>()

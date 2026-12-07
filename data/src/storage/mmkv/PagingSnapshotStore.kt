@@ -17,8 +17,6 @@ data class PagingSnapshotPage<T>(
     val updatedAt: Long,
     val page: Int = 1,
     val totalCount: Int? = null,
-    val incomplete: Boolean? = null,
-    val lastKey: Int? = null,
     val requestCursor: String? = null,
     val nextCursor: String? = null,
     val boundaryInvalid: Boolean = false,

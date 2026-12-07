@@ -14,7 +14,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
-import moe.yumeyuka.yumehub.data.api.dto.ProfileBadgeDto
 import moe.yumeyuka.yumehub.data.api.dto.ProfileDto
 import moe.yumeyuka.yumehub.data.api.dto.ProfileOrganizationDto
 import moe.yumeyuka.yumehub.data.api.dto.ProfileSocialAccountDto
@@ -30,8 +29,7 @@ import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 /**
  * 读取自己与其他用户的个人主页资料，并维护共享关注状态。
  *
- * 扩展资料沿用官方 APK 1.283.0 的 `UserProfileFragment` / `UserOrganizationQuery`（sg70），扩展字段不可用时逐步回退到较小的
- * GraphQL 查询。
+ * 用户 README 字段不可用时，保留可读取的主页资料。
  */
 class ProfileRepository(
     private val graphQlApi: GitHubGraphQlApi,
@@ -63,10 +61,6 @@ class ProfileRepository(
             serializer = Boolean.serializer(),
             tags = setOf(relationshipCacheTag(login)),
         )
-
-    fun relationshipChanged(account: String) {
-        cache.changes(account).publish(DataDomain.Relationships, DataDomain.Profile)
-    }
 
     suspend fun updateStatus(
         account: String,
@@ -139,9 +133,6 @@ class ProfileRepository(
         return nodes.mapNotNull { it.toOrganizationOrNull() }
     }
 
-    suspend fun loadUser(login: String, nodeId: String? = null): ProfileDto =
-        loadProfile(account, login, nodeId)
-
     suspend fun loadUserForAccount(
         expected: String,
         login: String,
@@ -165,13 +156,8 @@ class ProfileRepository(
         checkAccount(expected)
         val queries =
             listOf(
-                userProfileQuery(includePrivateFields = true, byNode = nodeId != null),
-                userProfileQuery(includePrivateFields = false, byNode = nodeId != null),
-                userProfileQuery(
-                    includePrivateFields = false,
-                    includeReadme = false,
-                    byNode = nodeId != null,
-                ),
+                userProfileQuery(byNode = nodeId != null),
+                userProfileQuery(includeReadme = false, byNode = nodeId != null),
             )
         var unavailable = false
         for (query in queries) {
@@ -187,7 +173,7 @@ class ProfileRepository(
                 )
             checkAccount(expected)
             val data = response.data as? JsonObject
-            // 扩展字段校验失败使 user 不可用时降级；可用的部分响应仍保留。
+            // README 字段校验失败使 user 不可用时降级；可用的部分响应仍保留。
             if (data?.get("user") !is JsonObject) {
                 val missingUser =
                     response.errors.any {
@@ -305,7 +291,6 @@ internal fun ProfileQueryUser.toProfile(): ProfileDto {
         login = login.orEmpty(),
         name = name,
         avatarUrl = avatarUrl,
-        pronouns = pronouns,
         bio = bio,
         company = company,
         location = location,
@@ -323,14 +308,6 @@ internal fun ProfileQueryUser.toProfile(): ProfileDto {
         socialAccounts =
             socialAccounts?.nodes.orEmpty().mapNotNull { node ->
                 node.url?.takeIf { it.isNotBlank() }?.let(::ProfileSocialAccountDto)
-            },
-        badges =
-            achievements?.nodes.orEmpty().mapNotNull { node ->
-                val imageUrl = node.tier?.badgeImageUrl ?: return@mapNotNull null
-                ProfileBadgeDto(
-                    name = node.achievable?.name ?: node.achievable?.slug.orEmpty(),
-                    imageUrl = imageUrl,
-                )
             },
         followers = followers?.totalCount ?: 0,
         following = following?.totalCount ?: 0,
@@ -358,7 +335,6 @@ internal data class ProfileQueryUser(
     val login: String? = null,
     val name: String? = null,
     val avatarUrl: String? = null,
-    val pronouns: String? = null,
     val bio: String? = null,
     val company: String? = null,
     val location: String? = null,
@@ -367,7 +343,6 @@ internal data class ProfileQueryUser(
     @SerialName("organizationEmail") val organizationEmail: String? = null,
     val status: ProfileQueryStatus? = null,
     val socialAccounts: ProfileQuerySocialAccounts? = null,
-    val achievements: ProfileQueryAchievements? = null,
     val followers: ProfileQueryTotalCount? = null,
     val following: ProfileQueryTotalCount? = null,
     val viewerIsFollowing: Boolean? = null,
@@ -408,20 +383,6 @@ private data class ProfileQueryOrganizations(val nodes: List<ProfileQueryOrganiz
 internal data class ProfileQuerySocialAccounts(val nodes: List<ProfileQuerySocialAccount>? = null)
 
 @Serializable internal data class ProfileQuerySocialAccount(val url: String? = null)
-
-@Serializable
-internal data class ProfileQueryAchievements(val nodes: List<ProfileQueryAchievement>? = null)
-
-@Serializable
-internal data class ProfileQueryAchievement(
-    val achievable: ProfileQueryAchievable? = null,
-    val tier: ProfileQueryAchievementTier? = null,
-)
-
-@Serializable
-internal data class ProfileQueryAchievable(val name: String? = null, val slug: String? = null)
-
-@Serializable internal data class ProfileQueryAchievementTier(val badgeImageUrl: String? = null)
 
 @Serializable internal data class ProfileQueryTotalCount(val totalCount: Int? = null)
 
@@ -464,7 +425,6 @@ private val UserReadmeQuery =
         .trimIndent()
 
 private fun userProfileQuery(
-    includePrivateFields: Boolean,
     includeReadme: Boolean = true,
     byNode: Boolean = false,
 ): String =
@@ -477,7 +437,6 @@ private fun userProfileQuery(
           login
           name
           avatarUrl
-          pronouns
           bio
           company
           location
@@ -488,7 +447,6 @@ private fun userProfileQuery(
             message
             indicatesLimitedAvailability
             expiresAt
-            organization { id login name avatarUrl __typename }
             __typename
           }
           socialAccounts(first: 4) {
@@ -501,7 +459,6 @@ private fun userProfileQuery(
           starredRepositories { totalCount }
           organizations { totalCount }
           isDeveloperProgramMember
-          ${if (includePrivateFields) ExtendedProfileFields else ""}
           ${if (includeReadme) "showProfileReadme profileReadme { contentHTML path __typename }" else ""}
           __typename
         }
@@ -516,19 +473,6 @@ private fun userProfileQuery(
           organizationEmail: email
           repositories { totalCount }
         }
-      }
-    }
-    """
-        .trimIndent()
-
-private val ExtendedProfileFields =
-    """
-    achievements(first: 10) {
-      nodes {
-        id
-        achievable { name slug __typename }
-        tier(number: 1) { id badgeImageUrl __typename }
-        __typename
       }
     }
     """

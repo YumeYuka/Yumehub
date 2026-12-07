@@ -1,7 +1,5 @@
 package moe.yumeyuka.yumehub.data.cache
 
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +20,6 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
     private class CriticalWork(
         val block: suspend () -> Unit,
         val done: CompletableDeferred<Unit>,
-        val queuedAt: Long,
         val sync: (() -> Unit)?,
     )
 
@@ -32,9 +29,6 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
     private val encoding = Channel<Unit>(2)
     private val snapshots = LinkedHashMap<String, suspend () -> (suspend () -> Unit)?>()
     private var closed = false
-    internal val lastCriticalQueueNanos = AtomicLong()
-    internal val lastSyncNanos = AtomicLong()
-    internal val snapshotExecuted = AtomicInteger()
 
     init {
         repeat(2) {
@@ -48,9 +42,8 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
                         } ?: break
                     try {
                         val commit = prepare() ?: continue
-                        snapshotExecuted.incrementAndGet()
                         val done = CompletableDeferred<Unit>()
-                        ready.send(CriticalWork(commit, done, 0L, null))
+                        ready.send(CriticalWork(commit, done, null))
                         wake.trySend(Unit)
                         done.await()
                     } catch (error: CancellationException) {
@@ -71,8 +64,6 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
                             ?: ready.tryReceive().getOrNull()
                             ?: break
                     next = null
-                    if (work.queuedAt != 0L)
-                        lastCriticalQueueNanos.set(System.nanoTime() - work.queuedAt)
                     val sync = work.sync
                     if (sync == null) {
                         if (execute(work)) work.done.complete(Unit)
@@ -86,9 +77,7 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
                         next = batch
                         if (waiting.isNotEmpty())
                             try {
-                                val start = System.nanoTime()
                                 sync()
-                                lastSyncNanos.set(System.nanoTime() - start)
                                 waiting.forEach { it.done.complete(Unit) }
                             } catch (error: Exception) {
                                 waiting.forEach { it.done.completeExceptionally(error) }
@@ -111,7 +100,7 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
 
     suspend fun run(sync: (() -> Unit)? = null, block: suspend () -> Unit) {
         val done = CompletableDeferred<Unit>()
-        critical.send(CriticalWork(block, done, System.nanoTime(), sync))
+        critical.send(CriticalWork(block, done, sync))
         wake.trySend(Unit)
         done.await()
     }

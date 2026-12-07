@@ -37,10 +37,3 @@ data class NotificationPreviewDto(
     val author: UserDto? = null,
     val body: String? = null,
 )
-
-@Serializable
-data class SearchRepositoriesResponse(
-    @SerialName("total_count") val totalCount: Int = 0,
-    @SerialName("incomplete_results") val incompleteResults: Boolean = false,
-    val items: List<RepositoryDto> = emptyList(),
-)

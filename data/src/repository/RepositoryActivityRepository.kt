@@ -34,7 +34,6 @@ data class RepositoryActivityEntry(
     val timestamp: String? = null,
     val runCount: Int? = null,
     val event: String? = null,
-    val durationSeconds: Int? = null,
     val workflowName: String? = null,
 )
 
@@ -130,8 +129,6 @@ class RepositoryActivityRepository(
                                     state =
                                         node.graphText("conclusion") ?: node.graphText("status"),
                                     timestamp = node.graphText("startedAt"),
-                                    durationSeconds =
-                                        node["secondsToCompletion"]?.jsonPrimitive?.intOrNull,
                                 )
                             RepositoryActivityKind.CheckRuns ->
                                 RepositoryActivityEntry(
@@ -375,7 +372,7 @@ class RepositoryActivityRepository(
                 query WorkflowChecks(${'$'}id: ID!, ${'$'}after: String) {
                     node(id: ${'$'}id) { ... on ${if (runs) "CheckSuite" else "CheckRun"} {
                         ${if (runs) "checkRuns" else "steps"}(first: 30, after: ${'$'}after) {
-                            $PageFields nodes { name status conclusion startedAt ${if (runs) "id" else "number secondsToCompletion"} }
+                            $PageFields nodes { name status conclusion startedAt ${if (runs) "id" else "number"} }
                         }
                     } }
                 }

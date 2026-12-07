@@ -74,7 +74,6 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
     val keepBottomBarExpanded by boolFlow(false)
     val glassHdrEnabled by boolFlow(false)
     val fpsCounter by boolFlow(false)
-    val profileBackgroundUri by strFlow("")
     val exploreFeedFilters by
         stringSetFlow(
             setOf("Announcements", "Releases", "Stars", "Repositories", "Follows"),

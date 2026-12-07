@@ -10,8 +10,7 @@ import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.data.auth.AuthSession
 import moe.yumeyuka.yumehub.data.cache.CacheSession
 
-class TokenStore internal constructor(private val externalStorage: KeyValueStorage) :
-    MMKVPreference(mmkv = externalStorage) {
+class TokenStore internal constructor(private val externalStorage: KeyValueStorage) {
     constructor(externalMmkv: MMKV) : this(RealMMKVStorage(externalMmkv))
 
     internal val responseCacheSession = CacheSession()

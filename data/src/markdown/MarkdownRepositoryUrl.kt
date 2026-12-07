@@ -1,6 +1,8 @@
 package moe.yumeyuka.yumehub.data.markdown
 
 import java.net.URI
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 
 internal data class MarkdownRepositoryUrl(
     val owner: String,
@@ -23,7 +25,7 @@ internal fun parseMarkdownRepositoryUrl(value: String?): MarkdownRepositoryUrl? 
         }
     if (
         !uri.scheme.equals("https", ignoreCase = true) ||
-            !uri.host.equals("github.com", ignoreCase = true) ||
+            !uri.host.equals(GithubWebHost, ignoreCase = true) ||
             uri.rawUserInfo != null ||
             (uri.port != -1 && uri.port != 443)
     )
@@ -47,7 +49,7 @@ internal fun parseMarkdownRepositoryUrl(value: String?): MarkdownRepositoryUrl? 
 
 private fun decodeSegment(value: String): String? =
     try {
-        URI("https://github.com/$value").path.removePrefix("/")
+        URI("$GithubWebOrigin/$value").path.removePrefix("/")
     } catch (_: Exception) {
         null
     }
