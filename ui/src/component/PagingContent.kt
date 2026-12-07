@@ -171,6 +171,8 @@ internal constructor(
     internal val live: Boolean,
     internal val drawHistory: PagingDrawHistory,
     internal val insertedKeys: Set<String>,
+    /** Keys at or beyond this index were appended by the next page, not inserted above. */
+    internal val insertedLimit: Int,
     internal val entrance: SkeletonEntrance,
 ) {
     val size: Int
@@ -262,16 +264,14 @@ fun <T : Any> rememberPagingSlots(
             items.refresh()
         }
     }
-    val append = items.loadState.append
     val showSkeleton = !blocked && snapshot.isEmpty() && previous.value == null && initialLoading
-    val appending = !blocked && append is LoadState.Loading && snapshot.isNotEmpty()
     val ids = remember(allocator, snapshot) { snapshot.map { it?.let(itemKey) } }
     val keys =
-        remember(allocator, snapshot, appending, showSkeleton) {
+        remember(allocator, snapshot, showSkeleton) {
             allocator.update(
                 ids,
-                appending,
-                showSkeleton,
+                loading = false,
+                initialLoading = showSkeleton,
             )
         }
     val emptyResult =
@@ -286,6 +286,8 @@ fun <T : Any> rememberPagingSlots(
         remember(history, keySet) {
             if (history.hasDrawn) keySet - history.lastKeys else emptySet()
         }
+    // 追加页从上一帧末尾之后开始：这些键不参与插入淡入，避免列表滚动时整页重排动画。
+    val insertedLimit = remember(history, keySet) { history.lastKeys.size }
     SideEffect { history.lastKeys = keySet }
     val live = !blocked && hasResult
     return remember(
@@ -299,6 +301,7 @@ fun <T : Any> rememberPagingSlots(
         live,
         history,
         inserted,
+        insertedLimit,
         allocator,
     ) {
         PagingSlots(
@@ -312,6 +315,7 @@ fun <T : Any> rememberPagingSlots(
             live,
             history,
             inserted,
+            insertedLimit,
             allocator.entrance,
         )
     }
@@ -360,7 +364,12 @@ fun <T : Any> LazyListScope.pagingItemsIndexed(
         // allocator so restoring this list does not replay the entrance.
         val history = slots.drawHistory
         val motion =
-            if (item != null && slots.entrance.presented && slots.keys[index] in slots.insertedKeys)
+            if (
+                item != null &&
+                    slots.entrance.presented &&
+                    index < slots.insertedLimit &&
+                    slots.keys[index] in slots.insertedKeys
+            )
                 cardItemMotion()
             else Modifier
         val receipt =
