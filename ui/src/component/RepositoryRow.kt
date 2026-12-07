@@ -95,7 +95,7 @@ private fun RepositoryCardContent(
                         modifier = Modifier.padding(top = 14.dp),
                         style = repositoryCardBodyStyle(),
                         color = colors.secondaryContent,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
