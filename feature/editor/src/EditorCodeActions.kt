@@ -33,12 +33,12 @@ import io.github.yumeyucca.lucide.Search
 import io.github.yumeyucca.lucide.TextWrap
 import io.github.yumeyucca.lucide.Undo2
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.CodeLanguages
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.CodeLanguages
 import moe.yumeyuka.yumehub.ui.component.ToolbarActions
 import moe.yumeyuka.yumehub.ui.component.toolbarIcon
-import moe.yumeyuka.yumehub.ui.navigation.EditorSessionKind
 import moe.yumeyuka.yumehub.ui.navigation.EditorSession
+import moe.yumeyuka.yumehub.ui.navigation.EditorSessionKind
 
 @Composable
 internal fun EditorTopBarActions(session: EditorSession, onSearch: () -> Unit) {
@@ -78,9 +78,7 @@ internal fun EditorTopBarActions(session: EditorSession, onSearch: () -> Unit) {
     val selectedLanguage = session.language.orEmpty().let { if (it == "plaintext") "" else it }
     val languages =
         remember(selectedLanguage) {
-            (listOf("") + CodeLanguages + selectedLanguage)
-                .filter { it != "plaintext" }
-                .distinct()
+            (listOf("") + CodeLanguages + selectedLanguage).filter { it != "plaintext" }.distinct()
         }
     val available = session.fileReadStatus == null && !session.submitting && !session.closeRequested
     val editable = session.editable && available
@@ -119,8 +117,7 @@ internal fun EditorTopBarActions(session: EditorSession, onSearch: () -> Unit) {
         )
         if (showMenu && expanded && available && windowScreenOrigin != null) {
             GlasmioCascadingMenu(
-                anchorBounds =
-                    menuAnchor.bounds?.translate(Offset(0f, with(density) { 12.dp.toPx() })),
+                anchorBounds = menuAnchor.bounds?.translate(Offset(0f, viewportMargin)),
                 menuAnchorState = menuAnchor,
                 title = menu.More,
                 expandedDescription = menu.Expanded,
@@ -224,7 +221,7 @@ internal fun EditorTopBarActions(session: EditorSession, onSearch: () -> Unit) {
                                 separatorBefore = true,
                                 subtitle = session.fontSize.toString(),
                                 children =
-                                    (10..24 step 2).map { size ->
+                                    (EditorSession.FontSizeRange step 2).map { size ->
                                         GlasmioCascadingMenuItem(
                                             title = size.toString(),
                                             checked = size == session.fontSize,

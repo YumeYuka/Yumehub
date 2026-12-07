@@ -9,6 +9,8 @@ import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
+internal const val FollowPageSize = 30
+
 internal data class FollowUser(
     val id: String?,
     val login: String?,
@@ -46,7 +48,7 @@ internal class FollowPagingSource(
                         variables =
                             buildJsonObject {
                                 put("login", login)
-                                put("first", 30)
+                                put("first", FollowPageSize)
                                 params.key?.let { put("after", it) }
                             },
                     ),

@@ -14,6 +14,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.yumeyucca.lucide.BookOpen
 import io.github.yumeyucca.lucide.Lucide
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.RepositoryStrings
@@ -296,6 +297,7 @@ private fun RepositoryReadmeCard(
     ) {
         SkeletonSwap(
             loading = preview is RepositoryLoad.Loading,
+            animate = false,
             placeholder = { RepositoryReadmePlaceholder() },
         ) {
             if (preview is RepositoryLoad.Ready) {
@@ -370,7 +372,7 @@ private fun RepositoryWebRow(url: String?) {
     val uri = url?.let(Uri::parse) ?: return
     if (
         uri.scheme != "https" ||
-            !uri.host.equals("github.com", ignoreCase = true) ||
+            !uri.host.equals(GithubWebHost, ignoreCase = true) ||
             uri.userInfo != null ||
             (uri.port != -1 && uri.port != 443)
     )

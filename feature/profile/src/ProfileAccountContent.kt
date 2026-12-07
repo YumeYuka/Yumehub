@@ -26,6 +26,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.LocalGlasmioSidebarPressReset
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 import io.github.yumeyucca.lucide.*
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.api.dto.ProfileDto
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.ProfileStrings
@@ -91,7 +92,7 @@ private fun ProfileActionCards(
     onOpenSettings: () -> Unit,
 ) {
     val openExternal = rememberExternalUriHandler()
-    val profileEditUrl = "https://github.com/settings/profile"
+    val profileEditUrl = "$GithubWebOrigin/settings/profile"
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -211,7 +212,7 @@ internal fun ProfileReadmeContent(
         return
     }
     val repositoryUrl = profile?.let {
-        "https://github.com/${it.login}/${if (it.isOrganization) ".github" else it.login}"
+        "$GithubWebOrigin/${it.login}/${if (it.isOrganization) ".github" else it.login}"
     }
     val pageUrl = profile?.let {
         val path = it.readmePath ?: if (it.isOrganization) "profile/README.md" else "README.md"
@@ -220,6 +221,7 @@ internal fun ProfileReadmeContent(
     ReadingGroup(documentKey = readme) {
         SkeletonSwap(
             loading = profile == null,
+            animate = false,
             placeholder = { ReadmePlaceholder() },
         ) {
             if (readme != null)

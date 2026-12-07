@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -39,6 +38,7 @@ import moe.yumeyuka.yumehub.ui.navigation.*
 import moe.yumeyuka.yumehub.ui.platform.rememberCopyText
 import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 import moe.yumeyuka.yumehub.ui.theme.WorkColors
+import moe.yumeyuka.yumehub.ui.theme.detailTitleStyle
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.parameter.parametersOf
@@ -82,12 +82,7 @@ fun CommitDetailPage(route: CommitDetailRoute, account: String) {
         title = readyDetail?.title ?: if (state.failed) route.oid.take(7) else "",
         titleMaxLines = 2,
         titleLoading = readyDetail == null && !state.failed,
-        titleStyle =
-            GlasmioTheme.typography.headlineLarge.copy(
-                fontSize = 22.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.ExtraBold,
-            ),
+        titleStyle = detailTitleStyle(FontWeight.ExtraBold),
         smallTitle = (readyDetail?.oid ?: route.oid).take(7),
         listState = listState,
         itemSpacing = if (information) 12.dp else 8.dp,

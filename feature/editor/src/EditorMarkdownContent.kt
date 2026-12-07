@@ -33,7 +33,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -273,24 +272,8 @@ internal fun EditorMarkdownContent(
                         hasSelection = !state.value.selection.collapsed,
                         enabled = enabled && !preview,
                         onAction = applyFormatting,
-                        onCode = { applyFormatting(MarkdownEditAction.CodeBlock) },
                         modifier = Modifier.fillMaxHeight(),
                         actionSize = dockHeight,
-                        onEmoji = { emoji ->
-                            if (enabled && !preview) {
-                                val value = state.value
-                                val start = value.selection.min
-                                val end = value.selection.max
-                                state.edit(
-                                    value.copy(
-                                        text = value.text.replaceRange(start, end, emoji),
-                                        selection = TextRange(start + emoji.length),
-                                        composition = null,
-                                    ),
-                                )
-                                session.changeSource(state.value.text)
-                            }
-                        },
                     )
                 }
             }

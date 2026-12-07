@@ -44,18 +44,23 @@ import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.data.storage.mmkv.AccountAvatar
 import moe.yumeyuka.yumehub.feature.profile.ProfileRoute
 import moe.yumeyuka.yumehub.feature.profile.SettingsViewModel
+import moe.yumeyuka.yumehub.locale.AppStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AccountAvatars
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 
-internal enum class MainTab(
-    val title: String,
-    val icon: ImageVector,
-) {
-    Home("首页", Lucide.House),
-    Notifications("通知", Lucide.Inbox),
-    Explore("探索", Lucide.Telescope),
+internal enum class MainTab(val icon: ImageVector) {
+    Home(Lucide.House),
+    Notifications(Lucide.Inbox),
+    Explore(Lucide.Telescope);
+
+    fun title(strings: AppStrings): String =
+        when (this) {
+            Home -> strings.Home.Title
+            Notifications -> strings.Notifications.Title
+            Explore -> strings.Explore.Title
+        }
 }
 
 internal val mainNavigationTabs = MainTab.entries
@@ -117,7 +122,8 @@ internal fun AppNavigationShell(
     val navigationLayout = glasmioNavigationLayout()
     val topTabs = navigationLayout == GlasmioNavigationLayout.TopTabs
     val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val pageReports = remember(navigationComponent) { PageInteractionLocks(navigationComponent.state) }
+    val pageReports =
+        remember(navigationComponent) { PageInteractionLocks(navigationComponent.state) }
     val latestOnSignOut by rememberUpdatedState(onSignOut)
     val signOut: () -> Unit = remember { { latestOnSignOut() } }
     // 只在真正会变的入参变化时换对象；路由内容经 CompositionLocal 读取，谁读到变化谁重组。
@@ -185,24 +191,27 @@ internal fun MainBottomBar(
     bottomInset: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val mainTabItems = remember {
-        mainNavigationTabs.map { tab ->
-            GlasmioTabItem<AppRoute>(
-                key = tab.rootRoute(),
-                label = tab.title,
-                iconContent = { iconModifier, iconSize, tint ->
-                    AppIcon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.title,
-                        size = iconSize,
-                        tint = tint,
-                        modifier = iconModifier,
-                    )
-                },
-            )
+    val strings = LocalAppStrings.current
+    val mainTabItems =
+        remember(strings) {
+            mainNavigationTabs.map { tab ->
+                val title = tab.title(strings)
+                GlasmioTabItem<AppRoute>(
+                    key = tab.rootRoute(),
+                    label = title,
+                    iconContent = { iconModifier, iconSize, tint ->
+                        AppIcon(
+                            imageVector = tab.icon,
+                            contentDescription = title,
+                            size = iconSize,
+                            tint = tint,
+                            modifier = iconModifier,
+                        )
+                    },
+                )
+            }
         }
-    }
-    val label = LocalAppStrings.current.Profile.Title
+    val label = strings.Profile.Title
     val profile =
         remember(label, accounts, compactProgress) {
             GlasmioTabItem<AppRoute>(

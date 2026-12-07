@@ -61,8 +61,8 @@ import moe.yumeyuka.yumehub.navigation.AppNavigationShell
 import moe.yumeyuka.yumehub.navigation.NavigationSession
 import moe.yumeyuka.yumehub.navigation.openLink
 import moe.yumeyuka.yumehub.ui.component.FpsCounter
-import moe.yumeyuka.yumehub.ui.component.TextSelectionHost
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownRenderer
+import moe.yumeyuka.yumehub.ui.component.TextSelectionHost
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriHandler
 import moe.yumeyuka.yumehub.ui.theme.YumehubTheme
 import org.koin.androidx.compose.koinViewModel
@@ -135,7 +135,6 @@ internal fun AppRoot(
             when (event) {
                 is AuthEvent.AuthorizationFailed ->
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
-                AuthEvent.SignedOut -> Unit
             }
         }
     }

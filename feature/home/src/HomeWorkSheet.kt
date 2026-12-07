@@ -38,9 +38,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.neoruaa.glasmio.ui.GlasmioReorderableGroup
 import io.github.neoruaa.glasmio.ui.GlasmioSearchToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
@@ -48,7 +47,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioTopBar
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.locale.HomeStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
 import moe.yumeyuka.yumehub.ui.component.SectionHeader
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
@@ -316,7 +314,7 @@ internal fun <T> HomeReorderGroup(
                             ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement =
-                            Arrangement.spacedBy(GlasmioListRowDefaults.horizontalPadding),
+                            Arrangement.spacedBy(AppListRowDefaults.horizontalPadding),
                     ) {
                         leading(item)
                         Text(

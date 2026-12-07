@@ -33,8 +33,6 @@ sealed interface AuthUiState {
 
 sealed interface AuthEvent {
     data class AuthorizationFailed(val message: String) : AuthEvent
-
-    data object SignedOut : AuthEvent
 }
 
 class AuthViewModel(
@@ -69,9 +67,12 @@ class AuthViewModel(
                     when (authRepository.recoverSession(token)) {
                         SessionRecovery.Ignored -> Unit
                         SessionRecovery.Refreshed -> refreshCount.value++
-                        SessionRecovery.Expired -> {
-                            mutableEvents.tryEmit(AuthEvent.AuthorizationFailed("登录已失效，请重新登录"))
-                        }
+                        SessionRecovery.Expired ->
+                            mutableEvents.tryEmit(
+                                AuthEvent.AuthorizationFailed(
+                                    CurrentAppStrings.current.Common.SessionExpired,
+                                ),
+                            )
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -96,10 +97,7 @@ class AuthViewModel(
         }
 
     fun signOut() {
-        viewModelScope.launch {
-            authRepository.signOut()
-            mutableEvents.tryEmit(AuthEvent.SignedOut)
-        }
+        viewModelScope.launch { authRepository.signOut() }
     }
 
     private companion object {

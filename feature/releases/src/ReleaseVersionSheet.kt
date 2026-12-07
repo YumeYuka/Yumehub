@@ -25,7 +25,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import io.github.neoruaa.glasmio.ui.GlasmioListRowDefaults
+import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 import io.github.yumeyucca.lucide.Check
 import io.github.yumeyucca.lucide.Lucide
@@ -222,7 +222,7 @@ private fun ReleaseVersionRow(
             else -> null
         }
     val time = formatRelativeTime(version.date, strings.Notifications)
-    val inset = GlasmioListRowDefaults.horizontalPadding
+    val inset = AppListRowDefaults.horizontalPadding
     Row(
         modifier =
             Modifier.fillMaxWidth()

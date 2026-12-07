@@ -20,12 +20,14 @@ import moe.yumeyuka.yumehub.data.api.dto.workTarget
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
+import moe.yumeyuka.yumehub.data.repository.ExploreSearchPageSize
 import moe.yumeyuka.yumehub.data.repository.GraphQlSearchRepository
 import moe.yumeyuka.yumehub.data.repository.PagingContext
 import moe.yumeyuka.yumehub.data.repository.PagingRepository
 import moe.yumeyuka.yumehub.data.repository.PagingSnapshot
 import moe.yumeyuka.yumehub.data.repository.SearchCodeFile
 import moe.yumeyuka.yumehub.data.repository.SearchSlice
+import moe.yumeyuka.yumehub.data.repository.defaultPagingConfig
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotPage
 
 internal class ExplorePagingRepository(
@@ -69,6 +71,7 @@ internal class ExplorePagingRepository(
             paging.pages(
                 account,
                 queryKey,
+                config = defaultPagingConfig(ExploreSearchPageSize),
                 tags = tags,
             ) { context ->
                 SearchPagingSource(
@@ -89,7 +92,7 @@ internal class ExplorePagingRepository(
                         items = result.items,
                         prevKey = (page - 1).takeIf { it > 0 },
                         nextKey = result.nextCursor?.let { page + 1 },
-                        pageSize = 30,
+                        pageSize = ExploreSearchPageSize,
                         updatedAt = System.currentTimeMillis(),
                         page = page,
                         totalCount = result.total,
@@ -251,7 +254,7 @@ private class SearchPagingSource<T : Any>(
             val after = cursors[page]
             val response =
                 context.await(
-                    "page:$page:after:$after:size:30",
+                    "page:$page:after:$after:size:$ExploreSearchPageSize",
                     PagingSnapshotPage.serializer(snapshot.serializer),
                     force,
                 ) {

@@ -3,25 +3,28 @@ package moe.yumeyuka.yumehub.feature.starred
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.filter
-import kotlinx.coroutines.flow.flowOf
-import moe.yumeyuka.yumehub.data.repository.StarredRowChange
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import moe.yumeyuka.yumehub.data.cache.CacheTag
-import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.repository.ProfileCollectionsRepository
+import moe.yumeyuka.yumehub.data.repository.StarredRowChange
 import moe.yumeyuka.yumehub.data.repository.UserRepositoryList
 import moe.yumeyuka.yumehub.data.storage.mmkv.CommentDraftStore
 
-internal data class StarredListCreation(val name: String = "", val restored: Boolean = false,
-    val visible: Boolean = false, val submitting: Boolean = false, val uncertain: Boolean = false, val failed: Boolean = false)
+internal data class StarredListCreation(
+    val name: String = "",
+    val restored: Boolean = false,
+    val visible: Boolean = false,
+    val submitting: Boolean = false,
+    val uncertain: Boolean = false,
+    val failed: Boolean = false,
+)
 
 class StarredRepositoriesViewModel(
     private val collections: ProfileCollectionsRepository,
@@ -34,11 +37,14 @@ class StarredRepositoriesViewModel(
     val searchQuery = query.asStateFlow()
     private val mutableSelectedList = MutableStateFlow<UserRepositoryList?>(null)
     val selectedList = mutableSelectedList.asStateFlow()
-    internal fun membershipFor(list: UserRepositoryList?) = when {
-        !login.equals(account, true) -> flowOf(emptyMap<String, StarredRowChange>())
-        list == null -> collections.starredChanges(account)
-        else -> collections.listChanges(account, list.id)
-    }
+
+    internal fun membershipFor(list: UserRepositoryList?) =
+        when {
+            !login.equals(account, true) -> flowOf(emptyMap<String, StarredRowChange>())
+            list == null -> collections.starredChanges(account)
+            else -> collections.listChanges(account, list.id)
+        }
+
     private val mutableLists = MutableStateFlow<List<UserRepositoryList>>(emptyList())
     val lists = mutableLists.asStateFlow()
     private val mutableListsLoading = MutableStateFlow(true)
@@ -59,11 +65,13 @@ class StarredRepositoriesViewModel(
 
     internal fun repositoriesFor(search: String, list: UserRepositoryList?) =
         (if (list == null) collections.starred(account, login, search)
-         else collections.listItems(account, login, list.slug, search))
+            else collections.listItems(account, login, list.slug, search))
             .combine(membershipFor(list)) { page, changes ->
-                if (changes.isEmpty()) page else page.filter {
-                    changes[it.fullName?.lowercase(Locale.ROOT)]?.member != false
-                }
+                if (changes.isEmpty()) page
+                else
+                    page.filter {
+                        changes[it.fullName?.lowercase(Locale.ROOT)]?.member != false
+                    }
             }
 
     internal fun revalidationFor(search: String, list: UserRepositoryList?) =
@@ -87,8 +95,12 @@ class StarredRepositoriesViewModel(
         viewModelScope.launch {
             val coord = collections.mutations(account)
             coord.observeCommand(createKey).collect { cmd ->
-                if (!submittingHere) mutableCreation.value = mutableCreation.value.copy(
-                    submitting = cmd.phase == WritePhase.PENDING, uncertain = cmd.phase == WritePhase.UNCERTAIN)
+                if (!submittingHere)
+                    mutableCreation.value =
+                        mutableCreation.value.copy(
+                            submitting = cmd.phase == WritePhase.PENDING,
+                            uncertain = cmd.phase == WritePhase.UNCERTAIN,
+                        )
             }
         }
     }
@@ -101,15 +113,19 @@ class StarredRepositoriesViewModel(
         mutableSelectedList.value = list
     }
 
-    fun refreshLists() { if (active()) collections.refreshUserLists(account, login) }
+    fun refreshLists() {
+        if (active()) collections.refreshUserLists(account, login)
+    }
 
     fun showCreation(visible: Boolean) {
         if (!visible) closeOnSuccess = false
         mutableCreation.value = mutableCreation.value.copy(visible = visible)
-        if (visible && !mutableCreation.value.restored) viewModelScope.launch {
-            val name = drafts.load(account, draftKey)
-            if (!mutableCreation.value.restored) mutableCreation.value = mutableCreation.value.copy(name = name, restored = true)
-        }
+        if (visible && !mutableCreation.value.restored)
+            viewModelScope.launch {
+                val name = drafts.load(account, draftKey)
+                if (!mutableCreation.value.restored)
+                    mutableCreation.value = mutableCreation.value.copy(name = name, restored = true)
+            }
     }
 
     fun changeName(name: String) {
@@ -121,7 +137,8 @@ class StarredRepositoriesViewModel(
 
     fun createList() {
         val form = mutableCreation.value
-        if (!active() || !form.restored || form.submitting || form.uncertain || form.name.isBlank()) return
+        if (!active() || !form.restored || form.submitting || form.uncertain || form.name.isBlank())
+            return
         val name = form.name
         submittingHere = true
         closeOnSuccess = form.visible
@@ -132,20 +149,35 @@ class StarredRepositoriesViewModel(
             val login = account
             if (!store.saveConfirmed(login, key, name)) {
                 submittingHere = false
-                mutableCreation.value = mutableCreation.value.copy(submitting = false, failed = true)
+                mutableCreation.value =
+                    mutableCreation.value.copy(submitting = false, failed = true)
                 return@launch
             }
             val repo = collections
             val coord = repo.mutations(login)
-            val receipt = coord.submitCommand(createKey, setOf(repo.userListsTag(login)),
-                onConfirmed = { store.removeIfUnchanged(login, key, name) },
-                send = { repo.createUserList(login, name) }, readBack = { null })
+            val receipt =
+                coord.submitCommand(
+                    createKey,
+                    setOf(repo.userListsTag(login)),
+                    onConfirmed = { store.removeIfUnchanged(login, key, name) },
+                    send = { repo.createUserList(login, name) },
+                    readBack = { null },
+                )
             val cmd = receipt?.await() ?: coord.currentCommand(createKey)
             submittingHere = false
             if (receipt != null && cmd.phase == WritePhase.IDLE && cmd.result != null) {
-                mutableCreation.value = StarredListCreation(restored = true, visible = mutableCreation.value.visible && !closeOnSuccess)
-            } else mutableCreation.value = mutableCreation.value.copy(submitting = cmd.phase == WritePhase.PENDING,
-                uncertain = cmd.phase == WritePhase.UNCERTAIN, failed = cmd.phase != WritePhase.PENDING)
+                mutableCreation.value =
+                    StarredListCreation(
+                        restored = true,
+                        visible = mutableCreation.value.visible && !closeOnSuccess,
+                    )
+            } else
+                mutableCreation.value =
+                    mutableCreation.value.copy(
+                        submitting = cmd.phase == WritePhase.PENDING,
+                        uncertain = cmd.phase == WritePhase.UNCERTAIN,
+                        failed = cmd.phase != WritePhase.PENDING,
+                    )
         }
     }
 

@@ -31,15 +31,16 @@ import moe.yumeyuka.yumehub.data.repository.ProfileUnavailableException
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import moe.yumeyuka.yumehub.locale.CurrentAppStrings
 
+private val FollowPagingConfig =
+    PagingConfig(pageSize = FollowPageSize, prefetchDistance = 5, enablePlaceholders = false)
+
 internal class FollowViewModel(
     private val api: GitHubGraphQlApi,
     private val login: String,
     private val tokens: TokenStore,
 ) : ViewModel() {
     private fun pages(following: Boolean) =
-        Pager(PagingConfig(pageSize = 30, prefetchDistance = 5, enablePlaceholders = false)) {
-                FollowPagingSource(api, login, following, tokens)
-            }
+        Pager(FollowPagingConfig) { FollowPagingSource(api, login, following, tokens) }
             .flow
             .cachedIn(viewModelScope)
 

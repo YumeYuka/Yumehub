@@ -8,10 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.yumeyucca.lucide.Download
@@ -22,6 +20,7 @@ import io.github.yumeyucca.lucide.RefreshCw
 import io.github.yumeyucca.lucide.RotateCcw
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.download.DownloadStore
@@ -32,6 +31,7 @@ import moe.yumeyuka.yumehub.ui.component.placeholders.ReleaseAssetPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.TitleRowPlaceholder
 import moe.yumeyuka.yumehub.ui.navigation.*
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriHandler
+import moe.yumeyuka.yumehub.ui.theme.detailTitleStyle
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.module.dsl.viewModel
@@ -264,7 +264,7 @@ fun ActionsPage(
     val browser = rememberExternalUriHandler()
     val url =
         detail?.url
-            ?: route.run?.let { "https://github.com/${route.owner}/${route.name}/actions/runs/$it" }
+            ?: route.run?.let { "$GithubWebOrigin/${route.owner}/${route.name}/actions/runs/$it" }
     val artifacts = vm.artifacts
     val files = artifacts?.files.orEmpty()
     val workflowName = detail?.workflowName ?: route.workflowName
@@ -278,12 +278,7 @@ fun ActionsPage(
         smallTitle = smallTitle,
         titleMaxLines = 3,
         titleSuffix = runNumber?.takeIf { workflowName != null }?.let { "#$it" },
-        titleStyle =
-            GlasmioTheme.typography.headlineLarge.copy(
-                fontSize = 22.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.Bold,
-            ),
+        titleStyle = detailTitleStyle(FontWeight.Bold),
         itemSpacing = 0.dp,
         actions = {
             ToolbarActions(

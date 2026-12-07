@@ -41,7 +41,7 @@ data class TwoFactorUiState(
     val digits: String = "",
     val phase: TwoFactorPhase = TwoFactorPhase.Idle,
     val error: String? = null,
-    val notificationWarning: String? = null,
+    val notificationWarning: Boolean = false,
     val submissionUncertain: Boolean = false,
     val registrationUncertain: Boolean = false,
 ) {
@@ -113,17 +113,13 @@ class TwoFactorViewModel(
     fun refreshNotificationPermission() {
         val permitted = notifier.canNotify()
         if (permitted) notificationWarningShown = false
-        mutableState.value =
-            mutableState.value.copy(
-                notificationWarning = if (permitted) null else "未开启系统通知，后台验证请求无法提醒",
-            )
+        mutableState.value = mutableState.value.copy(notificationWarning = !permitted)
         syncNotification()
     }
 
-    fun consumeNotice(message: String): Boolean {
+    fun consumeNotice(): Boolean {
         val state = mutableState.value
-        if (state.isVisible) return false
-        if (message != state.notificationWarning || notificationWarningShown) return false
+        if (state.isVisible || !state.notificationWarning || notificationWarningShown) return false
         notificationWarningShown = true
         return true
     }
@@ -141,7 +137,7 @@ class TwoFactorViewModel(
             if (notifier.showRequest()) {
                 notifiedRequestId = requestId
             } else {
-                mutableState.value = state.copy(notificationWarning = "未开启系统通知，后台验证请求无法提醒")
+                mutableState.value = state.copy(notificationWarning = true)
             }
         }
     }
@@ -181,10 +177,18 @@ class TwoFactorViewModel(
         val login = currentLogin ?: return
         val generation = sessionGeneration ?: return
         val coord = twoFactorRepository.decisions(login)
-        val marker = coord.pending.value.firstOrNull { it.kind == MutationKind.TWO_FACTOR_DECISION && it.target == id.toString() } ?: return
+        val marker =
+            coord.pending.value.firstOrNull {
+                it.kind == MutationKind.TWO_FACTOR_DECISION && it.target == id.toString()
+            } ?: return
         viewModelScope.launch {
             coord.acknowledge(marker.operationId).join()
-            if (!ownsSession(login, generation) || uncertainRequestId != id || coord.currentCommand(decisionKey(id)).phase == WritePhase.UNCERTAIN) return@launch
+            if (
+                !ownsSession(login, generation) ||
+                    uncertainRequestId != id ||
+                    coord.currentCommand(decisionKey(id)).phase == WritePhase.UNCERTAIN
+            )
+                return@launch
             uncertainRequestId = null
             settledRequestId = id
             mutableState.value = state.withoutRequest()
@@ -197,16 +201,19 @@ class TwoFactorViewModel(
         viewModelScope.launch {
             try {
                 twoFactorRepository.acknowledgeUncertainRegistration(login, generation)
-            } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { return@launch }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                return@launch
+            }
             if (ownsSession(login, generation)) {
-                mutableState.value =
-                    mutableState.value.copy(registrationUncertain = false)
+                mutableState.value = mutableState.value.copy(registrationUncertain = false)
             }
         }
     }
 
-    private fun decisionKey(id: Int) = MutationKey(MutationKind.TWO_FACTOR_DECISION, id.toString(), CommandAccepted.serializer())
+    private fun decisionKey(id: Int) =
+        MutationKey(MutationKind.TWO_FACTOR_DECISION, id.toString(), CommandAccepted.serializer())
 
     private fun submit(
         request: MobileAuthRequest,
@@ -217,24 +224,43 @@ class TwoFactorViewModel(
         val coord = twoFactorRepository.decisions(login)
         val key = decisionKey(request.id)
         if (uncertainRequestId == request.id || coord.currentCommand(key).result != null) return
-        val receipt = coord.submitCommand(key, emptySet(), send = {
-            action(generation)
-            CommandAccepted
-        }, readBack = { null })
-        mutableState.value = mutableState.value.copy(phase = TwoFactorPhase.Submitting, error = null)
+        val receipt =
+            coord.submitCommand(
+                key,
+                emptySet(),
+                send = {
+                    action(generation)
+                    CommandAccepted
+                },
+                readBack = { null },
+            )
+        mutableState.value =
+            mutableState.value.copy(phase = TwoFactorPhase.Submitting, error = null)
         submission = viewModelScope.launch {
             val result = receipt?.await() ?: coord.currentCommand(key)
             updateIfCurrent(request.id, login, generation) { current ->
                 when {
                     result.phase == WritePhase.UNCERTAIN -> {
                         uncertainRequestId = request.id
-                        current.copy(phase = TwoFactorPhase.Prompt, submissionUncertain = true, error = CurrentAppStrings.current.Common.MutationUncertain)
+                        current.copy(
+                            phase = TwoFactorPhase.Prompt,
+                            submissionUncertain = true,
+                            error = CurrentAppStrings.current.Common.MutationUncertain,
+                        )
                     }
-                    receipt != null && result.phase == WritePhase.IDLE && result.result == CommandAccepted -> {
+                    receipt != null &&
+                        result.phase == WritePhase.IDLE &&
+                        result.result == CommandAccepted -> {
                         settledRequestId = request.id
                         current.withoutRequest()
                     }
-                    else -> current.copy(phase = TwoFactorPhase.Prompt, error = result.message ?: CurrentAppStrings.current.Common.MutationNotSubmitted)
+                    else ->
+                        current.copy(
+                            phase = TwoFactorPhase.Prompt,
+                            error =
+                                result.message
+                                    ?: CurrentAppStrings.current.Common.MutationNotSubmitted,
+                        )
                 }
             }
         }
@@ -287,13 +313,17 @@ class TwoFactorViewModel(
                             twoFactorRepository.ensureDeviceKey(login, generation, force = false)
                         }
                         val status = twoFactorRepository.fetchStatus(login, generation)
-                        if (!status.hasValidDeviceAuthKey && !twoFactorRepository.hasUncertainRegistration(login)) {
+                        if (
+                            !status.hasValidDeviceAuthKey &&
+                                !twoFactorRepository.hasUncertainRegistration(login)
+                        ) {
                             twoFactorRepository.ensureDeviceKey(login, generation, force = true)
                         }
                         if (ownsSession(login, generation)) {
                             mutableState.value =
                                 mutableState.value.copy(
-                                    registrationUncertain = twoFactorRepository.hasUncertainRegistration(login),
+                                    registrationUncertain =
+                                        twoFactorRepository.hasUncertainRegistration(login),
                                 )
                             reconcile(login, status)
                         }
@@ -305,8 +335,7 @@ class TwoFactorViewModel(
                     throw error
                 } catch (_: TwoFactorRegistrationUncertainException) {
                     if (ownsSession(login, generation)) {
-                        mutableState.value =
-                            mutableState.value.copy(registrationUncertain = true)
+                        mutableState.value = mutableState.value.copy(registrationUncertain = true)
                     }
                     requestFailed = true
                 } catch (_: Exception) {
@@ -342,18 +371,33 @@ class TwoFactorViewModel(
         val active = status.activeRequest?.takeUnless { it.id == settledRequestId }
         val decisions = twoFactorRepository.decisions(login)
         val previous = uncertainRequestId
-        if (current.submissionUncertain && previous != null && decisions.currentCommand(decisionKey(previous)).phase == WritePhase.IDLE) {
+        if (
+            current.submissionUncertain &&
+                previous != null &&
+                decisions.currentCommand(decisionKey(previous)).phase == WritePhase.IDLE
+        ) {
             settledRequestId = previous
             uncertainRequestId = null
             mutableState.value = current.withoutRequest()
             return
         }
-        val pendingId = active?.id ?: decisions.pending.value.firstOrNull { it.kind == MutationKind.TWO_FACTOR_DECISION }?.target?.toIntOrNull()
+        val pendingId =
+            active?.id
+                ?: decisions.pending.value
+                    .firstOrNull { it.kind == MutationKind.TWO_FACTOR_DECISION }
+                    ?.target
+                    ?.toIntOrNull()
         if (pendingId != null) {
             val decision = decisions.currentCommand(decisionKey(pendingId))
             if (decision.phase == WritePhase.UNCERTAIN) {
                 uncertainRequestId = pendingId
-                mutableState.value = current.copy(request = active, digits = "", phase = TwoFactorPhase.Prompt, submissionUncertain = true)
+                mutableState.value =
+                    current.copy(
+                        request = active,
+                        digits = "",
+                        phase = TwoFactorPhase.Prompt,
+                        submissionUncertain = true,
+                    )
                 return
             }
             if (decision.phase == WritePhase.PENDING || decision.result != null) return

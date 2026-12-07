@@ -65,6 +65,7 @@ import moe.yumeyuka.yumehub.feature.workspaces.CommitHistoryPage
 import moe.yumeyuka.yumehub.feature.workspaces.CommitHistoryRoute
 import moe.yumeyuka.yumehub.feature.workspaces.WorkspacesPage
 import moe.yumeyuka.yumehub.feature.workspaces.WorkspacesRoute
+import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.navigation.AppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
@@ -493,8 +494,9 @@ private fun PageTabSwitcher(
     onSelectTab: (MainTab) -> Unit,
 ) {
     if (topTabs) {
+        val strings = LocalAppStrings.current
         GlasmioSegmentedControl(
-            items = mainNavigationTabs.map { it to it.title },
+            items = mainNavigationTabs.map { it to it.title(strings) },
             selected = currentTab,
             onSelected = onSelectTab,
         )

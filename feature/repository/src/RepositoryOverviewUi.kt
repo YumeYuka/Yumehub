@@ -33,12 +33,13 @@ import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.yumeyucca.lucide.*
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.cache.WritePhase
-import moe.yumeyuka.yumehub.locale.RepositoryStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.EntryIcon
+import moe.yumeyuka.yumehub.locale.RepositoryStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.EntryIcon
 import moe.yumeyuka.yumehub.ui.component.placeholders.CardSizeSpec
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.TextPlaceholder
@@ -101,7 +102,7 @@ internal fun RepositoryHeaderCard(
     // 链接优先取仓库设置里的网站地址，未填写时回落到仓库自身的 GitHub 地址。
     val link =
         overview?.homepage?.takeIf(String::isNotBlank)
-            ?: repository.fullName?.takeIf(String::isNotBlank)?.let { "https://github.com/$it" }
+            ?: repository.fullName?.takeIf(String::isNotBlank)?.let { "$GithubWebOrigin/$it" }
     // 计数缺失时保持未知，不补 0；胶囊内先放同字号的占位块。
     val stars = overview?.stars ?: repository.stargazersCount
     val forks = overview?.forks ?: repository.forksCount
@@ -287,7 +288,7 @@ internal fun RepositoryEntryCard(
                 overview.license != null)
     val open = moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler()
     fun openActivity(path: String) {
-        repository.fullName?.let { open("https://github.com/$it/$path") }
+        repository.fullName?.let { open("$GithubWebOrigin/$it/$path") }
     }
     var expanded by rememberSaveable(repository.fullName) { mutableStateOf(false) }
     val animate = LocalCardMotionEnabled.current

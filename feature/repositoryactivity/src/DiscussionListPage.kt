@@ -9,21 +9,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.serialization.json.Json
-import moe.yumeyuka.yumehub.data.api.dto.DiscussionCreationDraft
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.core.model.CollaborationListFilter
 import moe.yumeyuka.yumehub.core.model.CollaborationScopeFilter
 import moe.yumeyuka.yumehub.core.model.CollaborationStateFilter
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.core.model.RepositoryActivityKind
 import moe.yumeyuka.yumehub.core.model.hasActiveCriteria
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationFilterOptions
+import moe.yumeyuka.yumehub.data.api.dto.DiscussionCreationDraft
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationKey
@@ -33,17 +34,17 @@ import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
 import moe.yumeyuka.yumehub.data.repository.RepositoryActivityRepository
 import moe.yumeyuka.yumehub.data.storage.mmkv.CommentDraftStore
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.DiscussionCard
+import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.PagingContent
 import moe.yumeyuka.yumehub.ui.component.WorkListControls
 import moe.yumeyuka.yumehub.ui.component.collaborationPagingStatus
-import moe.yumeyuka.yumehub.ui.component.pagingItems
 import moe.yumeyuka.yumehub.ui.component.pageSearchClearance
+import moe.yumeyuka.yumehub.ui.component.pagingItems
 import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
-import moe.yumeyuka.yumehub.ui.navigation.EditorSessionKind
 import moe.yumeyuka.yumehub.ui.navigation.EditorSession
+import moe.yumeyuka.yumehub.ui.navigation.EditorSessionKind
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 import org.koin.androidx.compose.koinViewModel
@@ -93,49 +94,54 @@ internal fun DiscussionListPage(
             labels = filterOptions.labels,
             discussionCategories = filterOptions.categories,
         ) { actions, searching ->
-          AppPage(
-            title = route.heading?.takeIf(String::isNotBlank) ?: strings.Repository.Discussions,
-            listState = paging.listState,
-            itemSpacing = 12.dp,
-            actions = actions,
-          ) {
-            pagingItems(
-                slots,
-                contentType = "discussion-card",
-            ) { entry ->
-                val target =
-                    if (route.name.isNotBlank()) {
-                        route.owner to route.name
-                    } else {
-                        entry?.repository
-                            ?.split("/")
-                            ?.takeIf { parts ->
-                                parts.size == 2 && parts.all { part -> part.isNotBlank() }
-                            }
-                            ?.let { it[0] to it[1] }
-                    }
-                DiscussionCard(
-                    item = entry,
-                    onClick =
-                        if (entry != null && target != null) {
-                            { onOpenDiscussion(target.first, target.second, entry.number) }
+            AppPage(
+                title = route.heading?.takeIf(String::isNotBlank) ?: strings.Repository.Discussions,
+                listState = paging.listState,
+                itemSpacing = 12.dp,
+                actions = actions,
+            ) {
+                pagingItems(
+                    slots,
+                    contentType = "discussion-card",
+                ) { entry ->
+                    val target =
+                        if (route.name.isNotBlank()) {
+                            route.owner to route.name
                         } else {
-                            entry?.url?.let { url -> { open(url) } }
-                        },
+                            entry
+                                ?.repository
+                                ?.split("/")
+                                ?.takeIf { parts ->
+                                    parts.size == 2 && parts.all { part -> part.isNotBlank() }
+                                }
+                                ?.let { it[0] to it[1] }
+                        }
+                    DiscussionCard(
+                        item = entry,
+                        onClick =
+                            if (entry != null && target != null) {
+                                { onOpenDiscussion(target.first, target.second, entry.number) }
+                            } else {
+                                entry?.url?.let { url -> { open(url) } }
+                            },
+                    )
+                }
+                collaborationPagingStatus(
+                    slots = slots,
+                    title = strings.Repository.Discussions,
+                    emptyMessage =
+                        if (filtered) strings.EditorSearch.NoMatches
+                        else strings.WorkList.EmptyDiscussions,
+                    emptyScene = if (filtered) EmptyScene.Search else EmptyScene.Inbox,
+                    emptyVerticalBias = -0.2f,
                 )
+                pageSearchClearance(searching)
             }
-            collaborationPagingStatus(
-                slots = slots,
-                title = strings.Repository.Discussions,
-                emptyMessage = if (filtered) strings.EditorSearch.NoMatches else strings.WorkList.EmptyDiscussions,
-                emptyScene = if (filtered) EmptyScene.Search else EmptyScene.Inbox,
-                emptyVerticalBias = -0.2f,
-            )
-            pageSearchClearance(searching)
-          }
         }
         androidx.compose.runtime.LaunchedEffect(host, viewModel) {
-            viewModel.created.collect { number -> if (host.navigationEnabled) onOpenDiscussion(route.owner, route.name, number) }
+            viewModel.created.collect { number ->
+                if (host.navigationEnabled) onOpenDiscussion(route.owner, route.name, number)
+            }
         }
         DiscussionCreationSheet(
             visible = creationState.visible && route.name.isNotBlank(),
@@ -147,7 +153,9 @@ internal fun DiscussionListPage(
             onCategoryChange = viewModel::updateCategory,
             body = viewModel.creationBody,
             onEditBody = {
-                host.onOpenEditor(viewModel.bodyEditor(strings.WorkList.CreationBody, strings.Common.Save))
+                host.onOpenEditor(
+                    viewModel.bodyEditor(strings.WorkList.CreationBody, strings.Common.Save),
+                )
             },
             onDismiss = { viewModel.setCreationVisible(false) },
             onSubmit = { categoryId, title, body ->
@@ -204,8 +212,10 @@ internal class DiscussionListViewModel(
     private var optionsRequested = false
     var optionsFailed by mutableStateOf(false)
         private set
+
     var creationBody by mutableStateOf("")
         private set
+
     private val draftPrefix =
         "create-discussion/${route.owner.lowercase()}/${route.name.lowercase()}"
     private val creationKey =
@@ -225,10 +235,16 @@ internal class DiscussionListViewModel(
         source.discussionItems(account, route.owner, route.name, personal, filter)
 
     fun revalidationFor(filter: CollaborationListFilter) =
-        source.revalidation(account, source.discussionItemsKey(route.owner, route.name, personal, filter))
+        source.revalidation(
+            account,
+            source.discussionItemsKey(route.owner, route.name, personal, filter),
+        )
 
     fun retryRevalidation(filter: CollaborationListFilter) =
-        source.retryRevalidation(account, source.discussionItemsKey(route.owner, route.name, personal, filter))
+        source.retryRevalidation(
+            account,
+            source.discussionItemsKey(route.owner, route.name, personal, filter),
+        )
 
     private fun saveDraft() {
         val state = mutableCreationState.value
@@ -243,11 +259,22 @@ internal class DiscussionListViewModel(
             viewModelScope.launch {
                 try {
                     val encoded = draftStore.loadOrNull(account, draftPrefix)
-                    val restored = if (encoded != null) Json.decodeFromString<DiscussionCreationDraft>(encoded)
-                        else DiscussionCreationDraft(draftStore.load(account, "$draftPrefix/title"), draftStore.load(account, "$draftPrefix/body"))
+                    val restored =
+                        if (encoded != null) Json.decodeFromString<DiscussionCreationDraft>(encoded)
+                        else
+                            DiscussionCreationDraft(
+                                draftStore.load(account, "$draftPrefix/title"),
+                                draftStore.load(account, "$draftPrefix/body"),
+                            )
                     if (!mutableCreationState.value.draftRestored) {
                         creationBody = restored.body
-                        mutableCreationState.update { it.copy(title = restored.title, categoryId = restored.categoryId, draftRestored = true) }
+                        mutableCreationState.update {
+                            it.copy(
+                                title = restored.title,
+                                categoryId = restored.categoryId,
+                                draftRestored = true,
+                            )
+                        }
                     }
                 } catch (_: kotlinx.serialization.SerializationException) {
                     mutableCreationState.update { it.copy(failed = true) }
@@ -259,33 +286,46 @@ internal class DiscussionListViewModel(
 
     fun updateCreationTitle(title: String) {
         val current = mutableCreationState.value
-        if (!current.draftRestored || current.submitting || current.uncertain || current.title == title) return
+        if (
+            !current.draftRestored ||
+                current.submitting ||
+                current.uncertain ||
+                current.title == title
+        )
+            return
         mutableCreationState.update { it.copy(title = title, failed = false) }
         saveDraft()
     }
 
     fun updateCategory(id: String) {
         val current = mutableCreationState.value
-        if (!current.draftRestored || current.submitting || current.uncertain || current.categoryId == id) return
+        if (
+            !current.draftRestored ||
+                current.submitting ||
+                current.uncertain ||
+                current.categoryId == id
+        )
+            return
         mutableCreationState.update { it.copy(categoryId = id) }
         saveDraft()
     }
 
     fun bodyEditor(title: String, saveLabel: String): EditorSession {
         lateinit var editor: EditorSession
-        editor = EditorSession(
-            title = title,
-            kind = EditorSessionKind.Markdown,
-            source = creationBody,
-            repositoryRootUrl = "https://github.com/${route.owner}/${route.name}",
-            onSourceChange = {
-                creationBody = it
-                saveDraft()
-            },
-            submitLabel = saveLabel,
-            submitEnabled = true,
-            onSubmit = { editor.complete() },
-        )
+        editor =
+            EditorSession(
+                title = title,
+                kind = EditorSessionKind.Markdown,
+                source = creationBody,
+                repositoryRootUrl = "$GithubWebOrigin/${route.owner}/${route.name}",
+                onSourceChange = {
+                    creationBody = it
+                    saveDraft()
+                },
+                submitLabel = saveLabel,
+                submitEnabled = true,
+                onSubmit = { editor.complete() },
+            )
         return editor
     }
 
@@ -323,7 +363,8 @@ internal class DiscussionListViewModel(
 
     fun submitDiscussion(categoryId: String, title: String, body: String) {
         val current = mutableCreationState.value
-        if (!current.draftRestored || current.submitting || current.uncertain || title.isBlank()) return
+        if (!current.draftRestored || current.submitting || current.uncertain || title.isBlank())
+            return
         val repoId = mutableOptions.value.repositoryId ?: return
         submittingHere = true
         navigateOnSuccess = current.visible
@@ -335,9 +376,10 @@ internal class DiscussionListViewModel(
             val key = draftPrefix
             val login = account
             val repo = source
-            val encoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                Json.encodeToString(DiscussionCreationDraft(title, body, categoryId))
-            }
+            val encoded =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    Json.encodeToString(DiscussionCreationDraft(title, body, categoryId))
+                }
             if (!store.saveConfirmed(login, key, encoded)) {
                 submittingHere = false
                 mutableCreationState.update { it.copy(submitting = false, failed = true) }
@@ -368,17 +410,25 @@ internal class DiscussionListViewModel(
             if (receipt != null && command.phase == WritePhase.IDLE && number != null) {
                 val navigate = navigateOnSuccess && mutableCreationState.value.visible
                 creationBody = ""
-                mutableCreationState.value = DiscussionCreationState(draftRestored = true, formRevision = mutableCreationState.value.formRevision + 1,
-                    visible = mutableCreationState.value.visible && !navigate)
+                mutableCreationState.value =
+                    DiscussionCreationState(
+                        draftRestored = true,
+                        formRevision = mutableCreationState.value.formRevision + 1,
+                        visible = mutableCreationState.value.visible && !navigate,
+                    )
                 if (navigate) created.tryEmit(number)
             } else {
-                mutableCreationState.update { it.copy(submitting = command.phase == WritePhase.PENDING,
-                    failed = command.phase != WritePhase.PENDING, uncertain = command.phase == WritePhase.UNCERTAIN,
-                    uncertainOperationId = command.submissionId) }
+                mutableCreationState.update {
+                    it.copy(
+                        submitting = command.phase == WritePhase.PENDING,
+                        failed = command.phase != WritePhase.PENDING,
+                        uncertain = command.phase == WritePhase.UNCERTAIN,
+                        uncertainOperationId = command.submissionId,
+                    )
+                }
             }
         }
     }
-
 
     fun acknowledgeDiscussionUncertain() {
         val opId = mutableCreationState.value.uncertainOperationId
@@ -387,7 +437,9 @@ internal class DiscussionListViewModel(
             val id =
                 opId
                     ?: coord.pending.value
-                        .firstOrNull { it.kind == creationKey.kind && it.target == creationKey.target }
+                        .firstOrNull {
+                            it.kind == creationKey.kind && it.target == creationKey.target
+                        }
                         ?.operationId
             if (id != null) coord.acknowledge(id)
         }
@@ -401,13 +453,17 @@ internal class DiscussionListViewModel(
         viewModelScope.launch {
             val coord = existing ?: source.mutations(account)
             coord.observeCommand(creationKey).collect { cmd ->
-                if (!submittingHere) mutableCreationState.update { state ->
-                    state.copy(submitting = cmd.phase == WritePhase.PENDING, uncertain = cmd.phase == WritePhase.UNCERTAIN,
-                        uncertainOperationId = cmd.submissionId.takeIf { cmd.phase == WritePhase.UNCERTAIN },
-                        failed = state.failed && !state.uncertain)
-                }
+                if (!submittingHere)
+                    mutableCreationState.update { state ->
+                        state.copy(
+                            submitting = cmd.phase == WritePhase.PENDING,
+                            uncertain = cmd.phase == WritePhase.UNCERTAIN,
+                            uncertainOperationId =
+                                cmd.submissionId.takeIf { cmd.phase == WritePhase.UNCERTAIN },
+                            failed = state.failed && !state.uncertain,
+                        )
+                    }
             }
         }
     }
-
 }

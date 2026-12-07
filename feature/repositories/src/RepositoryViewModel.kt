@@ -113,8 +113,6 @@ internal class RepositoryViewModel(
 
     fun setType(value: String) = changeFilters(listing.value.filters.copy(type = value))
 
-    fun setSort(value: String) = changeFilters(listing.value.filters.copy(sort = value))
-
     fun setFilters(type: String, sort: String, language: String?) =
         changeFilters(listing.value.filters.copy(type = type, sort = sort, language = language))
 

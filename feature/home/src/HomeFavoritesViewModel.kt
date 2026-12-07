@@ -77,8 +77,6 @@ internal class HomeFavoritesViewModel(
     val editState = edit.asStateFlow()
     private val mutablePending = MutableStateFlow<List<PendingMutationSummary>>(emptyList())
     val pendingMutations: StateFlow<List<PendingMutationSummary>> = mutablePending.asStateFlow()
-    private val mutableRecoveryFailed = MutableStateFlow(false)
-    val recoveryFailed: StateFlow<Boolean> = mutableRecoveryFailed.asStateFlow()
     private var loadDraftJob: Job? = null
     private var coordinator: MutationCoordinator? = null
     private var lastSubmittedMetadata: List<RepositoryDto> = emptyList()
@@ -101,7 +99,6 @@ internal class HomeFavoritesViewModel(
             if (!overview.account.equals(account, ignoreCase = true)) return@launch
             coordinator = coord
             launch { coord.pending.collect { mutablePending.value = it } }
-            launch { coord.recoveryFailed.collect { mutableRecoveryFailed.value = it } }
             launch {
                 coord.observe(pinsKey).collect { write ->
                     if (!overview.account.equals(account, ignoreCase = true)) return@collect
@@ -110,7 +107,8 @@ internal class HomeFavoritesViewModel(
                     if (currentEdit.saving) {
                         when (write.phase) {
                             WritePhase.IDLE ->
-                                edit.value = currentEdit.copy(saving = false, saved = true, error = null)
+                                edit.value =
+                                    currentEdit.copy(saving = false, saved = true, error = null)
                             WritePhase.REJECTED,
                             WritePhase.UNCERTAIN ->
                                 edit.value =
@@ -128,10 +126,6 @@ internal class HomeFavoritesViewModel(
 
     fun acknowledgeMutation(operationId: String) {
         coordinator?.acknowledge(operationId)
-    }
-
-    fun retryMutationRecovery() {
-        coordinator?.retryRecovery()
     }
 
     fun refresh() {
@@ -195,14 +189,16 @@ internal class HomeFavoritesViewModel(
     fun finishSearch(apply: Boolean) {
         val current = edit.value
         val selection = current.searchDraft ?: return
-        edit.value = current.copy(draft = if (apply) selection else current.draft, searchDraft = null)
+        edit.value =
+            current.copy(draft = if (apply) selection else current.draft, searchDraft = null)
     }
 
     fun reorderFavorites(items: List<RepositoryDto>) {
         val current = edit.value
         val draft = current.draft ?: return
         if (current.saving || current.saved || current.searchDraft != null) return
-        if (items.size != draft.selected.size || items.any { it.nodeId !in draft.selectedIds }) return
+        if (items.size != draft.selected.size || items.any { it.nodeId !in draft.selectedIds })
+            return
         edit.value = current.copy(draft = draft.copy(selected = items), error = null)
     }
 
@@ -244,7 +240,8 @@ internal class HomeFavoritesViewModel(
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {
-                        edit.value = edit.value.copy(saving = false, error = HomeFavoritesEditError.Save)
+                        edit.value =
+                            edit.value.copy(saving = false, error = HomeFavoritesEditError.Save)
                         return@launch
                     }
             val confirmed = coord.current(pinsKey).confirmed ?: draft.originalIds
@@ -252,7 +249,8 @@ internal class HomeFavoritesViewModel(
                 try {
                     mergeDashboardFavorites(confirmed, draft.originalIds, selectedIds)
                 } catch (_: RepositoryFavoritesLimitException) {
-                    edit.value = edit.value.copy(saving = false, error = HomeFavoritesEditError.Limit)
+                    edit.value =
+                        edit.value.copy(saving = false, error = HomeFavoritesEditError.Limit)
                     return@launch
                 }
             val accepted =
@@ -261,7 +259,9 @@ internal class HomeFavoritesViewModel(
                     confirmed = confirmed,
                     desired = desired,
                     tags = setOf(CacheTag(DataDomain.Repositories, null)),
-                    send = { overview.saveDashboardFavorites(account, draft.originalIds, draft.selected) },
+                    send = {
+                        overview.saveDashboardFavorites(account, draft.originalIds, draft.selected)
+                    },
                     readBack = { overview.dashboardFavoriteIds(account) },
                 )
             if (accepted) {
@@ -277,22 +277,29 @@ internal class HomeFavoritesViewModel(
     }
 
     private fun CachedDataState<List<RepositoryDto>>.toUiState(): HomeFavoritesState {
-        val base = data ?: return error?.let { HomeFavoritesState.Error(it) } ?: HomeFavoritesState.Loading
+        val base =
+            data ?: return error?.let { HomeFavoritesState.Error(it) } ?: HomeFavoritesState.Loading
         // 已确认的仓库列表来自资源；详情页读回的 ID 不替代列表快照。
-        val desiredIds = coordinator?.current(pinsKey)?.takeIf { it.phase == WritePhase.PENDING }?.desired
+        val desiredIds =
+            coordinator?.current(pinsKey)?.takeIf { it.phase == WritePhase.PENDING }?.desired
         val repositories =
             if (desiredIds == null) base
             else {
                 val knownById = buildMap {
                     for (repo in base) repo.nodeId?.let { put(it, repo) }
                     for (repo in lastSubmittedMetadata) repo.nodeId?.let { put(it, repo) }
-                    for (repo in edit.value.draft?.selected.orEmpty()) repo.nodeId?.let { put(it, repo) }
+                    for (repo in edit.value.draft?.selected.orEmpty()) repo.nodeId?.let {
+                        put(it, repo)
+                    }
                 }
                 buildList {
                     desiredIds.mapNotNullTo(this) { knownById[it] }
                     // 旧快照可能没有节点 ID；无法匹配不代表仓库已取消收藏。
                     for (repo in base) {
-                        if (repo.nodeId == null && none { it.fullName.equals(repo.fullName, ignoreCase = true) }) {
+                        if (
+                            repo.nodeId == null &&
+                                none { it.fullName.equals(repo.fullName, ignoreCase = true) }
+                        ) {
                             add(repo)
                         }
                     }

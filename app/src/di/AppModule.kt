@@ -12,7 +12,6 @@ import moe.yumeyuka.yumehub.feature.editor.editorFeatureModule
 import moe.yumeyuka.yumehub.feature.explore.exploreFeatureModule
 import moe.yumeyuka.yumehub.feature.home.homeFeatureModule
 import moe.yumeyuka.yumehub.feature.issuesearch.issueSearchFeatureModule
-import moe.yumeyuka.yumehub.feature.markdown.markdownFeatureModule
 import moe.yumeyuka.yumehub.feature.notifications.notificationsFeatureModule
 import moe.yumeyuka.yumehub.feature.profile.profileFeatureModule
 import moe.yumeyuka.yumehub.feature.profilecollections.profileCollectionsFeatureModule
@@ -38,7 +37,6 @@ val appModule = module {
         dataModule,
         authFeatureModule,
         homeFeatureModule,
-        markdownFeatureModule,
         notificationsFeatureModule,
         exploreFeatureModule,
         discoveryFeatureModule,

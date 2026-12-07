@@ -38,6 +38,7 @@ import java.util.LinkedHashMap
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.core.model.GithubLinkTarget
 import moe.yumeyuka.yumehub.core.model.GithubRepositoryLocation
+import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.core.model.parseGithubLink
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
@@ -157,7 +158,7 @@ fun RepositoryPage(
         remember(currentOwner, currentName) {
             Uri.Builder()
                 .scheme("https")
-                .authority("github.com")
+                .authority(GithubWebHost)
                 .appendPath(currentOwner)
                 .appendPath(currentName)
                 .build()

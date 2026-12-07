@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.ReadFailureState
@@ -74,7 +75,7 @@ fun UserProfilePage(
                 onToggleFollowing = viewModel::toggleFollowing,
                 onReport = {
                     openExternal(
-                        Uri.parse("https://github.com/contact/report-abuse")
+                        Uri.parse("$GithubWebOrigin/contact/report-abuse")
                             .buildUpon()
                             .appendQueryParameter("report", targetLogin)
                             .toString(),

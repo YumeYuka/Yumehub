@@ -40,7 +40,7 @@ import moe.yumeyuka.yumehub.ui.theme.readableForeground
 @Composable
 fun TwoFactorOverlay(
     state: TwoFactorUiState,
-    consumeNotice: (String) -> Boolean,
+    consumeNotice: () -> Boolean,
     onDigitsChange: (String) -> Unit,
     onApprove: () -> Unit,
     onReject: () -> Unit,
@@ -51,13 +51,17 @@ fun TwoFactorOverlay(
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
-    val notice = if (!state.isVisible) state.notificationWarning else null
-    LaunchedEffect(notice) {
-        if (notice != null && consumeNotice(notice)) {
-            Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+    val showNotice = !state.isVisible && state.notificationWarning
+    val notificationPermissionWarning = strings.TwoFactor.NotificationPermissionWarning
+    LaunchedEffect(showNotice) {
+        if (showNotice && consumeNotice()) {
+            Toast.makeText(context, notificationPermissionWarning, Toast.LENGTH_LONG).show()
         }
     }
-    var deferred by remember(state.request?.id, state.registrationUncertain, state.submissionUncertain) { mutableStateOf(false) }
+    var deferred by
+        remember(state.request?.id, state.registrationUncertain, state.submissionUncertain) {
+            mutableStateOf(false)
+        }
     if (deferred && (state.submissionUncertain || state.registrationUncertain)) {
         Box(modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopEnd) {
             GlasmioButton(onClick = { deferred = false }) { Text(strings.Common.MutationReconcile) }
@@ -167,7 +171,11 @@ private fun TwoFactorPromptDialog(
         buttons =
             if (prompt.submissionUncertain) {
                 listOf(
-                    GlasmioAlertButtonSpec(label = strings.Common.Close, onClick = onDismiss, role = GlasmioAlertButtonRole.Cancel),
+                    GlasmioAlertButtonSpec(
+                        label = strings.Common.Close,
+                        onClick = onDismiss,
+                        role = GlasmioAlertButtonRole.Cancel,
+                    ),
                     GlasmioAlertButtonSpec(
                         label = strings.Common.MutationAcknowledged,
                         onClick = onAcknowledgeSubmissionUncertain,
