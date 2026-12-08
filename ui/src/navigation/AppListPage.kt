@@ -59,8 +59,6 @@ import io.github.neoruaa.glasmio.scaffold.glasmioAdaptiveContent
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownCardRetention
-import moe.yumeyuka.yumehub.ui.component.LocalMarkdownRenderer
-import moe.yumeyuka.yumehub.ui.component.LocalMarkdownSelectionHosted
 import moe.yumeyuka.yumehub.ui.component.MarkdownCardRetention
 import moe.yumeyuka.yumehub.ui.component.recordBackdropSource
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -222,7 +220,6 @@ internal fun AppListPage(
                     )
                 } else {
                     val active = LocalAppPageHost.current?.isCurrent != false
-                    val markdownRenderer = LocalMarkdownRenderer.current
                     val routeState = LocalAppPageState.current
                     val section =
                         remember(routeState, listState) {
@@ -291,44 +288,28 @@ internal fun AppListPage(
                                         rows()
                                     }
                                 }
-                            if (markdownRenderer?.supportsHostedSelection == true) {
-                                val upstream = LocalBringIntoViewSpec.current
-                                val currentPadding = rememberUpdatedState(padding)
-                                val currentDensity = rememberUpdatedState(LocalDensity.current)
-                                val readingSpec =
-                                    remember(upstream) {
-                                        ReadingBringIntoViewSpec(
-                                            upstream = upstream,
-                                            topPaddingPx = {
-                                                with(currentDensity.value) {
-                                                    currentPadding.value
-                                                        .calculateTopPadding()
-                                                        .toPx()
-                                                }
-                                            },
-                                            bottomPaddingPx = {
-                                                with(currentDensity.value) {
-                                                    currentPadding.value
-                                                        .calculateBottomPadding()
-                                                        .toPx()
-                                                }
-                                            },
-                                        )
-                                    }
-                                CompositionLocalProvider(
-                                    LocalMarkdownSelectionHosted provides true,
-                                    LocalBringIntoViewSpec provides readingSpec,
-                                ) {
-                                    markdownRenderer.SelectionHost(
-                                        active = active,
-                                        modifier = Modifier.fillMaxSize(),
-                                    ) { child ->
-                                        drawList(child) {
-                                            content(ReadingLazyListScope(this, upstream))
-                                        }
-                                    }
+                            val upstream = LocalBringIntoViewSpec.current
+                            val currentPadding = rememberUpdatedState(padding)
+                            val currentDensity = rememberUpdatedState(LocalDensity.current)
+                            val readingSpec =
+                                remember(upstream) {
+                                    ReadingBringIntoViewSpec(
+                                        upstream = upstream,
+                                        topPaddingPx = {
+                                            with(currentDensity.value) {
+                                                currentPadding.value.calculateTopPadding().toPx()
+                                            }
+                                        },
+                                        bottomPaddingPx = {
+                                            with(currentDensity.value) {
+                                                currentPadding.value.calculateBottomPadding().toPx()
+                                            }
+                                        },
+                                    )
                                 }
-                            } else drawList(Modifier, content)
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides readingSpec) {
+                                drawList(Modifier, content)
+                            }
                         }
                         if (section != null) sections.SaveableStateProvider(section, body)
                         else key(listState) { body() }

@@ -120,7 +120,7 @@ internal fun EditorMarkdownContent(
     val dockBottomPadding = 12.dp
     val dockClearance = dockHeight + dockBottomPadding + 16.dp
     Box(modifier) {
-        // 顶栏与底栏仅采样原生编辑器和背景；WebView 是两个采样层之外的兄弟节点。
+        // 顶栏与底栏仅采样原生编辑器和背景；预览正文是两个采样层之外的兄弟节点。
         EditorFileReadContent(
             status = fileReadStatus,
             showEditor = !preview,
@@ -187,7 +187,7 @@ internal fun EditorMarkdownContent(
                             measurable,
                             constraints ->
                             // 外层按键盘逐帧收缩；预览按无键盘高度固定测量，避免收起键盘时逐帧
-                            // resize WebView 产生空白帧。超出部分位于键盘区域之下。
+                            // resize 预览正文产生空白帧。超出部分位于键盘区域之下。
                             val keyboardHeight =
                                 (imeInsets.getBottom(this) - navigationInsets.getBottom(this))
                                     .coerceAtLeast(0)
@@ -242,7 +242,7 @@ internal fun EditorMarkdownContent(
                         onClick = {
                             val nextPreview = !preview
                             if (nextPreview && editorFocused) {
-                                // 先释放输入焦点，再组合预览 WebView，避免 IME/选区同帧跳变。
+                                // 先释放输入焦点，再组合预览正文，避免 IME/选区同帧跳变。
                                 focusManager.clearFocus(force = true)
                                 keyboard?.hide()
                             }

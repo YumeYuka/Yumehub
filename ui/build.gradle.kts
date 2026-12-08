@@ -47,6 +47,8 @@ dependencies {
     implementation(libs.sketch.http.okhttp)
     // README 徽标多为 SVG；原生正文与列表头像共用同一条解码链。
     implementation(libs.sketch.svg)
+    implementation(libs.sketch.animated.gif)
+    implementation(libs.sketch.animated.webp)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.xz)

@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
 import android.net.Uri
+import android.util.LruCache
 import android.view.View
 import android.widget.VideoView
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -59,6 +61,29 @@ import moe.yumeyuka.markdown.compose.NativeHtmlSlots
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
+import okhttp3.OkHttpClient
+import org.koin.compose.koinInject
+
+private object NativeMarkdownImageMetaCache {
+    private val sources = LruCache<String, NativeMarkdownImageSource>(128)
+    private val bitmapSizes = LruCache<String, IntSize>(256)
+
+    fun getSource(key: String): NativeMarkdownImageSource? = sources.get(key)
+
+    fun putSource(key: String, source: NativeMarkdownImageSource) {
+        if (
+            source is NativeMarkdownImageSource.Svg || source === NativeMarkdownImageSource.Bitmap
+        ) {
+            sources.put(key, source)
+        }
+    }
+
+    fun getBitmapSize(key: String): IntSize? = bitmapSizes.get(key)
+
+    fun putBitmapSize(key: String, size: IntSize) {
+        if (size.width > 0 && size.height > 0) bitmapSizes.put(key, size)
+    }
+}
 
 @Composable
 internal fun rememberNativeMarkdownSlots(
@@ -69,30 +94,33 @@ internal fun rememberNativeMarkdownSlots(
 ): NativeHtmlSlots {
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val interactive by rememberUpdatedState(isInteractive)
+    val latestMediaActive by rememberUpdatedState(mediaActive)
     val resourceNamespace = remember(resourceRevision) { UUID.randomUUID().toString() }
-    return NativeHtmlSlots(
-        image = { request, modifier ->
-            NativeMarkdownImage(request, modifier, resourceRevision, resourceNamespace) {
-                currentDocument()
-            }
-        },
-        media = { request, modifier ->
-            key(resourceRevision, request.url) {
-                NativeMarkdownMedia(request, modifier, mediaActive) { currentDocument() }
-            }
-        },
-        icon = { request, modifier -> NativeMarkdownIcon(request, modifier) },
-        actionButton = { request, modifier ->
-            GlasmioButton(
-                modifier = modifier,
-                enabled = request.enabled && currentDocument() && interactive(),
-                onClick = { if (currentDocument() && interactive()) request.onClick() },
-                sampleBackdrop = false,
-            ) {
-                BasicText(request.label, style = GlasmioTheme.textStyles.footnote)
-            }
-        },
-    )
+    return remember(resourceRevision, resourceNamespace) {
+        NativeHtmlSlots(
+            image = { request, modifier ->
+                NativeMarkdownImage(request, modifier, resourceRevision, resourceNamespace) {
+                    currentDocument()
+                }
+            },
+            media = { request, modifier ->
+                key(resourceRevision, request.url) {
+                    NativeMarkdownMedia(request, modifier, latestMediaActive) { currentDocument() }
+                }
+            },
+            icon = { request, modifier -> NativeMarkdownIcon(request, modifier) },
+            actionButton = { request, modifier ->
+                GlasmioButton(
+                    modifier = modifier,
+                    enabled = request.enabled && currentDocument() && interactive(),
+                    onClick = { if (currentDocument() && interactive()) request.onClick() },
+                    sampleBackdrop = false,
+                ) {
+                    BasicText(request.label, style = GlasmioTheme.textStyles.footnote)
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -111,9 +139,11 @@ private fun NativeMarkdownIcon(request: NativeHtmlIconRequest, modifier: Modifie
             "stop",
             "caution" -> Lucide.OctagonAlert
             "chevron-down",
-            "expanded" -> Lucide.ChevronDown
+            "expanded",
+            "disclosure-expanded" -> Lucide.ChevronDown
             "chevron-right",
-            "collapsed" -> Lucide.ChevronRight
+            "collapsed",
+            "disclosure-collapsed" -> Lucide.ChevronRight
             "copy" -> Lucide.Copy
             "check" -> Lucide.Check
             "link",
@@ -125,6 +155,36 @@ private fun NativeMarkdownIcon(request: NativeHtmlIconRequest, modifier: Modifie
             "git-pull-request-closed" -> Lucide.GitPullRequestClosed
             "git-pull-request-draft" -> Lucide.GitPullRequestDraft
             "git-merge" -> Lucide.GitMerge
+            "git-branch" -> Lucide.GitBranch
+            "git-commit" -> Lucide.GitCommitHorizontal
+            "code" -> Lucide.Code
+            "file" -> Lucide.File
+            "repo" -> Lucide.BookOpen
+            "lock" -> Lucide.Lock
+            "unlock" -> Lucide.LockOpen
+            "pencil" -> Lucide.Pencil
+            "quote" -> Lucide.Quote
+            "tag" -> Lucide.Tag
+            "x" -> Lucide.X
+            "eye" -> Lucide.Eye
+            "eye-closed",
+            "eye-off" -> Lucide.EyeOff
+            "shield",
+            "shield-check" -> Lucide.ShieldCheck
+            "package" -> Lucide.Package
+            "terminal" -> Lucide.Terminal
+            "database" -> Lucide.Database
+            "server" -> Lucide.Server
+            "globe" -> Lucide.Globe
+            "star" -> Lucide.Star
+            "rocket" -> Lucide.Rocket
+            "zap" -> Lucide.Zap
+            "bug" -> Lucide.Bug
+            "bell" -> Lucide.Bell
+            "tools" -> Lucide.Wrench
+            "verified" -> Lucide.BadgeCheck
+            "tasklist" -> Lucide.ListChecks
+            "history" -> Lucide.Clock
             else -> Lucide.Info
         }
     AppIcon(
@@ -144,12 +204,95 @@ private fun NativeMarkdownImage(
     resourceNamespace: String? = null,
     isCurrentDocument: () -> Boolean,
 ) {
+    key(resourceRevision, resourceNamespace, request.nodeKey, request.url, request.svg) {
+        NativeMarkdownImageContent(
+            request,
+            modifier,
+            resourceRevision,
+            resourceNamespace,
+            isCurrentDocument,
+        )
+    }
+}
+
+@Composable
+private fun NativeMarkdownImageContent(
+    request: NativeHtmlImageRequest,
+    modifier: Modifier,
+    resourceRevision: Any?,
+    resourceNamespace: String? = null,
+    isCurrentDocument: () -> Boolean,
+) {
+    if (!isCurrentDocument()) return
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val imageNamespace =
         resourceNamespace ?: remember(resourceRevision) { UUID.randomUUID().toString() }
+    val client: OkHttpClient = koinInject()
+    val svgMarkup = request.svg?.takeIf(String::isNotBlank)
+    val sourceCacheKey =
+        remember(imageNamespace, request.url, svgMarkup) {
+            if (svgMarkup != null)
+                "inline:$imageNamespace:${svgMarkup.length}:${svgMarkup.hashCode()}:$svgMarkup"
+            else "remote:$imageNamespace:${request.url}"
+        }
+    val initialSource =
+        remember(sourceCacheKey, request.url, svgMarkup) {
+            NativeMarkdownImageMetaCache.getSource(sourceCacheKey)
+                ?: if (
+                    svgMarkup == null &&
+                        nativeMarkdownHttpsUri(request.url) != null &&
+                        isKnownBitmapImageUrl(request.url)
+                )
+                    NativeMarkdownImageSource.Bitmap
+                else NativeMarkdownImageSource.Loading
+        }
+    val source by
+        produceState<NativeMarkdownImageSource>(
+            initialSource,
+            sourceCacheKey,
+        ) {
+            if (initialSource !== NativeMarkdownImageSource.Loading) {
+                value = initialSource
+                return@produceState
+            }
+            val resolved =
+                when {
+                    svgMarkup != null -> parseNativeMarkdownSvg(svgMarkup)
+                    nativeMarkdownHttpsUri(request.url) == null -> NativeMarkdownImageSource.Failed
+                    isKnownBitmapImageUrl(request.url) -> NativeMarkdownImageSource.Bitmap
+                    else -> probeNativeMarkdownImageSource(client, request.url)
+                }
+            NativeMarkdownImageMetaCache.putSource(sourceCacheKey, resolved)
+            value = resolved
+        }
+    when (val loaded = source) {
+        is NativeMarkdownImageSource.Svg -> {
+            NativeMarkdownSvgImage(request, modifier, loaded.document, isCurrentDocument)
+            return
+        }
+        NativeMarkdownImageSource.Loading -> {
+            // 探测 SVG 期间保留布局占位，不让 Sketch 抢先重复下载或误报内联 SVG 失败。
+            Box(modifier)
+            return
+        }
+        NativeMarkdownImageSource.Failed -> {
+            val current by rememberUpdatedState(isCurrentDocument)
+            val latest by rememberUpdatedState(request)
+            LaunchedEffect(request.url, imageNamespace) {
+                if (current()) latest.onError?.invoke(strings.Markdown.ImageLoadFailed)
+            }
+            BasicText(
+                request.alt ?: strings.Markdown.ImageLoadFailed,
+                modifier,
+                style = GlasmioTheme.textStyles.footnote,
+            )
+            return
+        }
+        NativeMarkdownImageSource.Bitmap -> Unit
+    }
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val latestRequest by rememberUpdatedState(request)
-    val strings = LocalAppStrings.current
     val primaryUrl = request.url.takeIf { nativeMarkdownHttpsUri(it) != null }
     val fallbackUrl = request.fallbackUrl?.takeIf { nativeMarkdownHttpsUri(it) != null }
     val contentScale =
@@ -173,11 +316,23 @@ private fun NativeMarkdownImage(
     var currentUrl by
         remember(imageNamespace, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
     key(imageNamespace, currentUrl) {
+        val cachedSize =
+            remember(currentUrl) { NativeMarkdownImageMetaCache.getBitmapSize(currentUrl) }
         var displaySize by remember { mutableStateOf(IntSize.Zero) }
+        // 只报告一次固有尺寸：之后的解码按显示尺寸进行，不能再回写布局，否则宽度会按
+        // 像素密度逐轮放大。
+        var intrinsicReported by
+            remember(imageNamespace, currentUrl) { mutableStateOf(cachedSize != null) }
+        LaunchedEffect(cachedSize) {
+            if (cachedSize != null && currentDocument()) {
+                latestRequest.onIntrinsicSize?.invoke(cachedSize.width, cachedSize.height)
+            }
+        }
         val state = rememberAsyncImageState()
+        val requestSize = if (intrinsicReported) displaySize else IntSize.Zero
         val imageRequest =
-            remember(context, currentUrl, imageNamespace, displaySize) {
-                nativeMarkdownImageRequest(context, currentUrl, imageNamespace, displaySize)
+            remember(context, currentUrl, imageNamespace, requestSize) {
+                nativeMarkdownImageRequest(context, currentUrl, imageNamespace, requestSize)
             }
         val result = state.result
         val failed = result is ImageResult.Error && currentUrl == (fallbackUrl ?: primaryUrl)
@@ -188,10 +343,13 @@ private fun NativeMarkdownImage(
             if (!currentDocument()) return@LaunchedEffect
             when (result) {
                 is ImageResult.Success -> {
-                    latestRequest.onIntrinsicSize?.invoke(
-                        result.imageInfo.width,
-                        result.imageInfo.height,
-                    )
+                    // 只采用首次加载的原图尺寸，之后按显示尺寸解码不再回写布局。
+                    if (!intrinsicReported) {
+                        intrinsicReported = true
+                        val size = IntSize(result.imageInfo.width, result.imageInfo.height)
+                        NativeMarkdownImageMetaCache.putBitmapSize(currentUrl, size)
+                        latestRequest.onIntrinsicSize?.invoke(size.width, size.height)
+                    }
                 }
                 is ImageResult.Error -> {
                     if (
@@ -215,7 +373,7 @@ private fun NativeMarkdownImage(
                 request = imageRequest,
                 contentDescription = request.alt,
                 state = state,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
                 alignment = Alignment.Center,
                 filterQuality = FilterQuality.High,
@@ -270,10 +428,16 @@ internal fun NativeMarkdownMediaPlayer(
     var duration by remember(request.url) { mutableIntStateOf(0) }
     var position by remember(request.url) { mutableIntStateOf(0) }
     var ratio by remember(request.url) { mutableFloatStateOf(16f / 9f) }
-    LaunchedEffect(active, view) {
+    LaunchedEffect(active, view, prepared) {
         if (!active || !currentDocument()) {
             view?.pause()
             playing = false
+        } else if (prepared && latestRequest.autoplay && latestRequest.muted && !playing) {
+            view?.let { player ->
+                hasPlayed = true
+                player.start()
+                playing = player.isPlaying
+            }
         }
     }
     LaunchedEffect(playing, active, view) {
@@ -310,6 +474,11 @@ internal fun NativeMarkdownMediaPlayer(
                                         ratio = media.videoWidth.toFloat() / media.videoHeight
                                     }
                                     if (!latestActive) candidate.pause()
+                                    else if (latestRequest.autoplay && latestRequest.muted) {
+                                        hasPlayed = true
+                                        candidate.start()
+                                        playing = candidate.isPlaying
+                                    }
                                 }
                             }
                             candidate.setOnCompletionListener {

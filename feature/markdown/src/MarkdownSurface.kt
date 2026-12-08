@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,7 +37,9 @@ import moe.yumeyuka.yumehub.ui.component.placeholders.MarkdownPlaceholder
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 
-/** One document slot for body cards, READMEs and retained editor previews, independent of backend. */
+/**
+ * One document slot for body cards, READMEs and retained editor previews, independent of backend.
+ */
 @Composable
 internal fun MarkdownSurface(
     content: MarkdownContent,
@@ -47,15 +48,14 @@ internal fun MarkdownSurface(
     repository: GithubMarkdownRepository,
     isCurrentAccount: () -> Boolean,
     visible: Boolean = true,
-    hostActive: Boolean = true,
-    native: Boolean = false,
     viewport: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val page = LocalAppPageHost.current
-    val active = hostActive && page?.isCurrent != false
+    val active = page?.isCurrent != false
     val routeReady = LocalRouteEntryReady.current
-    // A hidden editor preview keeps its DOM/scroll, but does not follow edits or fetch a draft.
+    // A hidden editor preview keeps its parsed document, but does not follow edits or fetch a
+    // draft.
     var lastVisible by remember { mutableStateOf(content) }
     if (visible && content != lastVisible) SideEffect { lastVisible = content }
     val request = if (visible) content else lastVisible
@@ -71,46 +71,72 @@ internal fun MarkdownSurface(
     val configuration = LocalConfiguration.current
     val direction = LocalLayoutDirection.current
     val font = GlasmioTheme.typography.bodyLarge
-    val background = if (viewport && !content.transparentBackground) GlasmioTheme.colors.elevatedBackground else Color.Transparent
+    val background =
+        if (viewport && !content.transparentBackground) GlasmioTheme.colors.elevatedBackground
+        else Color.Transparent
     var inViewport by remember { mutableStateOf(false) }
-    val frameModifier = modifier
-        .then(if (viewport) Modifier.background(background) else Modifier)
-        .then(if (visible && active) Modifier else Modifier.clearAndSetSemantics {})
-        .onGloballyPositioned { inViewport = !it.boundsInWindow().isEmpty }
+    val frameModifier =
+        modifier
+            .then(if (viewport) Modifier.background(background) else Modifier)
+            .then(if (visible && active) Modifier else Modifier.clearAndSetSemantics {})
+            .onGloballyPositioned { inViewport = !it.boundsInWindow().isEmpty }
     BoxWithConstraints(frameModifier, propagateMinConstraints = true) {
         val width = constraints.maxWidth
         val dark = GlasmioTheme.colors.isDark
-        val layout = remember(configuration, density, direction, font, native, constraints,
-            dark, actions.onTaskChanged != null, actions.onCommitSuggestion != null) {
-            listOf(Configuration(configuration), density, direction, font, native, constraints,
-                dark, actions.onTaskChanged != null, actions.onCommitSuggestion != null)
-        }
-        var attempt by remember(state.revision) { mutableIntStateOf(0) }
-        // Changing width/scale invalidates the instance's drawable receipt, not its data.
-        key(state.revision, layout, attempt) {
+        val layout =
+            remember(
+                configuration,
+                density,
+                direction,
+                font,
+                width,
+                dark,
+                request.compactBodyTypography,
+                actions.onTaskChanged != null,
+                actions.onCommitSuggestion != null,
+            ) {
+                listOf(
+                    Configuration(configuration),
+                    density,
+                    direction,
+                    font,
+                    width,
+                    dark,
+                    request.compactBodyTypography,
+                    actions.onTaskChanged != null,
+                    actions.onCommitSuggestion != null,
+                )
+            }
+        // Changing width/scale invalidates the rendered document, not its parsed data.
+        key(state.revision, layout) {
             var rendererReady by remember { mutableStateOf(false) }
             var renderFailed by remember { mutableStateOf(false) }
             val document = state.document
             val geometry = document?.geometry?.takeUnless { viewport || renderFailed }
             val reserved = remember(geometry, layout) { geometry?.heightFor(width, layout) ?: 0 }
-            val presentation = if (!native && !viewport && document != null && !renderFailed)
-                rememberMarkdownPresentation(document, layout, width, reserved) else null
-            val webLayout = native && document != null && remember(document.content) {
-                needsWebMarkdownLayout(document.content)
-            }
             val style =
-                if (native && (routeReady || rendererReady || reserved > 0))
-                    rememberNativeMarkdownStyles(request.transparentBackground, state.revision)
+                if (routeReady || rendererReady || reserved > 0)
+                    rememberNativeMarkdownStyles(
+                        request.transparentBackground,
+                        state.revision,
+                        request.compactBodyTypography,
+                    )
                 else null
-            val restored = presentation?.restored == true ||
-                (reserved > 0 && native && !webLayout && style?.styles != null)
+            val restored = reserved > 0 && style?.styles != null
             val drawable = rendererReady || restored
-            val failure = when {
-                renderFailed || style?.failed == true || state.failure == NativeMarkdownFailure.PARSE -> strings.Markdown.RenderingFailed
-                state.failure == NativeMarkdownFailure.NETWORK -> strings.Repository.NetworkFailed
-                state.failure == NativeMarkdownFailure.FETCH -> if (viewport) strings.Markdown.PreviewLoadFailed else strings.Markdown.LoadFailed
-                else -> null
-            }
+            val failure =
+                when {
+                    renderFailed ||
+                        style?.failed == true ||
+                        state.failure == NativeMarkdownFailure.PARSE ->
+                        strings.Markdown.RenderingFailed
+                    state.failure == NativeMarkdownFailure.NETWORK ->
+                        strings.Repository.NetworkFailed
+                    state.failure == NativeMarkdownFailure.FETCH ->
+                        if (viewport) strings.Markdown.PreviewLoadFailed
+                        else strings.Markdown.LoadFailed
+                    else -> null
+                }
             val bodyVisible = visible && active && inViewport && drawable && failure == null
             if (!viewport) RetainVisibleMarkdownCard(bodyVisible)
             LoadingOverlay(
@@ -122,10 +148,11 @@ internal fun MarkdownSurface(
                 geometry = geometry.takeIf { failure == null },
                 modifier = if (viewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
                 visible = visible && inViewport,
-                animateReveal = native && !webLayout,
+                animateReveal = true,
                 onPresented = if (failure == null) actions.onReady else null,
                 placeholder = {
-                    if (viewport) MarkdownPlaceholder(Modifier.padding(contentPadding).padding(16.dp))
+                    if (viewport)
+                        MarkdownPlaceholder(Modifier.padding(contentPadding).padding(16.dp))
                     else MarkdownPlaceholder(compact = true)
                 },
             ) {
@@ -144,26 +171,28 @@ internal fun MarkdownSurface(
                             )
                         }
                     }
-                } else if (document != null) {
+                } else if (document != null && style?.styles != null) {
                     val ready: (NativeMarkdownRevision) -> Unit = { revision ->
                         if (isCurrentAccount() && revision === state.revision) rendererReady = true
                     }
                     val failed: (NativeMarkdownRevision) -> Unit = { revision ->
                         if (isCurrentAccount() && revision === state.revision) renderFailed = true
                     }
-                    val size = if (viewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
-                    if (!native) {
-                        MarkdownWebDocument(state, document, size, actions, isCurrentAccount,
-                            presentation = presentation, initialHeightPx = reserved,
-                            visible = bodyVisible, viewport = viewport, contentPadding = contentPadding,
-                            scrollToAnchor = request.scrollToAnchor, onReady = ready, onRenderFailure = failed)
-                    } else if (style?.styles != null) {
-                        NativeMarkdownBoundContent(state, document, style.styles, size, actions, isCurrentAccount,
-                            webLayout = webLayout, initialHeightPx = reserved,
-                            visible = bodyVisible, viewport = viewport, contentPadding = contentPadding,
-                            selectionHosted = content.selectionHosted, scrollToAnchor = request.scrollToAnchor,
-                            onReady = ready, onRenderFailure = failed)
-                    }
+                    NativeMarkdownBoundContent(
+                        state = state,
+                        document = document,
+                        style = style.styles,
+                        modifier =
+                            if (viewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+                        actions = actions,
+                        isCurrentAccount = isCurrentAccount,
+                        visible = bodyVisible,
+                        viewport = viewport,
+                        contentPadding = contentPadding,
+                        scrollToAnchor = request.scrollToAnchor,
+                        onReady = ready,
+                        onRenderFailure = failed,
+                    )
                 }
             }
         }

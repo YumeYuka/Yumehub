@@ -91,7 +91,7 @@ internal class NavigationShellArgs(
     val onSwitchAccount: (String) -> Unit,
     val keepBottomBarExpanded: Boolean,
     val pageBackdrops: Map<MainTab, LayerBackdrop>,
-    val bottomBarBackdrop: Backdrop,
+    val glassBase: Backdrop,
     val onSignOut: () -> Unit,
 )
 

@@ -31,8 +31,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import moe.yumeyuka.markdown.core.HtmlElement
 
@@ -46,7 +50,13 @@ internal fun NativeHtmlImage(
     picture: HtmlElement? = null,
 ) {
     if (element.tag == "svg") {
-        NativeHtmlSvg(element, context, modifier)
+        NativeHtmlSvg(
+            element,
+            context,
+            modifier,
+            inline = inline,
+            onIntrinsicSize = onIntrinsicSize,
+        )
         return
     }
     val image = context.slots.image
@@ -69,7 +79,11 @@ internal fun NativeHtmlImage(
         )
         return
     }
-    var decodedSize by remember(element.key, url) { mutableStateOf<IntSize?>(null) }
+    val decodedSizeState =
+        remember(context.layoutCache, element.key, url) {
+            context.layoutCache.imageSizeState("img:${element.key}|$url")
+        }
+    var decodedSize by decodedSizeState
     val imageDensity = media?.density ?: 1.0
     val naturalSize = decodedSize?.let {
         IntSize(
@@ -123,23 +137,58 @@ internal fun NativeHtmlImage(
                         else -> Alignment.CenterStart
                     }
             }
-        BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = alignment) {
+        val renderBlockImage: @Composable (Dp) -> Unit = { maxWidth ->
+            val density = LocalDensity.current
             val natural = naturalSize
-            val width =
-                (requestedWidth ?: natural?.width?.toFloat())?.dp?.let { minOf(it, maxWidth) }
-            var imageModifier = accessibility.widthIn(max = maxWidth)
+            val naturalRatio =
+                natural
+                    ?.takeIf { it.height > 0 }
+                    ?.let { it.width.toFloat() / it.height }
+                    ?.takeIf { it.isFinite() && it > 0f }
+            val maxWidthLimit =
+                element
+                    .nativeHtmlCssLength("max-width", maxWidth, context.textStyle.fontSize, density)
+                    ?.let { minOf(it, maxWidth) } ?: maxWidth
+            val widthAttribute =
+                element.nativeHtmlCssLength("width", maxWidth, context.textStyle.fontSize, density)
+            val heightAttribute =
+                element.nativeHtmlCssLength("height", maxWidth, context.textStyle.fontSize, density)
+            var width =
+                widthAttribute
+                    ?: heightAttribute?.let { height -> naturalRatio?.let { height * it } }
+                    ?: natural?.width?.dp
+            if (width != null) width = minOf(width, maxWidthLimit)
+            val height =
+                heightAttribute
+                    ?: naturalRatio?.let { ratio -> width?.div(ratio) }
+                    ?: natural?.height?.dp
+            var imageModifier = accessibility.widthIn(max = maxWidthLimit)
             if (width != null) {
                 imageModifier = imageModifier.width(width)
             }
-            if (requestedHeight != null) {
-                imageModifier = imageModifier.height(requestedHeight.dp)
-            } else if (natural != null) {
-                val ratio = natural.width.toFloat() / natural.height
-                if (ratio.isFinite() && ratio > 0f) {
-                    imageModifier = imageModifier.aspectRatio(ratio)
-                }
+            if (height != null) {
+                imageModifier = imageModifier.height(height)
+            } else if (naturalRatio != null) {
+                imageModifier = imageModifier.aspectRatio(naturalRatio)
             }
-            image(request, imageModifier)
+            image(
+                request.copy(
+                    width = widthAttribute?.value ?: requestedWidth,
+                    height = heightAttribute?.value ?: requestedHeight,
+                ),
+                imageModifier,
+            )
+        }
+        if (context.allowSubcompose) {
+            BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = alignment) {
+                renderBlockImage(maxWidth)
+            }
+        } else {
+            val fallbackWidth =
+                context.viewportWidthCssPx.takeIf { it.isFinite() && it > 0f }?.dp ?: 320.dp
+            Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
+                renderBlockImage(fallbackWidth)
+            }
         }
     }
 }
@@ -185,6 +234,30 @@ internal fun nativeHtmlIconEndMargin(element: HtmlElement) =
         else -> 0.dp
     }
 
+/** 解析 img/svg 的 CSS 长度：支持 px、%、em、rem 与无单位的 px 等价值。 */
+internal fun HtmlElement.nativeHtmlCssLength(
+    name: String,
+    availableWidth: Dp,
+    fontSize: TextUnit,
+    density: Density,
+): Dp? {
+    val raw = (cssProperty(name) ?: attr(name))?.trim()?.lowercase() ?: return null
+    if (raw.isEmpty() || raw == "auto" || raw == "none" || raw == "inherit") return null
+    val number =
+        raw.removeSuffix("%")
+            .removeSuffix("rem")
+            .removeSuffix("em")
+            .removeSuffix("px")
+            .toFloatOrNull()
+            ?.takeIf { it.isFinite() && it >= 0f } ?: return null
+    return when {
+        raw.endsWith("%") -> availableWidth * (number / 100f)
+        raw.endsWith("rem") -> with(density) { 16.sp.toDp() } * number
+        raw.endsWith("em") -> with(density) { fontSize.toDp() } * number
+        else -> number.dp
+    }
+}
+
 @Composable
 internal fun NativeHtmlTask(
     element: HtmlElement,
@@ -198,9 +271,10 @@ internal fun NativeHtmlTask(
     val background = context.style.palette.background
     val border = context.style.palette.border
     var canvasSize by remember(element.key) { mutableStateOf(IntSize.Zero) }
+    val checkboxSize = context.cssTypography.emSpacing(context.textStyle.fontSize, 0.8125f)
     Canvas(
         modifier
-            .size(16.dp)
+            .size(checkboxSize)
             .onSizeChanged { canvasSize = it }
             .toggleable(
                 value = task.checked,
@@ -281,6 +355,7 @@ internal fun NativeHtmlMedia(
             controls = element.attr("controls") != null,
             loop = element.attr("loop") != null,
             muted = element.attr("muted") != null,
+            autoplay = element.attr("autoplay") != null,
             nodeKey = element.key,
             onError = { message ->
                 context.actions.onError?.invoke(

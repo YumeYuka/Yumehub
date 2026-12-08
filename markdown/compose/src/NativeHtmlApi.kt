@@ -82,6 +82,7 @@ data class NativeHtmlMediaRequest(
     val controls: Boolean = true,
     val loop: Boolean = false,
     val muted: Boolean = false,
+    val autoplay: Boolean = false,
     val onError: ((message: String) -> Unit)? = null,
     val nodeKey: String = "",
 )
@@ -95,7 +96,6 @@ data class NativeHtmlIconRequest(
 )
 
 enum class NativeHtmlActionKind {
-    COPY_CODE,
     APPLY_SUGGESTION,
 }
 

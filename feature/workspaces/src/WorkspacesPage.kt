@@ -135,6 +135,8 @@ fun WorkspacesPage(
         } else key(currentRef, state.path) { rememberLazyListState() }
     AppPage(
         title = strings.Title,
+        smallTitle = strings.Title,
+        showTitle = false,
         onBack = { if (!viewModel.navigateUp()) host.onBack() },
         listState = directoryScroll,
         actions = {

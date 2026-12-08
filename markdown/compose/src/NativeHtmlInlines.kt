@@ -48,6 +48,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,8 +81,10 @@ internal fun NativeHtmlText(
     val resolver = LocalFontFamilyResolver.current
     val scope = rememberCoroutineScope()
     val measurements = remember(nodes) { mutableStateMapOf<String, InlineMeasurement>() }
-    val intrinsicImages = remember(nodes) { mutableStateMapOf<String, InlineIntrinsicImage>() }
-    val tabWidths = remember(nodes) { mutableStateMapOf<String, Float>() }
+    val tabWidths =
+        remember(context.layoutCache, nodes) {
+            context.layoutCache.tabWidths("tabs:${nodes.firstOrNull()?.key.orEmpty()}")
+        }
     val openLink: (String) -> Unit = remember {
         { url ->
             if (url.startsWith('#')) latestContext.onOpenAnchor(url)
@@ -181,23 +184,20 @@ internal fun NativeHtmlText(
             content.placeholderIds.withIndex().associate { it.value to it.index }
         }
     val exclusionPadding = with(density) { (context.textExclusion?.width ?: 0).toDp() }
-    BoxWithConstraints(
-        Modifier.fillMaxWidth()
-            .padding(
-                start = if (context.textExclusion?.right == false) exclusionPadding else 0.dp,
-                end = if (context.textExclusion?.right == true) exclusionPadding else 0.dp,
-            ),
-    ) {
-        val availableWidth =
-            if (maxWidth.value.isFinite() && maxWidth > 0.dp) maxWidth
-            else context.cssTypography.emSpacing(context.textStyle.fontSize, 32f)
+    val fallbackAvailableWidth =
+        context.viewportWidthCssPx.takeIf { it.isFinite() && it > 0f }?.dp
+            ?: context.cssTypography.emSpacing(context.textStyle.fontSize, 32f)
+    val renderInlineText: @Composable (Dp) -> Unit = { availableWidth ->
         val inlineContent = buildMap {
             content.objects.forEach { item ->
+                val intrinsicState = context.layoutCache.imageSizeState("inline:${item.id}")
+                val cachedIntrinsic =
+                    intrinsicState.value?.let { InlineIntrinsicImage(it.width, it.height) }
                 val size =
                     inlineObjectSize(
                         item,
                         measurements[item.id],
-                        intrinsicImages[item.id],
+                        cachedIntrinsic,
                         availableWidth,
                         density,
                         context,
@@ -243,10 +243,12 @@ internal fun NativeHtmlText(
                                     picture = item.picture,
                                     onIntrinsicSize = { width, height ->
                                         if (width > 0 && height > 0) {
-                                            scope.launch {
-                                                val value = InlineIntrinsicImage(width, height)
-                                                if (intrinsicImages[item.id] != value) {
-                                                    intrinsicImages[item.id] = value
+                                            val value = IntSize(width, height)
+                                            if (intrinsicState.value != value) {
+                                                scope.launch {
+                                                    if (intrinsicState.value != value) {
+                                                        intrinsicState.value = value
+                                                    }
                                                 }
                                             }
                                         }
@@ -327,9 +329,16 @@ internal fun NativeHtmlText(
                             mode = LineHeightStyle.Mode.Minimum,
                         ),
                 )
+        val exclusionModifier =
+            if (exclusionPadding > 0.dp) {
+                Modifier.padding(
+                    start = if (context.textExclusion?.right == false) exclusionPadding else 0.dp,
+                    end = if (context.textExclusion?.right == true) exclusionPadding else 0.dp,
+                )
+            } else Modifier
         BasicText(
             text = paragraphText,
-            modifier = modifier.bringIntoViewRequester(requester),
+            modifier = exclusionModifier.then(modifier).bringIntoViewRequester(requester),
             style = paragraphStyle,
             inlineContent = inlineContent,
             softWrap = !context.inCode,
@@ -352,18 +361,30 @@ internal fun NativeHtmlText(
             },
         )
     }
+    if (content.objects.isNotEmpty() && context.allowSubcompose) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val availableWidth =
+                if (maxWidth.value.isFinite() && maxWidth > 0.dp) maxWidth
+                else fallbackAvailableWidth
+            renderInlineText(availableWidth)
+        }
+    } else {
+        renderInlineText(fallbackAvailableWidth)
+    }
 }
 
 internal fun nativeHtmlTextAlign(element: HtmlElement): TextAlign? =
-    when ((element.cssProperty("text-align") ?: element.attr("align"))?.lowercase()) {
-        "left" -> TextAlign.Left
-        "right" -> TextAlign.Right
-        "center" -> TextAlign.Center
-        "justify" -> TextAlign.Justify
-        "start" -> TextAlign.Start
-        "end" -> TextAlign.End
-        else -> null
-    }
+    if (element.tag == "center") TextAlign.Center
+    else
+        when ((element.cssProperty("text-align") ?: element.attr("align"))?.lowercase()) {
+            "left" -> TextAlign.Left
+            "right" -> TextAlign.Right
+            "center" -> TextAlign.Center
+            "justify" -> TextAlign.Justify
+            "start" -> TextAlign.Start
+            "end" -> TextAlign.End
+            else -> null
+        }
 
 private fun scriptBaselineShift(
     style: SpanStyle,
@@ -609,12 +630,12 @@ private class NativeInlineBuilder(
                 "abbr" -> decoration(inherited.style, TextDecoration.Underline)
                 "sub" ->
                     SpanStyle(
-                        fontSize = context.cssTypography.scaleFontSize(fontSize, 5f / 6f),
+                        fontSize = context.cssTypography.scaleFontSize(fontSize, 3f / 4f),
                         baselineShift = baselineShift(inherited.style, false),
                     )
                 "sup" ->
                     SpanStyle(
-                        fontSize = context.cssTypography.scaleFontSize(fontSize, 5f / 6f),
+                        fontSize = context.cssTypography.scaleFontSize(fontSize, 3f / 4f),
                         baselineShift = baselineShift(inherited.style, true),
                     )
                 "small" ->
@@ -648,7 +669,11 @@ private class NativeInlineBuilder(
                         color = styles.palette.kbd,
                         background = styles.palette.kbdBackground,
                     )
-                "mark" -> SpanStyle(background = styles.palette.mentionBackground)
+                "mark" ->
+                    SpanStyle(
+                        background = styles.palette.markBackground,
+                        color = styles.palette.markText,
+                    )
                 "h1",
                 "h2",
                 "h3",
@@ -669,6 +694,17 @@ private class NativeInlineBuilder(
             own.merge(
                 styles.inlineStyleForClasses(element.classes(), inherited.ancestors),
             )
+        element.cssProperty("color")?.let { raw ->
+            parseNativeHtmlColor(raw)?.let { own = own.merge(SpanStyle(color = it)) }
+        }
+        element.cssProperty("font-size")?.let { raw ->
+            nativeCssFontSize(raw, fontSize, context)?.let {
+                own = own.merge(SpanStyle(fontSize = it))
+            }
+        }
+        element.cssProperty("background-color")?.let { raw ->
+            parseNativeHtmlColor(raw)?.let { own = own.merge(SpanStyle(background = it)) }
+        }
         element.cssProperty("font-weight")?.let { weight ->
             val resolved =
                 when (weight.lowercase()) {
@@ -696,6 +732,41 @@ private class NativeInlineBuilder(
             own = own.copy(color = inherited.style.color, textDecoration = TextDecoration.None)
         }
         return inherited.style.merge(own)
+    }
+}
+
+/**
+ * CSS 的 font-size 以 px/em/rem/% 写入；px 与 dp 等值，em/% 相对于继承字号。 返回值仍以 CSS 像素数值放进 sp,交由
+ * HtmlCssTypography 统一应用 textZoom。
+ */
+private fun nativeCssFontSize(
+    raw: String,
+    inherited: TextUnit,
+    context: NativeHtmlRenderContext,
+): TextUnit? {
+    val value = raw.trim().lowercase()
+    val factor =
+        when {
+            value == "smaller" -> 1f / 1.2f
+            value == "larger" -> 1.2f
+            else -> null
+        }
+    if (factor != null) return (inherited.value * factor).sp
+    val body = context.style.typography.bodyFontSize.value
+    val (number, unit) =
+        when {
+            value.endsWith("rem") -> value.removeSuffix("rem") to "rem"
+            value.endsWith("em") -> value.removeSuffix("em") to "em"
+            value.endsWith("px") -> value.removeSuffix("px") to "px"
+            value.endsWith("%") -> value.removeSuffix("%") to "%"
+            else -> return null
+        }
+    val amount = number.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return null
+    return when (unit) {
+        "rem" -> (body * amount).sp
+        "em" -> (inherited.value * amount).sp
+        "%" -> (inherited.value * amount / 100f).sp
+        else -> amount.sp
     }
 }
 
@@ -730,7 +801,14 @@ private fun inlineObjectSize(
 ): Pair<Dp, Dp> =
     with(density) {
         val fontSize = (item.style.fontSize.takeIf { it.isSp } ?: context.textStyle.fontSize).toDp()
-        if (item.kind == InlineObjectKind.TASK) return@with 16.dp to 16.dp
+        if (item.kind == InlineObjectKind.TASK) {
+            val checkboxSize =
+                context.cssTypography.emSpacing(
+                    item.style.fontSize.takeIf { it.isSp } ?: context.textStyle.fontSize,
+                    0.8125f,
+                )
+            return@with checkboxSize to checkboxSize
+        }
         if (item.kind == InlineObjectKind.ICON) {
             val iconSize =
                 context.cssTypography.emSpacing(
@@ -743,10 +821,15 @@ private fun inlineObjectSize(
         }
         val ratio =
             intrinsic?.let { it.width.toFloat() / it.height }?.takeIf { it.isFinite() && it > 0f }
+        val fontSizeUnit = item.style.fontSize.takeIf { it.isSp } ?: context.textStyle.fontSize
         val widthAttribute =
-            item.element.cssDimension("width")?.takeIf { it.isFinite() && it > 0f }?.dp
+            item.element
+                .nativeHtmlCssLength("width", availableWidth, fontSizeUnit, density)
+                ?.takeIf { it > 0.dp }
         val heightAttribute =
-            item.element.cssDimension("height")?.takeIf { it.isFinite() && it > 0f }?.dp
+            item.element
+                .nativeHtmlCssLength("height", availableWidth, fontSizeUnit, density)
+                ?.takeIf { it > 0.dp }
         val width =
             widthAttribute
                 ?: heightAttribute?.let { height -> ratio?.let { height * it } }

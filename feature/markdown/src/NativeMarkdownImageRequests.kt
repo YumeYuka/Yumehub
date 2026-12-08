@@ -18,13 +18,19 @@ internal fun nativeMarkdownImageRequest(
         .resultCacheKeyMapper(mapper)
         .memoryCacheKeyMapper(mapper)
         .apply {
-            // AsyncImage 默认只解析首次占位尺寸；正文取得固有尺寸后必须重新按物理像素解码。
+            // 首帧还没有布局尺寸时不能交给 AsyncImage 用占位大小解码，否则报告的固有
+            // 尺寸会等于占位尺寸，正文里的图片会永远停在 16dp。先用像素预算一致的
+            // 探测尺寸解码，取得真实宽高比后再按显示像素解码。
             if (displaySize.width > 0 && displaySize.height > 0) {
                 size(displaySize.width, displaySize.height)
+            } else {
+                size(IntrinsicProbeSize, IntrinsicProbeSize)
             }
         }
         .build()
 }
+
+private const val IntrinsicProbeSize = 2048
 
 private data class NativeMarkdownImageCacheKeyMapper(private val namespace: String) :
     CacheKeyMapper {

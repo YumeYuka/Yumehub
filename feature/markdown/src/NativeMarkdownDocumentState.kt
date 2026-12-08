@@ -35,9 +35,7 @@ internal class NativeMarkdownRevision
 internal data class NativeMarkdownDocument(
     val request: MarkdownContent,
     val revision: NativeMarkdownRevision,
-    val html: String,
     val content: HtmlDocument,
-    val viewerLogin: String? = null,
     val geometry: DocumentGeometry,
 )
 
@@ -74,7 +72,6 @@ private data class NativeMarkdownDocumentCacheKey(
 internal data class CachedNativeMarkdownDocument(
     val html: String,
     val content: HtmlDocument,
-    val viewerLogin: String?,
     val geometry: DocumentGeometry = DocumentGeometry(),
 )
 
@@ -83,7 +80,8 @@ internal class NativeMarkdownDocumentCacheViewModel : ViewModel() {
     private val documents =
         LinkedHashMap<NativeMarkdownDocumentCacheKey, CachedNativeMarkdownDocument>(
             MaxRetainedMarkdownDocuments,
-            0.75f, true,
+            0.75f,
+            true,
         )
     private var cachedLogin: String? = null
     private var cachedSession: Long? = null
@@ -114,8 +112,12 @@ internal class NativeMarkdownDocumentCacheViewModel : ViewModel() {
         val key = NativeMarkdownDocumentCacheKey(request, viewerLogin)
         val previous = documents.remove(key)
         previous?.let { cachedHtmlCharacters -= it.html.length }
-        val cached = CachedNativeMarkdownDocument(html, content, viewerLogin,
-            previous?.takeIf { it.html == html }?.geometry ?: DocumentGeometry())
+        val cached =
+            CachedNativeMarkdownDocument(
+                html,
+                content,
+                previous?.takeIf { it.html == html }?.geometry ?: DocumentGeometry(),
+            )
         if (html.length <= MaxRetainedMarkdownHtmlCharacters) {
             documents[key] = cached
             cachedHtmlCharacters += html.length
@@ -152,7 +154,7 @@ internal fun rememberNativeMarkdownDocument(
     isCurrentAccount: () -> Boolean,
     requestEnabled: Boolean = true,
 ): NativeMarkdownDocumentState {
-    val request = content.copy(scrollToAnchor = null, selectionHosted = false)
+    val request = content.copy(scrollToAnchor = null)
     val viewerLogin = repository.viewerLogin
     val documentCache: NativeMarkdownDocumentCacheViewModel =
         viewModel(key = "github-markdown-document-cache")
@@ -170,7 +172,7 @@ internal fun rememberNativeMarkdownDocument(
         remember(revision) {
             mutableStateOf(
                 cachedDocument?.let {
-                    NativeMarkdownDocument(request, revision, it.html, it.content, it.viewerLogin, it.geometry)
+                    NativeMarkdownDocument(request, revision, it.content, it.geometry)
                 },
             )
         }
@@ -231,7 +233,7 @@ internal fun rememberNativeMarkdownDocument(
             ensureActive()
             if (latestAccount.value() && latestRevision.value === revision) {
                 val cached = documentCache.put(request, viewerLogin, html, parsed)
-                document = NativeMarkdownDocument(request, revision, html, parsed, viewerLogin, cached.geometry)
+                document = NativeMarkdownDocument(request, revision, parsed, cached.geometry)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -22,6 +22,8 @@ internal object HtmlPlainText {
         }
 
         private fun visitElement(node: HtmlElement) {
+            // SVG 样式表属于图形描述，不进入正文可复制文本。
+            if (node.tag == "style") return
             if (node.tag == "br") {
                 pendingSpace = false
                 text.append('\n')

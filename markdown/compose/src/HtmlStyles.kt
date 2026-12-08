@@ -32,6 +32,8 @@ data class HtmlPalette(
     val mention: Color = textPrimary,
     val mentionViewerForeground: Color = mention,
     val mentionBackground: Color = Color.Transparent,
+    val markBackground: Color = if (isDark) Color(0x66E3B341) else Color(0x66FFF59D),
+    val markText: Color = textPrimary,
     val tableHeaderBackground: Color = background,
     val tableAlternateBackground: Color = codeBackground,
     val tableBorder: Color = border,
@@ -85,11 +87,11 @@ data class HtmlTypography(
 
     fun headingScale(level: Int): Float =
         when (level.coerceIn(1, 6)) {
-            1 -> 1.6f
-            2 -> 1.35f
-            3 -> 1.2f
-            4 -> 1.05f
-            5 -> 0.9f
+            1 -> 2f
+            2 -> 1.5f
+            3 -> 1.25f
+            4 -> 1f
+            5 -> 0.875f
             else -> 0.85f
         }
 
@@ -171,14 +173,14 @@ data class HtmlSpacing(
     val listIndentEm: Float = 1.5f,
     val listItemGapEm: Float = 0.25f,
     val orderedListIndent: Dp = 28.dp,
-    val nestedListItemMargin: Dp = 16.dp,
+    val nestedListItemMargin: Dp = 24.dp,
     val quotePaddingEm: Float = 1f,
-    val quoteBorderWidth: Dp = 2.dp,
+    val quoteBorderWidth: Dp = 4.dp,
     val quoteBorderRadius: Dp = 2.dp,
     val borderWidth: Dp = 1.dp,
     val tableCellHorizontal: Dp = 13.dp,
     val tableCellVertical: Dp = 6.dp,
-    val codePadding: Dp = 12.dp,
+    val codePadding: Dp = 16.dp,
     val codeRadius: Dp = 6.dp,
     val alertHorizontalPadding: Dp = 16.dp,
     val alertVerticalPadding: Dp = 8.dp,
@@ -187,15 +189,13 @@ data class HtmlSpacing(
     val suggestionPadding: Dp = 8.dp,
     val suggestionNumberMinWidth: Dp = 40.dp,
     val suggestionNumberHorizontal: Dp = 8.dp,
-    val horizontalRuleVertical: Dp = 14.dp,
+    val horizontalRuleVertical: Dp = 24.dp,
     val horizontalRuleHeightEm: Float = 0.25f,
     val definitionIndent: Dp = 16.dp,
 )
 
 /** 空文案表示宿主未提供相应操作，渲染器应隐藏可选按钮。 */
 data class HtmlStrings(
-    val copyCode: String = "",
-    val copiedCode: String = "",
     val applySuggestion: String = "",
     val applyingSuggestion: String = "",
     val detailsExpand: String = "",

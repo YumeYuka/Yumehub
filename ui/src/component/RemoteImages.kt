@@ -3,6 +3,8 @@ package moe.yumeyuka.yumehub.ui.component
 import android.content.Context
 import com.github.panpf.sketch.SingletonSketch
 import com.github.panpf.sketch.Sketch
+import com.github.panpf.sketch.decode.supportAnimatedWebp
+import com.github.panpf.sketch.decode.supportGif
 import com.github.panpf.sketch.decode.supportSvg
 import com.github.panpf.sketch.fetch.supportOkHttpHttpUri
 import com.github.panpf.sketch.http.OkHttpStack
@@ -17,6 +19,9 @@ fun initializeImageLoader(context: Context, client: OkHttpClient) {
                 supportOkHttpHttpUri(OkHttpStack(client))
                 // shields.io 等 README 徽标以 SVG 返回，交给 Sketch 原生解码。
                 supportSvg()
+                // README 的演示动图按帧绘制；不注册时只会停在第一帧。
+                supportGif()
+                supportAnimatedWebp()
             }
             logger(Logger.Level.Warn)
         }

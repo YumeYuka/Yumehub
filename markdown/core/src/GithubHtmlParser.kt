@@ -27,7 +27,7 @@ object GithubHtmlParser {
 }
 
 // JVM UTF-8 编码用一个 '?' 替换孤立代理项；一个 UTF-16 单元最多占三个字节。
-private fun String.exceedsUtf8Limit(limit: Int): Boolean {
+internal fun String.exceedsUtf8Limit(limit: Int): Boolean {
     if (length > limit) return true
     if (length <= limit / 3) return false
     var remaining = limit
@@ -141,6 +141,32 @@ private class ParseSession(private val options: HtmlParseOptions) {
                         children.asReversed().forEach(pending::add)
                         continue
                     }
+                    val inSvg = tag == "svg" || node.parents().any { it.normalName() == "svg" }
+                    if (inSvg && !isAllowedSvgTag(tag)) {
+                        node.remove()
+                        continue
+                    }
+                    if (tag == "style") {
+                        // 仅保留 SVG 内部的样式表：徽标和绘制的字体会用 class 写字体族与
+                        // 颜色。HTML 的全局样式仍移除，避免清理后的选择器影响正文。
+                        val cleaned =
+                            node
+                                .data()
+                                .ifEmpty { node.wholeText() }
+                                .takeIf { node.parents().any { it.normalName() == "svg" } }
+                                ?.let(::cleanSvgCss)
+                                .orEmpty()
+                        if (cleaned.isEmpty()) {
+                            diagnostics +=
+                                HtmlDiagnostic(HtmlDiagnosticKind.REMOVED_ELEMENT, "", tag)
+                            node.remove()
+                        } else {
+                            if (cleaned != node.data()) removedAttribute("style")
+                            node.text(cleaned)
+                            sanitizeSvgAttributes(node)
+                        }
+                        continue
+                    }
                     if (tag in RemovedTags) {
                         diagnostics += HtmlDiagnostic(HtmlDiagnosticKind.REMOVED_ELEMENT, "", tag)
                         node.remove()
@@ -155,6 +181,10 @@ private class ParseSession(private val options: HtmlParseOptions) {
 
     private fun sanitizeAttributes(element: Element) {
         val tag = element.normalName()
+        if (tag == "svg" || element.parents().any { it.normalName() == "svg" }) {
+            sanitizeSvgAttributes(element)
+            return
+        }
         element.attributes().asList().forEach { attribute ->
             val name = attribute.key.lowercase()
             val value = attribute.value
@@ -200,6 +230,11 @@ private class ParseSession(private val options: HtmlParseOptions) {
                     element.removeAttr(attribute.key)
                     removedAttribute(name)
                 }
+                name in SvgAnimationValueAttributes && isSvgAnimationElement(tag) ->
+                    if (!isSafeSvgAnimationValue(name, value)) {
+                        element.removeAttr(attribute.key)
+                        removedAttribute(name)
+                    }
             }
         }
         if (
@@ -295,7 +330,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
                     HtmlSemanticKind.FOOTNOTE
                 else -> HtmlSemanticKind.GENERIC
             }
-        if (tag.lowercase() !in KnownTags && special == null) {
+        if (tag.lowercase() !in KnownTags && !isAllowedSvgTag(tag.lowercase()) && special == null) {
             diagnostics += HtmlDiagnostic(HtmlDiagnosticKind.UNSUPPORTED_ELEMENT, key, tag)
         }
         return HtmlElement(
@@ -482,35 +517,289 @@ private fun isSafeName(name: String): Boolean =
         (name.first() in 'a'..'z' || name.first() == '_') &&
         name.all { it in 'a'..'z' || it in '0'..'9' || it in "_:-." }
 
-private fun cleanStyle(raw: String): String =
-    raw.split(';')
+internal fun cleanStyle(raw: String, svg: Boolean = false, keyframe: Boolean = false): String =
+    splitSvgDeclarations(stripSvgCssComments(raw))
         .mapNotNull { declaration ->
             val separator = declaration.indexOf(':')
             if (separator < 0) return@mapNotNull null
             val name = declaration.substring(0, separator).trim().lowercase()
             val value = declaration.substring(separator + 1).trim()
-            val lower = value.lowercase()
-            if (
-                name !in AllowedStyleProperties ||
-                    value.isBlank() ||
-                    lower.contains("url(") ||
-                    lower.contains("expression(") ||
-                    lower.contains("@import") ||
-                    lower.contains("javascript:") ||
-                    lower.contains("\\") ||
-                    value.any { it.code < 0x20 }
-            ) {
+            val customProperty = svg && name.matches(CssCustomPropertyName)
+            val allowed =
+                customProperty ||
+                    if (keyframe) name in SvgAnimatableAttributes
+                    else
+                        name in AllowedStyleProperties ||
+                            (svg &&
+                                (name in SvgAnimatableAttributes ||
+                                    name in SvgAnimationProperties ||
+                                    name in SvgExtendedStyleProperties))
+            if (!allowed || !isSafePresentationValue(value) || SvgCssUrl.containsMatchIn(value))
                 null
-            } else "$name: $value"
+            else "$name: $value"
         }
         .joinToString("; ")
 
+internal fun isSafeSvgPresentationValue(value: String): Boolean =
+    isSafePresentationValue(value) && !SvgCssUrl.containsMatchIn(value)
+
+internal fun isSafeSvgDataImage(value: String): Boolean = isSafeSvgEmbeddedImage(value)
+
+private fun isSafePresentationValue(value: String): Boolean =
+    value.isNotBlank() &&
+        value.length <= 4096 &&
+        value.none { it.code < 0x20 || it in "\\<>{}@" } &&
+        !UnsafePresentationSyntax.containsMatchIn(value)
+
+private val SvgCssUrl = Regex("url\\s*\\(", RegexOption.IGNORE_CASE)
+private val UnsafePresentationSyntax =
+    Regex("(?:expression\\s*\\(|javascript:|https?:|file:|content:|data:)", RegexOption.IGNORE_CASE)
+
+/** Both inline HTML SVGs and standalone SVGs use this attribute and security policy. */
+internal fun sanitizeSvgAttributes(element: Element) {
+    val tag = element.normalName()
+    element.tagName(SvgTags[tag] ?: tag)
+    element.attributes().asList().forEach { attribute ->
+        val name = attribute.key.lowercase()
+        var value = attribute.value
+        val allowed =
+            name in SvgAttributes ||
+                name in SvgCommonAttributes ||
+                ((name.startsWith("aria-") || name.startsWith("data-")) && isSafeName(name))
+        val keep =
+            when {
+                !allowed || name.startsWith("on") -> false
+                name == "xmlns" -> value == "http://www.w3.org/2000/svg"
+                name == "xmlns:xlink" -> value == "http://www.w3.org/1999/xlink"
+                name == "style" -> {
+                    value = cleanStyle(value, svg = true)
+                    value.isNotEmpty()
+                }
+                name == "href" || name == "xlink:href" ->
+                    if (tag == "image") isSafeSvgEmbeddedImage(value)
+                    else value.matches(SvgFragment)
+                name in SvgAnimationValueAttributes && isSvgAnimationElement(tag) -> {
+                    val safe = isSafeSvgAnimationValue(name, value)
+                    if (safe && name == "attributename") value = canonicalAttribute(value)
+                    safe
+                }
+                name in SvgReferenceAttributes ->
+                    isSafePresentationValue(value) && isLocalSvgReference(value)
+                else -> isSafePresentationValue(value) && !SvgCssUrl.containsMatchIn(value)
+            }
+        element.removeAttr(attribute.key)
+        if (keep) element.attr(canonicalAttribute(name), value)
+    }
+}
+
+internal fun isAllowedSvgTag(tag: String): Boolean = tag in SvgElementTags
+
+internal fun isAllowedSvgSelector(selector: String): Boolean =
+    selector.isNotBlank() &&
+        selector.length <= 512 &&
+        selector.matches(SvgSelector) &&
+        !UnsafePresentationSyntax.containsMatchIn(selector) &&
+        !SvgCssUrl.containsMatchIn(selector)
+
+private val SvgCommonAttributes =
+    setOf(
+        "id",
+        "class",
+        "style",
+        "width",
+        "height",
+        "xmlns",
+        "xmlns:xlink",
+        "href",
+        "xlink:href",
+        "role",
+        "tabindex",
+        "lang",
+    )
+private val SvgFragment = Regex("#[-A-Za-z0-9_.:]+")
+private val SvgEmbeddedImage =
+    Regex(
+        "^data:image/(?:svg\\+xml|png|jpe?g|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$",
+        RegexOption.IGNORE_CASE,
+    )
+private const val MaxEmbeddedSvgImageLength = 1_000_000
+
+/** 徽标常把 logo 以 data URI 嵌进 `<image>`；只放行可内联解码的位图/嵌套 SVG。 */
+private fun isSafeSvgEmbeddedImage(value: String): Boolean {
+    if (value.length > MaxEmbeddedSvgImageLength) return false
+    val payload = SvgEmbeddedImage.matchEntire(value.trim())?.groupValues?.get(1) ?: return false
+    return payload.length % 4 == 0
+}
+
+private val SvgElementTags =
+    setOf(
+        "svg",
+        "g",
+        "path",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon",
+        "text",
+        "tspan",
+        "textpath",
+        "defs",
+        "lineargradient",
+        "radialgradient",
+        "stop",
+        "use",
+        "image",
+        "symbol",
+        "clippath",
+        "mask",
+        "pattern",
+        "title",
+        "desc",
+        "style",
+        "animate",
+        "animatecolor",
+        "animatetransform",
+        "animatemotion",
+        "set",
+        "mpath",
+        "marker",
+        "switch",
+        "view",
+        "filter",
+        "feblend",
+        "fecolormatrix",
+        "fecomponenttransfer",
+        "fecomposite",
+        "feconvolvematrix",
+        "fediffuselighting",
+        "fedisplacementmap",
+        "fedistantlight",
+        "fedropshadow",
+        "feflood",
+        "fefunca",
+        "fefuncb",
+        "fefuncg",
+        "fefuncr",
+        "fegaussianblur",
+        "femerge",
+        "femergenode",
+        "femorphology",
+        "feoffset",
+        "fepointlight",
+        "fespecularlighting",
+        "fespotlight",
+        "fetile",
+        "feturbulence",
+    )
+private val CssCustomPropertyName = Regex("--[a-z0-9_-]+")
+private val SvgExtendedStyleProperties =
+    setOf(
+        "transform",
+        "transform-origin",
+        "transform-box",
+        "scale",
+        "translate",
+        "rotate",
+        "will-change",
+        "transition",
+        "transition-property",
+        "transition-duration",
+        "transition-timing-function",
+        "transition-delay",
+        "clip-path",
+        "clip-rule",
+        "mask",
+        "filter",
+        "mix-blend-mode",
+        "isolation",
+        "vector-effect",
+        "shape-rendering",
+        "text-rendering",
+        "paint-order",
+        "alignment-baseline",
+        "baseline-shift",
+        "stroke-miterlimit",
+        "background",
+        "background-image",
+        "background-size",
+        "background-position",
+        "background-repeat",
+        "background-clip",
+        "-webkit-background-clip",
+        "-webkit-text-fill-color",
+        "box-shadow",
+        "text-shadow",
+        "box-sizing",
+        "overflow",
+        "overflow-x",
+        "overflow-y",
+        "position",
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "inset",
+        "z-index",
+        "flex",
+        "flex-direction",
+        "flex-wrap",
+        "flex-grow",
+        "flex-shrink",
+        "flex-basis",
+        "justify-content",
+        "align-items",
+        "align-content",
+        "align-self",
+        "gap",
+        "row-gap",
+        "column-gap",
+        "grid-template-columns",
+        "grid-template-rows",
+        "place-items",
+        "user-select",
+        "pointer-events",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
+        "outline",
+        "text-overflow",
+    )
+private val SvgAnimationProperties =
+    setOf(
+        "animation",
+        "animation-name",
+        "animation-duration",
+        "animation-delay",
+        "animation-timing-function",
+        "animation-iteration-count",
+        "animation-direction",
+        "animation-fill-mode",
+        "animation-play-state",
+    )
+
+/** SVG stylesheets keep only local presentation rules and browser animation constructs. */
+private fun cleanSvgCss(raw: String): String = sanitizeSvgStylesheet(raw)
+
+/** 动画只能驱动几何与绘制属性，不能改 href 等跳转目标。 */
+private fun isSvgAnimationElement(tag: String): Boolean = tag.startsWith("animate") || tag == "set"
+
+private fun isSafeSvgAnimationValue(name: String, value: String): Boolean {
+    if (value.isEmpty() || value.length > 4096) return false
+    if (name == "attributename") return value.lowercase() in SvgAnimatableAttributes
+    if (name == "attributetype")
+        return value.equals("XML", ignoreCase = true) || value.equals("CSS", ignoreCase = true)
+    return isSafePresentationValue(value) &&
+        !SvgCssUrl.containsMatchIn(value) &&
+        value.none { it in "&\"'" }
+}
+
 private fun isLocalSvgReference(value: String): Boolean {
-    if (!value.contains("url", ignoreCase = true)) return true
-    val normalized = value.trim()
-    if (!normalized.startsWith("url(", true) || !normalized.endsWith(')')) return false
-    val reference = normalized.substring(4, normalized.length - 1).trim().trim('\'', '"')
-    return reference.startsWith('#') && reference.length > 1 && reference.none { it.isWhitespace() }
+    if (!SvgCssUrl.containsMatchIn(value)) return true
+    return Regex("url\\(\\s*(['\"]?)#[-A-Za-z0-9_.:]+\\1\\s*\\)", RegexOption.IGNORE_CASE)
+        .matches(value.trim())
 }
 
 private fun canonicalTag(element: Element): String =
@@ -546,11 +835,88 @@ private val RemovedTags =
         "applet",
         "noscript",
         "foreignobject",
-        "animate",
-        "animatetransform",
-        "animatemotion",
-        "set",
     )
+
+private val SvgAnimationValueAttributes =
+    setOf(
+        "attributename",
+        "attributetype",
+        "values",
+        "from",
+        "to",
+        "by",
+        "begin",
+        "end",
+        "dur",
+        "keytimes",
+        "keysplines",
+        "repeatcount",
+        "repeatdur",
+    )
+
+private val SvgAnimatableAttributes =
+    setOf(
+        "d",
+        "transform",
+        "gradienttransform",
+        "patterntransform",
+        "opacity",
+        "fill",
+        "fill-opacity",
+        "stroke",
+        "stroke-opacity",
+        "stroke-width",
+        "stroke-dashoffset",
+        "stroke-dasharray",
+        "points",
+        "x",
+        "y",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "cx",
+        "cy",
+        "r",
+        "rx",
+        "ry",
+        "width",
+        "height",
+        "offset",
+        "dx",
+        "dy",
+        "rotate",
+        "startoffset",
+        "font-size",
+        "letter-spacing",
+        "stop-color",
+        "stop-opacity",
+        "viewbox",
+        "textlength",
+        "lengthadjust",
+        "color",
+        "background",
+        "background-color",
+        "background-position",
+        "visibility",
+        "transform-origin",
+        "scale",
+        "translate",
+        "rotate",
+        "clip-path",
+        "filter",
+        "box-shadow",
+        "text-shadow",
+        "border-color",
+        "top",
+        "left",
+        "right",
+        "bottom",
+        "margin",
+        "padding",
+    )
+
+private val SvgSelector = Regex("[A-Za-z0-9_#.,*\\-\\s>+~:()\\[\\]=\"'^$|]+")
 
 private val TaskClasses =
     setOf("task-list-item-checkbox", "tlb-checkbox", "tlb-issue-reference-number")
@@ -632,6 +998,8 @@ private val AllowedStyleProperties =
         "display",
         "visibility",
         "float",
+        "font",
+        "word-spacing",
         "font-family",
         "letter-spacing",
         "word-break",
@@ -654,6 +1022,21 @@ private val AllowedStyleProperties =
         "border-radius",
         "fill",
         "stroke",
+        "fill-opacity",
+        "fill-rule",
+        "stroke-opacity",
+        "stroke-width",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "stop-color",
+        "stop-opacity",
+        "opacity",
+        "text-anchor",
+        "dominant-baseline",
+        "font-variant",
+        "text-transform",
     )
 
 private val SvgAttributeNames =
@@ -666,6 +1049,9 @@ private val SvgAttributeNames =
             "patternContentUnits",
             "patternTransform",
             "clipPathUnits",
+            "maskUnits",
+            "maskContentUnits",
+            "spreadMethod",
             "markerWidth",
             "markerHeight",
             "markerUnits",
@@ -675,6 +1061,13 @@ private val SvgAttributeNames =
             "lengthAdjust",
             "startOffset",
             "pathLength",
+            "attributeName",
+            "attributeType",
+            "calcMode",
+            "keyTimes",
+            "keySplines",
+            "repeatCount",
+            "repeatDur",
             "filterUnits",
             "primitiveUnits",
             "stdDeviation",
@@ -685,6 +1078,29 @@ private val SvgAttributeNames =
             "keyPoints",
             "keySplines",
             "keyTimes",
+            "targetX",
+            "targetY",
+            "edgeMode",
+            "preserveAlpha",
+            "surfaceScale",
+            "diffuseConstant",
+            "specularConstant",
+            "specularExponent",
+            "limitingConeAngle",
+            "pointsAtX",
+            "pointsAtY",
+            "pointsAtZ",
+            "xChannelSelector",
+            "yChannelSelector",
+            "stitchTiles",
+            "tableValues",
+            "systemLanguage",
+            "requiredExtensions",
+            "requiredFeatures",
+            "viewTarget",
+            "zoomAndPan",
+            "preserveAspectRatio",
+            "imageRendering",
         )
         .associateBy(String::lowercase)
 
@@ -717,8 +1133,22 @@ private val SvgAttributes =
             "ry",
             "points",
             "transform",
+            "transform-origin",
+            "transform-box",
+            "color",
+            "visibility",
+            "alignment-baseline",
+            "baseline-shift",
+            "shape-rendering",
+            "text-rendering",
+            "paint-order",
+            "mix-blend-mode",
+            "isolation",
             "clip-path",
             "clip-rule",
+            "fx",
+            "fy",
+            "fr",
             "mask",
             "offset",
             "stop-color",
@@ -730,17 +1160,120 @@ private val SvgAttributes =
             "dominant-baseline",
             "font-family",
             "font-size",
+            "font-style",
             "font-weight",
+            "font-variant",
+            "letter-spacing",
+            "word-spacing",
+            "text-decoration",
+            "xml:space",
+            "dx",
+            "dy",
+            "rotate",
+            "dur",
+            "begin",
+            "end",
+            "values",
+            "from",
+            "to",
+            "by",
+            "restart",
+            "additive",
+            "accumulate",
+            "min",
+            "max",
+            "type",
+            "path",
+            "media",
+            "target",
             "version",
             "focusable",
             "display",
             "overflow",
+            "filter",
+            "marker-start",
+            "marker-mid",
+            "marker-end",
+            "in",
+            "in2",
+            "result",
+            "mode",
+            "operator",
+            "k1",
+            "k2",
+            "k3",
+            "k4",
+            "order",
+            "divisor",
+            "bias",
+            "azimuth",
+            "elevation",
+            "scale",
+            "seed",
+            "flood-color",
+            "flood-opacity",
+            "lighting-color",
+            "color-interpolation",
+            "color-interpolation-filters",
+            "amplitude",
+            "exponent",
+            "intercept",
+            "slope",
+            "radius",
+            "z",
         )
 
-private val SvgReferenceAttributes = setOf("fill", "stroke", "clip-path", "mask")
+private val SvgReferenceAttributes =
+    setOf(
+        "fill",
+        "stroke",
+        "clip-path",
+        "mask",
+        "filter",
+        "marker-start",
+        "marker-mid",
+        "marker-end",
+    )
 
 private val SvgTags =
-    listOf("linearGradient", "radialGradient", "clipPath", "textPath")
+    listOf(
+            "linearGradient",
+            "radialGradient",
+            "clipPath",
+            "textPath",
+            "animate",
+            "animateColor",
+            "animateTransform",
+            "animateMotion",
+            "set",
+            "foreignObject",
+            "marker",
+            "mpath",
+            "feBlend",
+            "feColorMatrix",
+            "feComponentTransfer",
+            "feComposite",
+            "feConvolveMatrix",
+            "feDiffuseLighting",
+            "feDisplacementMap",
+            "feDistantLight",
+            "feDropShadow",
+            "feFlood",
+            "feFuncA",
+            "feFuncB",
+            "feFuncG",
+            "feFuncR",
+            "feGaussianBlur",
+            "feMerge",
+            "feMergeNode",
+            "feMorphology",
+            "feOffset",
+            "fePointLight",
+            "feSpecularLighting",
+            "feSpotLight",
+            "feTile",
+            "feTurbulence",
+        )
         .associateBy(String::lowercase)
 
 private val KnownTags =

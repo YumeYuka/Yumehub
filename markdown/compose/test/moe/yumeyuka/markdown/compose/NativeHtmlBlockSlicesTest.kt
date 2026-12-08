@@ -1,0 +1,55 @@
+package moe.yumeyuka.markdown.compose
+
+import androidx.compose.ui.text.style.TextAlign
+import moe.yumeyuka.markdown.core.GithubHtmlParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NativeHtmlBlockSlicesTest {
+    @Test
+    fun unwrapsReadmeFlowContainersAndResolvesAnchorsAcrossSlices() {
+        val html =
+            """
+            <div id="readme" class="md">
+              <article class="markdown-body">
+                <div align="center">
+                  <h1 id="title">Yumehub</h1>
+                  <p>Intro paragraph</p>
+                </div>
+                <div class="highlight"><pre><code>val x = 1</code></pre></div>
+                <table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
+                <div class="markdown-alert markdown-alert-note"><p>Alert body</p></div>
+              </article>
+            </div>
+            """
+                .trimIndent()
+        val document = GithubHtmlParser.parse(html)
+        val slices = nativeHtmlBlockSlices(document, dark = false)
+        assertEquals(5, slices.size)
+        assertEquals(TextAlign.Center, slices[0].ancestorAlign)
+        assertEquals(TextAlign.Center, slices[1].ancestorAlign)
+        assertFalse(slices.any { it.floatGroup })
+        assertEquals(0, resolveNativeHtmlAnchorSliceIndex(document, slices, "#readme"))
+        assertEquals(0, resolveNativeHtmlAnchorSliceIndex(document, slices, "#title"))
+    }
+
+    @Test
+    fun keepsFloatContextTogetherInSingleSlice() {
+        val html =
+            """
+            <article class="markdown-body">
+              <p><img src="https://example.com/a.png" align="right" width="120"/>Wrapped text</p>
+              <p>Following paragraph</p>
+            </article>
+            """
+                .trimIndent()
+        val document = GithubHtmlParser.parse(html)
+        val slices = nativeHtmlBlockSlices(document, dark = false)
+        assertEquals(1, slices.size)
+        assertTrue(slices.single().floatGroup)
+        assertNotNull(slices.single().key)
+    }
+}

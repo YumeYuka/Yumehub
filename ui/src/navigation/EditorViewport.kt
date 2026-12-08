@@ -42,7 +42,7 @@ val LocalEditorContentInsets = compositionLocalOf<PaddingValues> { PaddingValues
 /** 固定错误提示使用顶栏下沿，不使用正文为模糊尾部预留的额外距离。 */
 val LocalEditorHeaderHeight = compositionLocalOf { 0.dp }
 
-/** 录制不透明背景和原生正文；加载交接时不换录制节点，WebView 和玻璃控件留在层外。 */
+/** 录制不透明背景和原生正文；加载交接时不换录制节点，预览正文和玻璃控件留在层外。 */
 val LocalEditorBackdropSource = compositionLocalOf<Modifier> { Modifier }
 
 /** 正文占满视口，顶栏叠在独立采样层之上；底部系统栏和键盘 inset 仅在此消费。 */
@@ -102,8 +102,7 @@ internal fun EditorViewport(
                     Modifier.onSizeChanged { barState.heightOffset = barState.heightOffsetLimit },
                 navigation = {
                     val sharedHeader =
-                        LocalHeaderMotion.current != null &&
-                            LocalHeaderEntryKey.current != null
+                        LocalHeaderMotion.current != null && LocalHeaderEntryKey.current != null
                     if (!sharedHeader) {
                         Box(
                             Modifier.onSizeChanged {
@@ -116,8 +115,7 @@ internal fun EditorViewport(
                 },
                 actions = {
                     val sharedHeader =
-                        LocalHeaderMotion.current != null &&
-                            LocalHeaderEntryKey.current != null
+                        LocalHeaderMotion.current != null && LocalHeaderEntryKey.current != null
                     if (!sharedHeader) {
                         Row(
                             Modifier.onSizeChanged {

@@ -21,14 +21,15 @@ import androidx.lifecycle.compose.rememberLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import moe.yumeyuka.yumehub.feature.profile.ProfileRoute
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.AppPageState
+import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
 import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
 import moe.yumeyuka.yumehub.ui.navigation.LocalHeaderEntryKey
 import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackdrop
-import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
 import moe.yumeyuka.yumehub.ui.navigation.LocalSkeletonEntrance
 import moe.yumeyuka.yumehub.ui.navigation.floatingBottomInset
 import moe.yumeyuka.yumehub.ui.navigation.recordSkeletonEntrance
@@ -50,6 +51,8 @@ internal fun MainScreen(navigator: AppNavigator) {
     val child = LocalRouteChild.current
     val topTabs = args.topTabs
     val currentTab = component.mainTab
+    val navBackdrop =
+        rememberSharedGlassBackdrop(args.glassBase, args.pageBackdrops.getValue(currentTab))
     // 绑定引用每次重组都是新对象，记住它才能让底栏跳过。
     val selectTab = remember(component) { component::selectTab }
 
@@ -104,24 +107,26 @@ internal fun MainScreen(navigator: AppNavigator) {
             MainTabPage(tab = mainNavigationTabs[index], navigator = navigator)
         }
         if (!topTabs) {
-            MainBottomBar(
-                selectedTab = currentTab,
-                onSelected = selectTab,
-                backdrop = args.bottomBarBackdrop,
-                bottomInset = floatingBottomInset(args.navigationInset),
-                onOpenProfile = {
-                    if (child.isTop && !component.state.locked) navigator.push(ProfileRoute)
-                },
-                accounts = args.accounts,
-                compactProgress =
-                    if (args.keepBottomBarExpanded) expandedProgress
-                    else navigationScrollState.compactProgress,
-                scrollHintProgress =
-                    if (args.keepBottomBarExpanded) expandedProgress
-                    else navigationScrollState.scrollHintProgress,
-                onExpand = navigationScrollState::expand,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            CompositionLocalProvider(LocalBlurBackdrop provides navBackdrop) {
+                MainBottomBar(
+                    selectedTab = currentTab,
+                    onSelected = selectTab,
+                    backdrop = navBackdrop,
+                    bottomInset = floatingBottomInset(args.navigationInset),
+                    onOpenProfile = {
+                        if (child.isTop && !component.state.locked) navigator.push(ProfileRoute)
+                    },
+                    accounts = args.accounts,
+                    compactProgress =
+                        if (args.keepBottomBarExpanded) expandedProgress
+                        else navigationScrollState.compactProgress,
+                    scrollHintProgress =
+                        if (args.keepBottomBarExpanded) expandedProgress
+                        else navigationScrollState.scrollHintProgress,
+                    onExpand = navigationScrollState::expand,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 }

@@ -28,6 +28,7 @@ internal data class NativeMarkdownStyleState(val styles: HtmlStyles?, val failed
 internal fun rememberNativeMarkdownStyles(
     transparentBackground: Boolean = false,
     retryKey: Any? = null,
+    compactBodyTypography: Boolean = false,
 ): NativeMarkdownStyleState {
     val assets = LocalContext.current.applicationContext.assets
     val colors = GlasmioTheme.colors
@@ -122,12 +123,10 @@ internal fun rememberNativeMarkdownStyles(
                         bodyFontFamily =
                             GlasmioTheme.typography.bodyLarge.fontFamily ?: FontFamily.Default,
                         codeFontFamily = FontFamily.Monospace,
-                        bodyFontSize = 16.sp,
+                        bodyFontSize = if (compactBodyTypography) 14.sp else 16.sp,
                     ),
                 strings =
                     HtmlStrings(
-                        copyCode = strings.Markdown.CopyCode,
-                        copiedCode = strings.Markdown.CopiedCode,
                         applySuggestion = strings.Markdown.ApplySuggestion,
                         applyingSuggestion = strings.Markdown.ApplyingSuggestion,
                         detailsExpand = strings.Markdown.DetailsExpand,
@@ -170,7 +169,7 @@ private object NativeMarkdownStyleAssets {
                 return@synchronized it
             }
             fun read(name: String) =
-                assets.openMarkdownAsset(name).bufferedReader().use { it.readText() }
+                assets.openMarkdownStyleAsset(name).bufferedReader().use { it.readText() }
             val css =
                 withoutReferenceComments(read(if (dark) "colors_dark.css" else "colors_light.css"))
             val variables =

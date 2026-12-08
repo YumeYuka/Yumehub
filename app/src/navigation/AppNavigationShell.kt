@@ -24,11 +24,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
-import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
@@ -101,8 +102,8 @@ internal fun AppNavigationShell(
         navigationComponent.updatePredictiveBackPercent(predictiveBackPercent)
     }
 
-    // MeiloX wiring: page content is recorded into its own layer and shared with the host's
-    // background backdrop; the bar is a sibling so it never samples itself.
+    // MeiloX wiring: page content is recorded into its own layer; the bar samples only the
+    // visible tab's layer over a static material, so hidden tabs never bleed into it.
     val home = rememberLayerBackdrop()
     val notifications = rememberLayerBackdrop()
     val explore = rememberLayerBackdrop()
@@ -114,10 +115,7 @@ internal fun AppNavigationShell(
                 MainTab.Explore to explore,
             )
         }
-    var bottomBarBackdrop = LocalGlassBackdrop.current
-    for (source in pageBackdrops.values) {
-        bottomBarBackdrop = rememberSharedGlassBackdrop(bottomBarBackdrop, source)
-    }
+    val glassBase = rememberCanvasBackdrop(LocalGlassColors.current.groupedBackground)
     val adaptiveNavigation = rememberGlasmioAdaptiveNavigationState()
     val navigationLayout = glasmioNavigationLayout()
     val topTabs = navigationLayout == GlasmioNavigationLayout.TopTabs
@@ -139,7 +137,7 @@ internal fun AppNavigationShell(
             onSwitchAccount,
             keepBottomBarExpanded,
             pageBackdrops,
-            bottomBarBackdrop,
+            glassBase,
         ) {
             NavigationShellArgs(
                 component = navigationComponent,
@@ -152,7 +150,7 @@ internal fun AppNavigationShell(
                 onSwitchAccount = onSwitchAccount,
                 keepBottomBarExpanded = keepBottomBarExpanded,
                 pageBackdrops = pageBackdrops,
-                bottomBarBackdrop = bottomBarBackdrop,
+                glassBase = glassBase,
                 onSignOut = signOut,
             )
         }
@@ -167,7 +165,8 @@ internal fun AppNavigationShell(
         sidebar = {},
     ) {
         CompositionLocalProvider(
-            LocalBlurBackdrop provides bottomBarBackdrop,
+            LocalGlassBackdrop provides glassBase,
+            LocalBlurBackdrop provides glassBase,
             LocalNavigationShellArgs provides shellArgs,
         ) {
             AppNavContainer(

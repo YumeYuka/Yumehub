@@ -12,6 +12,17 @@ data class HtmlParseOptions(
     val viewerLogin: String? = null,
 )
 
+/** A validated SVG source shared by static and browser renderers. */
+data class SvgViewBox(val x: Float, val y: Float, val width: Float, val height: Float)
+
+data class SanitizedSvgDocument(
+    val markup: String,
+    val width: Float?,
+    val height: Float?,
+    val viewBox: SvgViewBox?,
+    val requiresBrowser: Boolean,
+)
+
 /** 解析器创建的集合均为不可变快照，不保留第三方 DOM。 */
 @ConsistentCopyVisibility
 data class HtmlDocument

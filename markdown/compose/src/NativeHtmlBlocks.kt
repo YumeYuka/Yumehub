@@ -14,12 +14,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +77,7 @@ internal fun NativeHtmlChildren(
     }
 }
 
-private fun htmlFlowGroups(nodes: List<HtmlNode>): List<List<HtmlNode>> = buildList {
+internal fun htmlFlowGroups(nodes: List<HtmlNode>): List<List<HtmlNode>> = buildList {
     val inline = mutableListOf<HtmlNode>()
     fun flush() {
         if (inline.any { it !is HtmlText || it.text.any { char -> !char.isWhitespace() } }) {
@@ -111,6 +111,7 @@ private val BlockTags =
         "article",
         "aside",
         "blockquote",
+        "center",
         "div",
         "dl",
         "dt",
@@ -157,6 +158,8 @@ internal fun HtmlElement.nativeMargins(context: NativeHtmlRenderContext): Pair<D
                 ?.nativeMargins(context) ?: (0.dp to 0.dp)
         tag == "markdown-accessibility-table" -> 0.dp to spacing.blockGap
         hasClass("tlb-header-title") -> 0.dp to 0.dp
+        hasClass("markdown-alert-title") -> 0.dp to 4.dp
+        tag in setOf("ul", "ol") && context.listDepth > 0 -> 0.dp to 0.dp
         hasClass("my-2") -> 8.dp to (if (hasClass("mb-0")) 0.dp else 8.dp)
         hasClass("mb-0") -> 0.dp to 0.dp
         tag.length == 2 && tag[0] == 'h' && tag[1] in '1'..'6' ->
@@ -281,6 +284,7 @@ internal fun NativeHtmlBlock(element: HtmlElement, context: NativeHtmlRenderCont
                 if (title)
                     aligned.textStyle.copy(
                         fontWeight = FontWeight.Medium,
+                        lineHeight = aligned.textStyle.fontSize * 1f,
                         color = aligned.style.alertColor(aligned.alertKind ?: "note"),
                     )
                 else aligned.textStyle
@@ -301,10 +305,14 @@ internal fun NativeHtmlBlock(element: HtmlElement, context: NativeHtmlRenderCont
                 style = aligned.style,
                 bodyTextStyle = aligned.textStyle,
                 modifier = modifier,
+                scrollState =
+                    remember(aligned.layoutCache, element.key) {
+                        aligned.layoutCache.scrollState("table:${element.key}")
+                    },
                 renderCell = { cell, textStyle, cellModifier ->
                     NativeHtmlChildren(
                         cell.children,
-                        aligned.copy(textStyle = textStyle),
+                        aligned.copy(textStyle = textStyle, allowSubcompose = false),
                         cellModifier,
                     )
                 },
@@ -404,7 +412,9 @@ private fun NativeHtmlContainerElement(
                                         child.cssProperty("flex")?.startsWith('1') == true)
                             val childModifier =
                                 if (flex) Modifier.weight(1f) else Modifier.width(IntrinsicSize.Max)
-                            NativeHtmlChildren(listOf(child), context, childModifier)
+                            val childContext =
+                                if (flex) context else context.copy(allowSubcompose = false)
+                            NativeHtmlChildren(listOf(child), childContext, childModifier)
                         }
                     }
                 }
@@ -488,6 +498,7 @@ private fun NativeHtmlList(
             context.style.spacing.listItemGapEm,
         )
     val classes = element.classes()
+    val markerGap = context.cssTypography.emSpacing(context.textStyle.fontSize, 0.4f)
     val noMarker =
         classes.any { it in setOf("no-list", "list-style-none", "tlb-ol") } ||
             element.cssProperty("list-style-type") == "none"
@@ -507,17 +518,20 @@ private fun NativeHtmlList(
                 if (resetIndent && !hideMarker) nativeListIndent(element, context) else indent
             val marker = nativeListMarker(element, number, context.listDepth)
             val identity = item.attr("data-fixture-id") ?: item.attr("id") ?: item.key
+            val cappedIndent =
+                if (context.listDepth >= MaxNestedListIndentDepth) 0.dp else itemIndent
             val nestedMargin =
                 if (
-                    context.listDepth > 0 &&
+                    context.listDepth in 1 until MaxNestedListIndentDepth &&
                         !item.hasClass("tlb-li") &&
                         !item.hasClass("task-list-item")
                 )
                     context.style.spacing.nestedListItemMargin
                 else 0.dp
+            val startIndent = cappedIndent + nestedMargin
             key(item.key) {
-                Box(Modifier.fillMaxWidth().padding(start = itemIndent + nestedMargin)) {
-                    // CSS marker 位于 li 内容盒之外，不参与正文宽度或选区。
+                Box(Modifier.fillMaxWidth().padding(start = startIndent)) {
+                    // CSS marker 位于 li 内容盒之外，不参与正文宽度或选区；超出缩进的宽序号自动保留左侧空间。
                     androidx.compose.ui.layout.Layout(
                         modifier = nativeHtmlNodeModifier(item, context).fillMaxWidth(),
                         content = {
@@ -537,13 +551,44 @@ private fun NativeHtmlList(
                             )
                         },
                     ) { measurables, constraints ->
-                        val body = measurables.last().measure(constraints.copy(minHeight = 0))
                         val markerPlaceable =
                             if (hideMarker) null
                             else measurables.first().measure(androidx.compose.ui.unit.Constraints())
-                        layout(body.width, maxOf(body.height, markerPlaceable?.height ?: 0)) {
-                            body.placeRelative(0, 0)
-                            markerPlaceable?.placeRelative(-markerPlaceable.width, 0)
+                        val markerGapPx = markerGap.roundToPx()
+                        val startIndentPx = startIndent.roundToPx()
+                        val markerNeeded =
+                            if (markerPlaceable == null) 0 else markerPlaceable.width + markerGapPx
+                        val extraOffset =
+                            (markerNeeded - startIndentPx).coerceIn(
+                                0,
+                                (constraints.maxWidth / 2).coerceAtLeast(0),
+                            )
+                        val bodyMaxWidth =
+                            if (
+                                constraints.maxWidth ==
+                                    androidx.compose.ui.unit.Constraints.Infinity
+                            )
+                                constraints.maxWidth
+                            else (constraints.maxWidth - extraOffset).coerceAtLeast(1)
+                        val body =
+                            measurables
+                                .last()
+                                .measure(
+                                    constraints.copy(
+                                        minWidth = constraints.minWidth.coerceAtMost(bodyMaxWidth),
+                                        maxWidth = bodyMaxWidth,
+                                        minHeight = 0,
+                                    ),
+                                )
+                        layout(
+                            extraOffset + body.width,
+                            maxOf(body.height, markerPlaceable?.height ?: 0),
+                        ) {
+                            body.placeRelative(extraOffset, 0)
+                            markerPlaceable?.placeRelative(
+                                extraOffset - markerPlaceable.width - markerGapPx,
+                                0,
+                            )
                         }
                     }
                 }
@@ -668,7 +713,7 @@ private fun NativeHtmlDetails(
         ) {
             val slot = context.slots.icon
             if (slot != null) {
-                val size = with(LocalDensity.current) { context.textStyle.fontSize.toDp() }
+                val size = context.cssTypography.emSpacing(context.textStyle.fontSize, 1f)
                 slot(
                     NativeHtmlIconRequest(
                         name = if (expanded) "disclosure-expanded" else "disclosure-collapsed",
@@ -676,7 +721,7 @@ private fun NativeHtmlDetails(
                         tint = context.style.palette.textPrimary,
                         size = size,
                     ),
-                    Modifier.size(size),
+                    Modifier.padding(end = 4.dp).size(size),
                 )
             }
             if (summary != null) NativeHtmlText(summary.children, context, Modifier.weight(1f))
@@ -704,20 +749,29 @@ private fun NativeHtmlCode(
     modifier: Modifier,
     source: String? = null,
 ) {
-    val shape = RoundedCornerShape(context.style.spacing.codeRadius)
+    val spacing = context.style.spacing
+    val shape = RoundedCornerShape(spacing.codeRadius)
     val children =
         if (source != null) listOf(HtmlText("${element.key}.src", source)) else element.children
-    NativeHtmlText(
-        children,
-        context.copy(textStyle = context.cssTypography.codeStyle(), inCode = true),
+    val codeContext = context.copy(textStyle = context.cssTypography.codeStyle(), inCode = true)
+    val scrollState =
+        remember(context.layoutCache, element.key) {
+            context.layoutCache.scrollState("code:${element.key}")
+        }
+    Box(
         modifier
             .fillMaxWidth()
             .clip(shape)
             .background(context.style.palette.codeBackground)
-            .horizontalScroll(rememberScrollState())
-            .padding(context.style.spacing.codePadding),
-        preserveWhitespace = true,
-    )
+            .horizontalScroll(scrollState),
+    ) {
+        NativeHtmlText(
+            children,
+            codeContext,
+            Modifier.padding(spacing.codePadding),
+            preserveWhitespace = true,
+        )
+    }
 }
 
 @Composable
@@ -742,10 +796,12 @@ private fun NativeHtmlSuggestion(
             }
             .coerceAtLeast(spacing.suggestionNumberMinWidth)
     Column(modifier.fillMaxWidth().border(spacing.borderWidth, colors.border, shape).clip(shape)) {
+        val scrollState =
+            remember(context.layoutCache, element.key) {
+                context.layoutCache.scrollState("suggestion:${element.key}")
+            }
         Column(
-            Modifier.fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .width(IntrinsicSize.Max),
+            Modifier.fillMaxWidth().horizontalScroll(scrollState).width(IntrinsicSize.Max),
         ) {
             suggestion.lines.forEachIndexed { index, line ->
                 val addition = line.change == HtmlLineChange.ADDITION
@@ -857,3 +913,5 @@ internal fun NativeHtmlAction(
             style = context.textStyle.copy(color = context.style.palette.link),
         )
 }
+
+private const val MaxNestedListIndentDepth = 5

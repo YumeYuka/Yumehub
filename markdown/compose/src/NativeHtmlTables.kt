@@ -1,5 +1,6 @@
 package moe.yumeyuka.markdown.compose
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -39,6 +41,7 @@ internal fun NativeHtmlTable(
     style: HtmlStyles,
     bodyTextStyle: TextStyle = style.bodyStyle(),
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     elementModifier: @Composable (HtmlElement) -> Modifier = { Modifier.testTag(tableNodeTag(it)) },
     onIssue: (String) -> Unit = {},
     renderCell: @Composable (HtmlElement, TextStyle, Modifier) -> Unit,
@@ -65,7 +68,6 @@ internal fun NativeHtmlTable(
             val viewportWidth =
                 constraints.maxWidth.takeUnless { it == Constraints.Infinity }
                     ?: constraints.minWidth
-            val scrollState = rememberScrollState()
             Layout(
                 modifier =
                     Modifier.horizontalScroll(scrollState)
@@ -184,7 +186,11 @@ internal fun NativeHtmlTable(
                     val requested = tableRequestedWidth(column, viewportWidth, density)
                     maxWidths[index] = requested
                 }
-                val fallbackWidth = max(1, viewportWidth / max(1, grid.columnCount))
+                val fallbackWidth =
+                    max(
+                        max(1, viewportWidth / max(1, grid.columnCount)),
+                        120.dp.roundToPx(),
+                    )
                 fun intrinsic(index: Int, minimum: Boolean): Int {
                     val measurable = measurables[index]
                     return try {
@@ -260,6 +266,9 @@ internal fun NativeHtmlTable(
                         tableEdges(grid.cells, columnOffsets, rowOffsets),
                     )
                 layout(width, height) {
+                    rowPlaceables.forEachIndexed { index, placeable ->
+                        placeable.placeRelative(0, rowOffsets[index])
+                    }
                     placeables.forEachIndexed { index, placeable ->
                         val cell = grid.cells[index]
                         val availableHeight =
@@ -276,9 +285,6 @@ internal fun NativeHtmlTable(
                             columnOffsets[cell.column],
                             rowOffsets[cell.row] + dy,
                         )
-                    }
-                    rowPlaceables.forEachIndexed { index, placeable ->
-                        placeable.placeRelative(0, rowOffsets[index])
                     }
                 }
             }
@@ -392,7 +398,11 @@ private fun htmlTableGrid(table: HtmlElement): HtmlTableGrid {
 private fun tableColumnWidths(minimum: IntArray, preferred: IntArray, viewport: Int): IntArray {
     val minTotal = minimum.sumOf(Int::toLong)
     val preferredTotal = preferred.sumOf(Int::toLong)
-    val target = max(viewport.toLong(), minTotal).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    // 与 GitHub 的 width:max-content 一致:内容比视口宽时整表溢出并横向滚动,不压缩换行。
+    val target =
+        maxOf(viewport.toLong(), minTotal, preferredTotal)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
     val result = minimum.copyOf()
     val extra = target.toLong() - minTotal
     if (extra <= 0) return result
