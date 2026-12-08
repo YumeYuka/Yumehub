@@ -16,7 +16,7 @@ internal class MarkdownCardRetention {
 
     fun visit(owner: Any, item: PinnableContainer) {
         recent[owner] = recent.remove(owner) ?: item.pin()
-        if (recent.size > 4) remove(recent.keys.first())
+        if (recent.size > 8) remove(recent.keys.first())
     }
 
     fun remove(owner: Any) {

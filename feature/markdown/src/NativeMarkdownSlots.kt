@@ -67,6 +67,7 @@ import org.koin.compose.koinInject
 private object NativeMarkdownImageMetaCache {
     private val sources = LruCache<String, NativeMarkdownImageSource>(128)
     private val bitmapSizes = LruCache<String, IntSize>(256)
+    private val displaySizes = LruCache<String, IntSize>(256)
 
     fun getSource(key: String): NativeMarkdownImageSource? = sources.get(key)
 
@@ -82,6 +83,12 @@ private object NativeMarkdownImageMetaCache {
 
     fun putBitmapSize(key: String, size: IntSize) {
         if (size.width > 0 && size.height > 0) bitmapSizes.put(key, size)
+    }
+
+    fun getDisplaySize(key: String): IntSize? = displaySizes.get(key)
+
+    fun putDisplaySize(key: String, size: IntSize) {
+        if (size.width > 0 && size.height > 0) displaySizes.put(key, size)
     }
 }
 
@@ -316,9 +323,18 @@ private fun NativeMarkdownImageContent(
     var currentUrl by
         remember(imageNamespace, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
     key(imageNamespace, currentUrl) {
+        val displaySizeKey =
+            remember(imageNamespace, request.nodeKey, currentUrl) {
+                "$imageNamespace:${request.nodeKey}:$currentUrl"
+            }
         val cachedSize =
             remember(currentUrl) { NativeMarkdownImageMetaCache.getBitmapSize(currentUrl) }
-        var displaySize by remember { mutableStateOf(IntSize.Zero) }
+        var displaySize by
+            remember(displaySizeKey) {
+                mutableStateOf(
+                    NativeMarkdownImageMetaCache.getDisplaySize(displaySizeKey) ?: IntSize.Zero,
+                )
+            }
         // 只报告一次固有尺寸：之后的解码按显示尺寸进行，不能再回写布局，否则宽度会按
         // 像素密度逐轮放大。
         var intrinsicReported by
@@ -365,7 +381,10 @@ private fun NativeMarkdownImageContent(
         }
         Box(
             modifier.onSizeChanged { size ->
-                if (size.width > 0 && size.height > 0) displaySize = size
+                if (size.width > 0 && size.height > 0 && displaySize != size) {
+                    NativeMarkdownImageMetaCache.putDisplaySize(displaySizeKey, size)
+                    displaySize = size
+                }
             },
             propagateMinConstraints = true,
         ) {

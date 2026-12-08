@@ -39,6 +39,7 @@ import moe.yumeyuka.markdown.compose.NativeHtmlImageRequest
 import moe.yumeyuka.markdown.core.SanitizedSvgDocument
 import moe.yumeyuka.markdown.core.resolveSvgIntrinsicDimensions
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.RetainVisibleMarkdownCard
 
 private object SvgBitmapCache {
     private val bitmaps =
@@ -123,11 +124,11 @@ internal fun NativeMarkdownSvgImage(
         val isDark = GlasmioTheme.colors.isDark
         key(document, isDark) {
             NativeMarkdownAnimatedSvg(
-                document,
-                dimensions.first,
-                dimensions.second,
-                isDark,
-                modifier,
+                document = document,
+                cssWidth = dimensions.first,
+                cssHeight = dimensions.second,
+                dark = isDark,
+                modifier = modifier,
             ) {
                 browserFailed = true
             }
@@ -207,6 +208,8 @@ private fun NativeMarkdownAnimatedSvg(
     modifier: Modifier,
     onError: () -> Unit,
 ) {
+    // 固定当前 LazyColumn 条目，滑出视口时不摘除或销毁 WebView，滑回时无缝继续播放且不白屏。
+    RetainVisibleMarkdownCard(visibleAndReady = true)
     val html =
         remember(document, cssWidth, cssHeight, dark) {
             svgViewportHtml(document.markup, cssWidth, cssHeight, dark)
@@ -220,6 +223,9 @@ private fun NativeMarkdownAnimatedSvg(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                // 使用独立硬件离屏纹理层，既保持 Chromium GPU 动效正常渲染，又避免原始
+                // WebViewFunctor 与页面玻璃背景采样（LayerBackdrop / RenderEffect）冲突闪烁。
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 settings.apply {
                     javaScriptEnabled = false
@@ -265,8 +271,8 @@ private fun NativeMarkdownAnimatedSvg(
                             view: WebView?,
                             request: WebResourceRequest,
                         ): WebResourceResponse? {
-                            // The document itself must load; data fonts and images are the only
-                            // surviving subresources. Never navigate SVG links.
+                            // The document itself must load; data fonts and images are the
+                            // only surviving subresources. Never navigate SVG links.
                             if (request.isForMainFrame) return null
                             if (request.url.scheme == "data") return null
                             return WebResourceResponse(
@@ -281,11 +287,10 @@ private fun NativeMarkdownAnimatedSvg(
                 overScrollMode = View.OVER_SCROLL_NEVER
                 isFocusable = false
                 isFocusableInTouchMode = false
-                // 装饰性动图不得独占手势:禁用点击与自身滚动,让文档无法消费的增量经嵌套滚动交还宿主。
                 isClickable = false
                 isLongClickable = false
                 isScrollContainer = false
-                isNestedScrollingEnabled = true
+                isNestedScrollingEnabled = false
                 // Exactly one initial load; AndroidView.update must not rewind animation.
                 loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
