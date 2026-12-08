@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,6 +48,7 @@ import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
 import moe.yumeyuka.yumehub.ui.component.ToolbarActions
 import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.placeholders.AvatarPlaceholder
+import moe.yumeyuka.yumehub.ui.component.rememberMarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.toolbarIcon
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
@@ -256,6 +258,44 @@ fun RepositoryPage(
             }
         }
     CompositionLocalProvider(LocalPageLinkHandler provides repositoryLinkHandler) {
+        val activeRepo = (state.repository as? RepositoryLoad.Ready)?.value
+        val activeRef = state.selectedRef ?: activeRepo?.defaultBranch?.let { "refs/heads/$it" }
+        val activeRepoRoot = activeRepo?.contentRoot(activeRef)
+        val readyReadme = (state.readme as? RepositoryLoad.Ready)?.value
+        val readyReadmeHtml = readyReadme?.html?.takeIf(String::isNotBlank)
+        var anchorRequestVersion by remember { mutableIntStateOf(0) }
+        val readmeDocument =
+            rememberMarkdownBlockDocument(
+                text = "",
+                enabled = readyReadmeHtml != null,
+                pageUrl = readyReadme?.htmlUrl?.takeIf { "/blob/" in it } ?: activeRepoRoot,
+                repositoryRootUrl = activeRepoRoot,
+                ref = activeRef,
+                html = readyReadmeHtml,
+                readme = true,
+                scrollToAnchor = currentReadmeAnchor,
+                onJumpToAnchor = { anchor ->
+                    currentReadmeAnchor = anchor
+                    anchorRequestVersion++
+                },
+            )
+        LaunchedEffect(
+            currentReadmeAnchor,
+            anchorRequestVersion,
+            readmeDocument?.ready,
+            state.page,
+        ) {
+            val anchor = currentReadmeAnchor ?: return@LaunchedEffect
+            val doc = readmeDocument?.takeIf { it.ready } ?: return@LaunchedEffect
+            doc.expandAncestorsForAnchor(anchor)
+            val blockIndex = doc.anchorBlockIndex(anchor) ?: return@LaunchedEffect
+            val baseIndex =
+                when (state.page) {
+                    RepositoryDetailPage.Overview -> 3
+                    RepositoryDetailPage.Readme -> if (activeRepo != null) 2 else 1
+                }
+            listState.animateScrollToItem(baseIndex + blockIndex)
+        }
         AppPage(
             title =
                 when (state.page) {
@@ -311,7 +351,7 @@ fun RepositoryPage(
                 }
             },
             listState = listState,
-            itemSpacing = 12.dp,
+            itemSpacing = 0.dp,
             actions = {
                 if (overviewActions)
                     Box {
@@ -488,6 +528,7 @@ fun RepositoryPage(
             RepositoryDetailScreen(
                 strings = strings,
                 state = state,
+                readmeDocument = readmeDocument,
                 onBrowseFiles = {
                     if (host.navigationEnabled) latestOpenWorkspaces(currentRef, "", false, null)
                 },

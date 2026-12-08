@@ -2,7 +2,7 @@ package moe.yumeyuka.yumehub.feature.repository
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -20,23 +20,21 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.RepositoryStrings
 import moe.yumeyuka.yumehub.ui.component.EntryIcon
 import moe.yumeyuka.yumehub.ui.component.ListSection
-import moe.yumeyuka.yumehub.ui.component.MarkdownBody
+import moe.yumeyuka.yumehub.ui.component.MarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.ReadFailureState
-import moe.yumeyuka.yumehub.ui.component.ReadingFooter
-import moe.yumeyuka.yumehub.ui.component.ReadingGroup
 import moe.yumeyuka.yumehub.ui.component.isEmptyStateNetworkFailure
+import moe.yumeyuka.yumehub.ui.component.markdownReadingGroup
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingCard
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.MarkdownPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.RepositoryEntryRowsPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.RepositoryHeaderPlaceholder
-import moe.yumeyuka.yumehub.ui.component.skeleton.SkeletonSwap
-import moe.yumeyuka.yumehub.ui.navigation.readingItem
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriHandler
 
 internal fun LazyListScope.RepositoryDetailScreen(
     strings: RepositoryStrings,
     state: RepositoryDetailUiState,
+    readmeDocument: MarkdownBlockDocument?,
     onBrowseFiles: () -> Unit,
     onSwitchRef: (String) -> Unit,
     onLoadRefs: () -> Unit,
@@ -70,7 +68,7 @@ internal fun LazyListScope.RepositoryDetailScreen(
     val currentRef = state.selectedRef ?: repository?.defaultBranch?.let { "refs/heads/$it" }
     if (state.page == RepositoryDetailPage.Readme) {
         item(key = "repository-ref") {
-            ListSection(strings.Refs) {
+            ListSection(strings.Refs, Modifier.padding(bottom = 12.dp)) {
                 RepositoryRefSelector(
                     state.refs,
                     currentRef.orEmpty(),
@@ -86,8 +84,8 @@ internal fun LazyListScope.RepositoryDetailScreen(
             repositoryOverview(
                 strings,
                 repository,
-                currentRef,
                 state.readme,
+                readmeDocument,
                 onRetryReadme,
                 overviewState,
                 enabled,
@@ -113,14 +111,13 @@ internal fun LazyListScope.RepositoryDetailScreen(
                 }
                 return
             }
-            repositoryReadme(
-                strings,
-                state.readme,
-                ref = currentRef,
-                repositoryRootUrl = repository?.contentRoot(currentRef),
+            repositoryReadmeItems(
+                strings = strings,
+                preview = state.readme,
+                readmeDocument = readmeDocument,
                 onOpenSource = onOpenSource,
-                scrollToAnchor = readmeAnchor,
                 onRetry = onRetryReadme,
+                overview = false,
             )
         }
     }
@@ -129,8 +126,8 @@ internal fun LazyListScope.RepositoryDetailScreen(
 private fun LazyListScope.repositoryOverview(
     strings: RepositoryStrings,
     repository: RepositoryDto?,
-    ref: String?,
     readme: RepositoryLoad<RepositoryTextPreview>,
+    readmeDocument: MarkdownBlockDocument?,
     onRetryReadme: () -> Unit,
     overview: RepositoryOverviewState,
     enabled: Boolean,
@@ -145,6 +142,7 @@ private fun LazyListScope.repositoryOverview(
     item(key = "repository-header") {
         LoadingContent(
             loading = repository == null,
+            modifier = Modifier.padding(bottom = 12.dp),
             placeholder = { RepositoryHeaderPlaceholder() },
         ) {
             if (repository != null) {
@@ -164,6 +162,7 @@ private fun LazyListScope.repositoryOverview(
     item(key = "repository-entries") {
         LoadingCard(
             loading = repository == null,
+            modifier = Modifier.padding(bottom = 12.dp),
             placeholder = { RepositoryEntryRowsPlaceholder() },
         ) {
             if (repository != null) {
@@ -180,17 +179,14 @@ private fun LazyListScope.repositoryOverview(
             }
         }
     }
-    readingItem(key = "repository-overview-readme") {
-        RepositoryReadmeCard(
-            strings,
-            readme,
-            ref,
-            repository?.contentRoot(ref),
-            onOpenSource,
-            onRetry = onRetryReadme,
-            overview = true,
-        )
-    }
+    repositoryReadmeItems(
+        strings = strings,
+        preview = readme,
+        readmeDocument = readmeDocument,
+        onOpenSource = onOpenSource,
+        onRetry = onRetryReadme,
+        overview = true,
+    )
 }
 
 @Composable
@@ -224,52 +220,32 @@ private fun LazyListScope.repositoryLocation(
                 .joinToString(" · ")
                 .takeIf(String::isNotEmpty)
     item(key = "repository-location") {
-        GlasmioGroupedList { GlasmioListRow(title = title, subtitle = subtitle, systemName = null) }
+        GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
+            GlasmioListRow(title = title, subtitle = subtitle, systemName = null)
+        }
     }
 }
 
-private fun LazyListScope.repositoryReadme(
+private fun LazyListScope.repositoryReadmeItems(
     strings: RepositoryStrings,
     preview: RepositoryLoad<RepositoryTextPreview>,
-    ref: String?,
-    repositoryRootUrl: String?,
-    onOpenSource: (path: String?) -> Unit,
-    scrollToAnchor: String?,
-    onRetry: () -> Unit,
-) {
-    readingItem(key = "repository-text") {
-        RepositoryReadmeCard(
-            strings,
-            preview,
-            ref,
-            repositoryRootUrl,
-            onOpenSource,
-            scrollToAnchor,
-            onRetry = onRetry,
-        )
-    }
-}
-
-@Composable
-private fun RepositoryReadmeCard(
-    strings: RepositoryStrings,
-    preview: RepositoryLoad<RepositoryTextPreview>,
-    ref: String?,
-    repositoryRootUrl: String?,
+    readmeDocument: MarkdownBlockDocument?,
     onOpenSource: (String?) -> Unit,
-    scrollToAnchor: String? = null,
     onRetry: () -> Unit,
     overview: Boolean = false,
 ) {
+    val keyPrefix = if (overview) "repository-overview-readme" else "repository-text"
     if (preview is RepositoryLoad.Error) {
         if (overview) {
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = preview.message,
-                    detail = LocalAppStrings.current.Common.Retry,
-                    systemName = null,
-                    onClick = onRetry,
-                )
+            item(key = "$keyPrefix:error") {
+                GlasmioGroupedList {
+                    GlasmioListRow(
+                        title = preview.message,
+                        detail = LocalAppStrings.current.Common.Retry,
+                        systemName = null,
+                        onClick = onRetry,
+                    )
+                }
             }
         }
         return
@@ -278,7 +254,48 @@ private fun RepositoryReadmeCard(
     val html = document?.html?.takeIf(String::isNotBlank)
     if (preview is RepositoryLoad.Ready && html == null) {
         preview.refreshError?.let { error ->
-            GlasmioGroupedList {
+            item(key = "$keyPrefix:refresh-error") {
+                GlasmioGroupedList {
+                    GlasmioListRow(
+                        title = error,
+                        detail = LocalAppStrings.current.Common.Retry,
+                        systemName = null,
+                        onClick = onRetry,
+                    )
+                }
+            }
+        }
+        return
+    }
+    val path = document?.path?.takeIf(String::isNotBlank)
+    markdownReadingGroup(
+        keyPrefix = keyPrefix,
+        document = readmeDocument,
+        loading = preview is RepositoryLoad.Loading,
+        bodyPadding = ReadmeBodyPadding,
+        placeholder = { RepositoryReadmePlaceholder() },
+        onHeaderClick = if (overview && path != null) ({ onOpenSource(path) }) else null,
+        header = if (overview) ({ RepositoryOverviewReadmeHeader() }) else null,
+        footer =
+            if (!overview && document != null) {
+                {
+                    DisableSelection {
+                        Column {
+                            if (path != null)
+                                GlasmioListRow(
+                                    title = strings.ViewSource,
+                                    systemName = null,
+                                    onClick = { onOpenSource(path) },
+                                )
+                            RepositoryWebRow(document.htmlUrl)
+                        }
+                    }
+                }
+            } else null,
+    )
+    (preview as? RepositoryLoad.Ready)?.refreshError?.let { error ->
+        item(key = "$keyPrefix:refresh-error") {
+            GlasmioGroupedList(Modifier.padding(top = 12.dp)) {
                 GlasmioListRow(
                     title = error,
                     detail = LocalAppStrings.current.Common.Retry,
@@ -286,56 +303,6 @@ private fun RepositoryReadmeCard(
                     onClick = onRetry,
                 )
             }
-        }
-        return
-    }
-    val path = document?.path?.takeIf(String::isNotBlank)
-    ReadingGroup(
-        documentKey = html,
-        onHeaderClick = if (overview && path != null) ({ onOpenSource(path) }) else null,
-        header = { if (overview) RepositoryOverviewReadmeHeader() },
-    ) {
-        SkeletonSwap(
-            loading = preview is RepositoryLoad.Loading,
-            animate = false,
-            placeholder = { RepositoryReadmePlaceholder() },
-        ) {
-            if (preview is RepositoryLoad.Ready) {
-                MarkdownBody(
-                    "",
-                    Modifier.fillMaxWidth().readmePadding(),
-                    pageUrl = preview.value.htmlUrl?.takeIf { "/blob/" in it } ?: repositoryRootUrl,
-                    repositoryRootUrl = repositoryRootUrl,
-                    ref = ref,
-                    html = html,
-                    readme = true,
-                    scrollToAnchor = scrollToAnchor,
-                )
-                if (!overview)
-                    ReadingFooter {
-                        DisableSelection {
-                            Column {
-                                if (path != null)
-                                    GlasmioListRow(
-                                        title = strings.ViewSource,
-                                        systemName = null,
-                                        onClick = { onOpenSource(path) },
-                                    )
-                                RepositoryWebRow(preview.value.htmlUrl)
-                            }
-                        }
-                    }
-            }
-        }
-    }
-    (preview as? RepositoryLoad.Ready)?.refreshError?.let { error ->
-        GlasmioGroupedList {
-            GlasmioListRow(
-                title = error,
-                detail = LocalAppStrings.current.Common.Retry,
-                systemName = null,
-                onClick = onRetry,
-            )
         }
     }
 }
@@ -350,7 +317,7 @@ internal fun RepositoryRetryRow(message: String, onRetry: () -> Unit) {
     )
 }
 
-private fun RepositoryDto.contentRoot(ref: String?): String? {
+internal fun RepositoryDto.contentRoot(ref: String?): String? {
     val root = htmlUrl?.trimEnd('/') ?: return null
     val branch = ref?.takeIf(String::isNotBlank) ?: return null
     val prefix = if (branch.startsWith("refs/heads/")) "refs/heads/" else "refs/tags/"
@@ -358,12 +325,12 @@ private fun RepositoryDto.contentRoot(ref: String?): String? {
     return "$root/blob/${Uri.encode(name, "/")}/"
 }
 
-private fun Modifier.readmePadding(): Modifier =
-    padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp)
+private val ReadmeBodyPadding =
+    PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp)
 
 @Composable
 private fun RepositoryReadmePlaceholder() {
-    MarkdownPlaceholder(Modifier.readmePadding(), compact = true)
+    MarkdownPlaceholder(Modifier.padding(ReadmeBodyPadding), compact = true)
 }
 
 @Composable

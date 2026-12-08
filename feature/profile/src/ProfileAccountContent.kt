@@ -2,6 +2,7 @@ package moe.yumeyuka.yumehub.feature.profile
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,14 +33,13 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.ProfileStrings
 import moe.yumeyuka.yumehub.ui.component.*
 import moe.yumeyuka.yumehub.ui.component.placeholders.*
-import moe.yumeyuka.yumehub.ui.component.skeleton.SkeletonSwap
-import moe.yumeyuka.yumehub.ui.navigation.readingItem
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriHandler
 
 /** 静态居中资料头部、三个操作卡、资料卡、主页列表入口与直接渲染的 README。 */
 internal fun LazyListScope.ProfileAccountContent(
     state: ProfileUiState,
     strings: ProfileStrings,
+    readmeDocument: MarkdownBlockDocument?,
     readmeRetrying: Boolean,
     onRetryProfile: () -> Unit,
     onRetryReadme: () -> Unit,
@@ -54,10 +54,14 @@ internal fun LazyListScope.ProfileAccountContent(
     val profile = content?.profile
     if (state !is ProfileUiState.Error) {
         item(key = "profile-header") {
-            ProfileHeader(profile, strings, onEditStatus, onOpenFollowing)
+            Box(Modifier.padding(bottom = 12.dp)) {
+                ProfileHeader(profile, strings, onEditStatus, onOpenFollowing)
+            }
         }
     }
-    item(key = "profile-actions") { ProfileActionCards(strings, onOpenSettings) }
+    item(key = "profile-actions") {
+        Box(Modifier.padding(bottom = 12.dp)) { ProfileActionCards(strings, onOpenSettings) }
+    }
     if (state is ProfileUiState.Error) {
         item(key = "profile-error") {
             ReadFailureState(
@@ -69,19 +73,21 @@ internal fun LazyListScope.ProfileAccountContent(
         }
     }
     if (state !is ProfileUiState.Error) {
-        item(key = "profile-details") { ProfileDetailsSection(profile, strings) }
+        item(key = "profile-details") {
+            Box(Modifier.padding(bottom = 12.dp)) { ProfileDetailsSection(profile, strings) }
+        }
         item(key = "profile-collections") {
-            ProfileCollectionsCard(
-                profile,
-                strings,
-                onOpenRepositories,
-                onOpenStarred,
-                onOpenOrganizations,
-            )
+            Box(Modifier.padding(bottom = 12.dp)) {
+                ProfileCollectionsCard(
+                    profile,
+                    strings,
+                    onOpenRepositories,
+                    onOpenStarred,
+                    onOpenOrganizations,
+                )
+            }
         }
-        readingItem(key = "profile-readme") {
-            ProfileReadmeContent(profile, readmeRetrying, onRetryReadme)
-        }
+        profileReadmeItems(profile, readmeDocument, readmeRetrying, onRetryReadme)
     }
 }
 
@@ -188,29 +194,9 @@ private fun ProfileDetailsRows(profile: ProfileDto, strings: ProfileStrings) {
     }
 }
 
-/** README 正文：官方 HTML 渲染，走共享阅读分组。 */
 @Composable
-internal fun ProfileReadmeContent(
-    profile: ProfileDto?,
-    retrying: Boolean,
-    onRetry: () -> Unit,
-) {
+internal fun rememberProfileReadmeDocument(profile: ProfileDto?): MarkdownBlockDocument? {
     val readme = profile?.readmeHtml?.takeIf(String::isNotBlank)
-    if (profile != null && readme == null) {
-        if (!profile.readmeResolved) {
-            val strings = LocalAppStrings.current
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = strings.Profile.ReadmeLoadFailed,
-                    detail = strings.Common.Retry,
-                    systemName = null,
-                    enabled = !retrying,
-                    onClick = onRetry,
-                )
-            }
-        }
-        return
-    }
     val repositoryUrl = profile?.let {
         "$GithubWebOrigin/${it.login}/${if (it.isOrganization) ".github" else it.login}"
     }
@@ -218,24 +204,48 @@ internal fun ProfileReadmeContent(
         val path = it.readmePath ?: if (it.isOrganization) "profile/README.md" else "README.md"
         "$repositoryUrl/blob/HEAD/${Uri.encode(path, "/")}"
     }
-    ReadingGroup(documentKey = readme) {
-        SkeletonSwap(
-            loading = profile == null,
-            animate = false,
-            placeholder = { ReadmePlaceholder() },
-        ) {
-            if (readme != null)
-                MarkdownBody(
-                    text = "",
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    pageUrl = pageUrl,
-                    repositoryRootUrl = repositoryUrl,
-                    html = readme,
-                    readme = true,
-                    transparentBackground = true,
-                )
+    return rememberMarkdownBlockDocument(
+        text = "",
+        enabled = readme != null,
+        pageUrl = pageUrl,
+        repositoryRootUrl = repositoryUrl,
+        html = readme,
+        readme = true,
+        transparentBackground = true,
+    )
+}
+
+/** README 正文：官方 HTML 按顶层块虚拟化渲染，走共享阅读分组。 */
+internal fun LazyListScope.profileReadmeItems(
+    profile: ProfileDto?,
+    readmeDocument: MarkdownBlockDocument?,
+    retrying: Boolean,
+    onRetry: () -> Unit,
+) {
+    val readme = profile?.readmeHtml?.takeIf(String::isNotBlank)
+    if (profile != null && readme == null) {
+        if (!profile.readmeResolved) {
+            item(key = "profile-readme:retry") {
+                val strings = LocalAppStrings.current
+                GlasmioGroupedList {
+                    GlasmioListRow(
+                        title = strings.Profile.ReadmeLoadFailed,
+                        detail = strings.Common.Retry,
+                        systemName = null,
+                        enabled = !retrying,
+                        onClick = onRetry,
+                    )
+                }
+            }
         }
+        return
     }
+    markdownReadingGroup(
+        keyPrefix = "profile-readme",
+        document = readmeDocument,
+        loading = profile == null,
+        placeholder = { ReadmePlaceholder() },
+    )
 }
 
 /** 只调整资料行文字大小，卡片圆角、底色和分隔线仍使用 Glasmio。 */

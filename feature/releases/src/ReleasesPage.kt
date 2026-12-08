@@ -1,7 +1,6 @@
 package moe.yumeyuka.yumehub.feature.releases
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,18 +31,17 @@ import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
-import moe.yumeyuka.yumehub.ui.component.MarkdownBody
 import moe.yumeyuka.yumehub.ui.component.ReactionBar
 import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
 import moe.yumeyuka.yumehub.ui.component.ReadFailureState
-import moe.yumeyuka.yumehub.ui.component.ReadingFooter
-import moe.yumeyuka.yumehub.ui.component.ReadingGroup
 import moe.yumeyuka.yumehub.ui.component.ToolbarActions
 import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.formatActivityTime
 import moe.yumeyuka.yumehub.ui.component.isEmptyStateNetworkFailure
+import moe.yumeyuka.yumehub.ui.component.markdownReadingGroup
 import moe.yumeyuka.yumehub.ui.component.placeholders.MarkdownPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.ReleaseMetadataPlaceholder
+import moe.yumeyuka.yumehub.ui.component.rememberMarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
 import moe.yumeyuka.yumehub.ui.component.skeleton.SkeletonSwap
 import moe.yumeyuka.yumehub.ui.component.toolbarIcon
@@ -51,7 +49,6 @@ import moe.yumeyuka.yumehub.ui.navigation.AppPage
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
-import moe.yumeyuka.yumehub.ui.navigation.readingItem
 import moe.yumeyuka.yumehub.ui.platform.rememberCopyText
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriHandler
 import org.koin.androidx.compose.koinViewModel
@@ -121,6 +118,16 @@ fun ReleasesPage(route: ReleasesRoute, account: String) {
         LocalAppPageState.current?.listState(
             "release:${version?.id ?: state.selectedVersion?.id ?: route.tag.orEmpty()}",
         )
+    val releaseHtml = detail?.html?.takeIf(String::isNotBlank)
+    val releaseDocument =
+        rememberMarkdownBlockDocument(
+            text = "",
+            enabled = releaseHtml != null,
+            html = releaseHtml,
+            nodeId = detail?.version?.id,
+            pageUrl = detail?.url,
+            repositoryRootUrl = detail?.repositoryUrl,
+        )
     AppPage(
         title = title,
         smallTitle = strings.Repository.Releases,
@@ -177,48 +184,34 @@ fun ReleasesPage(route: ReleasesRoute, account: String) {
                 )
             }
         if (detail != null || state.loading) {
-            readingItem(key = "release-body") {
-                ReadingGroup(documentKey = detail?.html?.takeIf(String::isNotBlank)) {
-                    SkeletonSwap(
-                        loading = detail == null,
-                        placeholder = {
-                            MarkdownPlaceholder(Modifier.padding(16.dp), compact = true)
-                        },
-                    ) {
-                        val value = detail ?: return@SkeletonSwap
-                        when {
-                            value.html.isNullOrBlank() ->
-                                Text(
-                                    text = strings.Release.NoNotes,
-                                    modifier = Modifier.padding(16.dp),
-                                    style = GlasmioTheme.textStyles.body,
-                                    color = GlasmioTheme.colors.secondaryContent,
-                                )
-                            else ->
-                                MarkdownBody(
-                                    text = "",
-                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                    html = value.html,
-                                    nodeId = value.version.id,
-                                    pageUrl = value.url,
-                                    repositoryRootUrl = value.repositoryUrl,
-                                )
-                        }
-                        if (value.canReact || value.reactions.isNotEmpty())
-                            ReadingFooter {
-                                ReactionBar(
-                                    subjectKey = value.version.id,
-                                    sourceReactions = value.reactions,
-                                    canReact = value.canReact,
-                                    enabled = host.navigationEnabled && !state.loading,
-                                    updates = viewModel.reactionUpdates,
-                                ) { content, reacted ->
-                                    viewModel.toggleReaction(value.version.id, content, reacted)
-                                }
+            markdownReadingGroup(
+                keyPrefix = "release-body",
+                document = releaseDocument,
+                loading = detail == null,
+                placeholder = { MarkdownPlaceholder(Modifier.padding(16.dp), compact = true) },
+                emptyContent = {
+                    Text(
+                        text = strings.Release.NoNotes,
+                        modifier = Modifier.padding(16.dp),
+                        style = GlasmioTheme.textStyles.body,
+                        color = GlasmioTheme.colors.secondaryContent,
+                    )
+                },
+                footer =
+                    if (detail != null && (detail.canReact || detail.reactions.isNotEmpty())) {
+                        {
+                            ReactionBar(
+                                subjectKey = detail.version.id,
+                                sourceReactions = detail.reactions,
+                                canReact = detail.canReact,
+                                enabled = host.navigationEnabled && !state.loading,
+                                updates = viewModel.reactionUpdates,
+                            ) { content, reacted ->
+                                viewModel.toggleReaction(detail.version.id, content, reacted)
                             }
-                    }
-                }
-            }
+                        }
+                    } else null,
+            )
         }
         if (detail != null && assets != null && assetSlots != null) {
             releaseDownloads(
