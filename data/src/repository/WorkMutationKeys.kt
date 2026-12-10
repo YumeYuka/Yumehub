@@ -30,20 +30,11 @@ class WorkMutationKeys(val target: String) {
     val state = text("state")
     val locked = MutationKey(MutationKind.WORK_FIELD, "$target:locked", Boolean.serializer())
     val merge = MutationKey(MutationKind.MERGE, "$target:merge", CommandAccepted.serializer())
-    val issueType =
-        MutationKey(
-            MutationKind.ISSUE_FIELD,
-            "$target:issue-type",
-            NullableValue.serializer(WorkPropertyOption.serializer()),
-        )
+    val issueType = MutationKey(MutationKind.ISSUE_FIELD, "$target:issue-type", NullableOption)
     val fieldPrefix = "$target:issue-field:"
 
     fun field(id: String) =
-        MutationKey(
-            MutationKind.ISSUE_FIELD,
-            "$fieldPrefix$id",
-            NullableValue.serializer(IssueFieldValue.serializer()),
-        )
+        MutationKey(MutationKind.ISSUE_FIELD, "$fieldPrefix$id", NullableFieldValue)
 
     fun property(value: WorkProperty) =
         MutationKey(MutationKind.WORK_PROPERTY, "$target:property:${value.name}", Options)
@@ -63,6 +54,8 @@ class WorkMutationKeys(val target: String) {
 
     companion object {
         private val Options = ListSerializer(WorkPropertyOption.serializer())
+        private val NullableOption = NullableValue.serializer(WorkPropertyOption.serializer())
+        private val NullableFieldValue = NullableValue.serializer(IssueFieldValue.serializer())
 
         fun forTarget(target: WorkTarget) =
             WorkMutationKeys(

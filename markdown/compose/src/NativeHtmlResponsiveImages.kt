@@ -1,9 +1,11 @@
 package moe.yumeyuka.markdown.compose
 
+import moe.yumeyuka.markdown.core.HtmlDocument
 import moe.yumeyuka.markdown.core.HtmlElement
 import moe.yumeyuka.markdown.core.HtmlMedia
 import moe.yumeyuka.markdown.core.HtmlMediaCandidate
 import moe.yumeyuka.markdown.core.HtmlMediaDescriptor
+import moe.yumeyuka.markdown.core.HtmlNode
 
 /** URL 已由 core 解析；这里仅选择候选，并保留解码像素到 CSS 自然尺寸的密度。 */
 internal data class NativeHtmlImageSource(
@@ -11,6 +13,47 @@ internal data class NativeHtmlImageSource(
     val fallbackUrl: String?,
     val density: Double = 1.0,
 )
+
+/** 文档中待预取的可见远端图片地址与兜底地址，按文档阅读顺序排列。 */
+data class NativeHtmlImageCandidate(
+    val url: String,
+    val fallbackUrl: String? = null,
+)
+
+/** 按文档阅读顺序收集当前主题与视口下实际会被渲染的远端图片，供宿主并发预取。 */
+fun collectNativeHtmlImageCandidates(
+    document: HtmlDocument,
+    dark: Boolean,
+    pixelRatio: Float,
+    viewportWidthCssPx: Float,
+): List<NativeHtmlImageCandidate> {
+    val seen = LinkedHashSet<String>()
+    val result = ArrayList<NativeHtmlImageCandidate>()
+
+    fun recordImage(img: HtmlElement, picture: HtmlElement?) {
+        val source = selectNativeHtmlImageSource(img, picture, dark, pixelRatio, viewportWidthCssPx)
+        val url = source?.url ?: img.attr("src")
+        if (!url.isNullOrBlank() && seen.add(url)) {
+            result += NativeHtmlImageCandidate(url, source?.fallbackUrl)
+        }
+    }
+
+    fun visit(node: HtmlNode, picture: HtmlElement?) {
+        if (node !is HtmlElement || node.isHidden(dark)) return
+        when (node.tag) {
+            "picture" -> {
+                val img =
+                    node.children.filterIsInstance<HtmlElement>().firstOrNull { it.tag == "img" }
+                if (img != null && !img.isHidden(dark)) recordImage(img, node)
+            }
+            "img" -> recordImage(node, picture)
+            else -> node.children.forEach { visit(it, picture = null) }
+        }
+    }
+
+    document.children.forEach { visit(it, picture = null) }
+    return result
+}
 
 internal fun selectNativeHtmlImageSource(
     image: HtmlElement,
@@ -48,6 +91,9 @@ internal fun selectNativeHtmlImageCandidate(
     pixelRatio: Double,
     sourceWidthCssPx: Double,
 ): NativeHtmlImageSource {
+    if (media.candidates.isEmpty()) {
+        return NativeHtmlImageSource(media.url, media.fallbackUrl)
+    }
     val candidates = media.candidates.toMutableList()
     val hasWidth = candidates.any { it.descriptor is HtmlMediaDescriptor.Width }
     if (
@@ -83,7 +129,7 @@ internal fun imageMediaMatches(raw: String?, dark: Boolean, viewport: Float): Bo
         val invert = query.startsWith("not ")
         if (invert) query = query.removePrefix("not ").trim()
         query = query.removePrefix("only ").trim()
-        val parts = query.split(Regex("\\s+and\\s+"))
+        val parts = query.split(MediaAndPattern)
         val matches = parts.all { part ->
             val condition = part.trim()
             if (!condition.startsWith('(') || !condition.endsWith(')')) {
@@ -140,6 +186,8 @@ private fun imageCssLength(raw: String, viewport: Float): Float? {
 
 private fun supportedImageType(raw: String?): Boolean =
     raw.isNullOrBlank() || raw.substringBefore(';').trim().lowercase() in ImageTypes
+
+private val MediaAndPattern = Regex("\\s+and\\s+")
 
 private val ImageTypes =
     setOf(

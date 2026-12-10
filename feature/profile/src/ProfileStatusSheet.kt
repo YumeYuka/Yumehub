@@ -89,9 +89,9 @@ internal fun ProfileStatusSheet(
     onSave: () -> Unit,
     onClear: () -> Unit,
 ) {
-    var displayed by remember { mutableStateOf(state) }
-    LaunchedEffect(state) { if (state != null) displayed = state }
-    val editor = state ?: displayed
+    val retained = remember { StatusEditorHolder() }
+    if (state != null) retained.value = state
+    val editor = state ?: retained.value
     val sheetState = rememberGlasmioSheetState(skipPartiallyExpanded = true)
     AppBottomSheet(
         visible = state?.visible == true,
@@ -292,6 +292,10 @@ private fun StatusEditorContent(
     )
 }
 
+private class StatusEditorHolder {
+    var value: StatusEditorState? = null
+}
+
 private data class StatusVisibility(val id: String?, val label: String)
 
 /** 始终保留菜单锚点，所有人与组织使用同一套单选勾选逻辑。 */
@@ -302,13 +306,15 @@ private fun VisibilityPicker(
     onOrganizationChange: (String?) -> Unit,
 ) {
     val options =
-        listOf(StatusVisibility(null, strings.Everyone)) +
-            editor.organizations.map { organization ->
-                StatusVisibility(
-                    id = organization.id,
-                    label = organization.name?.takeIf { it.isNotBlank() } ?: organization.login,
-                )
-            }
+        remember(editor.organizations, strings.Everyone) {
+            listOf(StatusVisibility(null, strings.Everyone)) +
+                editor.organizations.map { organization ->
+                    StatusVisibility(
+                        id = organization.id,
+                        label = organization.name?.takeIf { it.isNotBlank() } ?: organization.login,
+                    )
+                }
+        }
     val selected = options.firstOrNull { it.id == editor.organizationId } ?: options.first()
     GlasmioPopUpButton(
         selected = selected,

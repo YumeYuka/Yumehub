@@ -1,5 +1,7 @@
 package moe.yumeyuka.markdown.compose
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,8 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,9 +33,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -39,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import moe.yumeyuka.markdown.core.HtmlElement
 import moe.yumeyuka.markdown.core.HtmlLineChange
 import moe.yumeyuka.markdown.core.HtmlNode
@@ -53,9 +62,14 @@ internal fun NativeHtmlChildren(
     modifier: Modifier = Modifier,
     trimEdges: Boolean = true,
 ) {
-    val visible = nodes.filterNot { it is HtmlElement && it.isHidden(context.style.palette.isDark) }
-    val groups = htmlFlowGroups(visible)
-    if (groups.any { nativeHtmlFloatImages(it, context.style.palette.isDark).isNotEmpty() }) {
+    val isDark = context.style.palette.isDark
+    val groups =
+        remember(nodes, isDark) {
+            htmlFlowGroups(nodes.filterNot { it is HtmlElement && it.isHidden(isDark) })
+        }
+    val hasFloats =
+        remember(groups, isDark) { groups.any { nativeHtmlFloatImages(it, isDark).isNotEmpty() } }
+    if (hasFloats) {
         NativeHtmlFloatFlow(groups, context, modifier, trimEdges)
         return
     }
@@ -97,7 +111,32 @@ internal fun htmlFlowGroups(nodes: List<HtmlNode>): List<List<HtmlNode>> = build
 internal fun HtmlElement.isNativeBlock(): Boolean =
     semantic.kind in BlockSemantics ||
         tag in BlockTags ||
-        cssProperty("display") in setOf("block", "flex", "table")
+        cssProperty("display") in BlockDisplayValues
+
+private val BlockDisplayValues = setOf("block", "flex", "table")
+private val ListTags = setOf("ul", "ol")
+private val BlockMarginTags =
+    setOf("p", "pre", "blockquote", "details", "dl", "dd", "ul", "ol", "table")
+private val NoMarkerListClasses = setOf("no-list", "list-style-none", "tlb-ol")
+private val ResetIndentListClasses = setOf("no-list", "contains-task-list", "tlb-ol")
+private val AdditionClasses = setOf("blob-code-addition")
+private val DeletionClasses = setOf("blob-code-deletion")
+private val RomanNumerals =
+    listOf(
+        1000 to "m",
+        900 to "cm",
+        500 to "d",
+        400 to "cd",
+        100 to "c",
+        90 to "xc",
+        50 to "l",
+        40 to "xl",
+        10 to "x",
+        9 to "ix",
+        5 to "v",
+        4 to "iv",
+        1 to "i",
+    )
 
 private val BlockSemantics =
     setOf(
@@ -159,15 +198,14 @@ internal fun HtmlElement.nativeMargins(context: NativeHtmlRenderContext): Pair<D
         tag == "markdown-accessibility-table" -> 0.dp to spacing.blockGap
         hasClass("tlb-header-title") -> 0.dp to 0.dp
         hasClass("markdown-alert-title") -> 0.dp to 4.dp
-        tag in setOf("ul", "ol") && context.listDepth > 0 -> 0.dp to 0.dp
+        tag in ListTags && context.listDepth > 0 -> 0.dp to 0.dp
         hasClass("my-2") -> 8.dp to (if (hasClass("mb-0")) 0.dp else 8.dp)
         hasClass("mb-0") -> 0.dp to 0.dp
         tag.length == 2 && tag[0] == 'h' && tag[1] in '1'..'6' ->
             spacing.headingTop to spacing.headingBottom
         tag == "hr" -> spacing.horizontalRuleVertical to spacing.horizontalRuleVertical
         tag == "dt" -> spacing.blockGap to 0.dp
-        tag in setOf("p", "pre", "blockquote", "details", "dl", "dd", "ul", "ol", "table") ->
-            0.dp to spacing.blockGap
+        tag in BlockMarginTags -> 0.dp to spacing.blockGap
         semantic.kind in BlockSemantics || hasClass("highlight") -> 0.dp to spacing.blockGap
         else -> 0.dp to 0.dp
     }
@@ -178,9 +216,10 @@ private val HeadingTags = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 @Composable
 internal fun NativeHtmlBlock(element: HtmlElement, context: NativeHtmlRenderContext) {
     val modifier = nativeHtmlNodeModifier(element, context)
+    val classes = element.classes()
     val inherited =
         context.withInlineStyle(
-            context.style.inlineStyleForClasses(element.classes(), context.ancestorClasses),
+            context.style.inlineStyleForClasses(classes, context.ancestorClasses),
         )
     val aligned =
         inherited.copy(
@@ -194,7 +233,7 @@ internal fun NativeHtmlBlock(element: HtmlElement, context: NativeHtmlRenderCont
                             else -> inherited.textStyle.textDirection
                         },
                 ),
-            ancestorClasses = context.ancestorClasses + listOf(element.classes()),
+            ancestorClasses = context.ancestorClasses.plusElement(classes),
         )
     when (element.semantic.kind) {
         HtmlSemanticKind.SUGGESTION -> {
@@ -500,9 +539,9 @@ private fun NativeHtmlList(
     val classes = element.classes()
     val markerGap = context.cssTypography.emSpacing(context.textStyle.fontSize, 0.4f)
     val noMarker =
-        classes.any { it in setOf("no-list", "list-style-none", "tlb-ol") } ||
+        classes.any { it in NoMarkerListClasses } ||
             element.cssProperty("list-style-type") == "none"
-    val resetIndent = classes.any { it in setOf("no-list", "contains-task-list", "tlb-ol") }
+    val resetIndent = classes.any { it in ResetIndentListClasses }
     val indent = if (resetIndent) 0.dp else nativeListIndent(element, context)
     val items = element.children.filterIsInstance<HtmlElement>().filter { it.tag == "li" }
     val reversed = element.tag == "ol" && element.attr("reversed") != null
@@ -516,7 +555,8 @@ private fun NativeHtmlList(
             val hideMarker = noMarker || item.hasClass("task-list-item") || item.hasClass("tlb-li")
             val itemIndent =
                 if (resetIndent && !hideMarker) nativeListIndent(element, context) else indent
-            val marker = nativeListMarker(element, number, context.listDepth)
+            val marker =
+                if (hideMarker) "" else nativeListMarker(element, number, context.listDepth)
             val identity = item.attr("data-fixture-id") ?: item.attr("id") ?: item.key
             val cappedIndent =
                 if (context.listDepth >= MaxNestedListIndentDepth) 0.dp else itemIndent
@@ -667,27 +707,12 @@ private fun orderedMarker(number: Int, type: String?): String =
         "I" -> {
             var remainder = number.coerceAtLeast(1)
             val result = buildString {
-                listOf(
-                        1000 to "m",
-                        900 to "cm",
-                        500 to "d",
-                        400 to "cd",
-                        100 to "c",
-                        90 to "xc",
-                        50 to "l",
-                        40 to "xl",
-                        10 to "x",
-                        9 to "ix",
-                        5 to "v",
-                        4 to "iv",
-                        1 to "i",
-                    )
-                    .forEach { (value, digit) ->
-                        while (remainder >= value) {
-                            append(digit)
-                            remainder -= value
-                        }
+                RomanNumerals.forEach { (value, digit) ->
+                    while (remainder >= value) {
+                        append(digit)
+                        remainder -= value
                     }
+                }
             }
             (if (type == "I") result.uppercase() else result) + "."
         }
@@ -750,6 +775,7 @@ private fun NativeHtmlCode(
     source: String? = null,
 ) {
     val spacing = context.style.spacing
+    val palette = context.style.palette
     val shape = RoundedCornerShape(spacing.codeRadius)
     val children =
         if (source != null) listOf(HtmlText("${element.key}.src", source)) else element.children
@@ -758,19 +784,86 @@ private fun NativeHtmlCode(
         remember(context.layoutCache, element.key) {
             context.layoutCache.scrollState("code:${element.key}")
         }
+    val rawCode = remember(element, source) { (source ?: element.textContent()).trimEnd('\n') }
+    val copyLabel = context.style.strings.copyCode
+    val copiedLabel = context.style.strings.copiedCode.ifBlank { copyLabel }
+    val showCopyButton = copyLabel.isNotBlank() && rawCode.isNotBlank()
+    val androidContext = LocalContext.current
+    var copyToken by remember(element.key) { mutableIntStateOf(0) }
+    var copied by remember(element.key) { mutableIntStateOf(0) }
+    LaunchedEffect(copyToken) {
+        if (copyToken > 0) {
+            copied = copyToken
+            delay(1600L)
+            if (copied == copyToken) copied = 0
+        }
+    }
     Box(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(context.style.palette.codeBackground)
-            .horizontalScroll(scrollState),
+            .background(palette.codeBackground)
+            .border(0.75.dp, palette.border.copy(alpha = 0.65f), shape),
     ) {
-        NativeHtmlText(
-            children,
-            codeContext,
-            Modifier.padding(spacing.codePadding),
-            preserveWhitespace = true,
-        )
+        Box(Modifier.fillMaxWidth().horizontalScroll(scrollState)) {
+            NativeHtmlText(
+                children,
+                codeContext,
+                Modifier.padding(
+                    start = spacing.codePadding,
+                    top = spacing.codePadding,
+                    end = if (showCopyButton) spacing.codePadding + 36.dp else spacing.codePadding,
+                    bottom = spacing.codePadding,
+                ),
+                preserveWhitespace = true,
+            )
+        }
+        if (showCopyButton) {
+            DisableSelection {
+                val isCopied = copied > 0
+                val buttonShape = RoundedCornerShape(8.dp)
+                val buttonBackground =
+                    if (palette.isDark) palette.background.copy(alpha = 0.82f)
+                    else palette.background.copy(alpha = 0.9f)
+                val buttonTint = if (isCopied) palette.link else palette.textSecondary
+                val label = if (isCopied) copiedLabel else copyLabel
+                Box(
+                    modifier =
+                        Modifier.align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(30.dp)
+                            .clip(buttonShape)
+                            .background(buttonBackground)
+                            .border(0.5.dp, palette.border.copy(alpha = 0.7f), buttonShape)
+                            .semantics { contentDescription = label }
+                            .clickable(role = Role.Button) {
+                                val manager =
+                                    androidContext.getSystemService(ClipboardManager::class.java)
+                                manager?.setPrimaryClip(ClipData.newPlainText(copyLabel, rawCode))
+                                copyToken++
+                            },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val iconSlot = context.slots.icon
+                    if (iconSlot != null) {
+                        iconSlot(
+                            NativeHtmlIconRequest(
+                                name = if (isCopied) "check" else "copy",
+                                contentDescription = label,
+                                tint = buttonTint,
+                                size = 15.dp,
+                            ),
+                            Modifier.size(15.dp),
+                        )
+                    } else {
+                        BasicText(
+                            text = if (isCopied) "✓" else "⧉",
+                            style = codeContext.textStyle.copy(color = buttonTint),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -786,15 +879,19 @@ private fun NativeHtmlSuggestion(
     val shape = RoundedCornerShape(spacing.suggestionRadius)
     val textStyle = context.cssTypography.suggestionStyle()
     val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     val numberWidth =
-        with(LocalDensity.current) {
-                (suggestion.lines.maxOfOrNull { line ->
-                        val label = (line.oldLineNumber ?: line.newLineNumber)?.toString().orEmpty()
-                        measurer.measure(label, textStyle).size.width
-                    } ?: 0)
-                    .toDp() + spacing.suggestionNumberHorizontal * 2
-            }
-            .coerceAtLeast(spacing.suggestionNumberMinWidth)
+        remember(suggestion.lines, textStyle, density, spacing) {
+            with(density) {
+                    (suggestion.lines.maxOfOrNull { line ->
+                            val label =
+                                (line.oldLineNumber ?: line.newLineNumber)?.toString().orEmpty()
+                            measurer.measure(label, textStyle).size.width
+                        } ?: 0)
+                        .toDp() + spacing.suggestionNumberHorizontal * 2
+                }
+                .coerceAtLeast(spacing.suggestionNumberMinWidth)
+        }
     Column(modifier.fillMaxWidth().border(spacing.borderWidth, colors.border, shape).clip(shape)) {
         val scrollState =
             remember(context.layoutCache, element.key) {
@@ -854,8 +951,8 @@ private fun NativeHtmlSuggestion(
                         }
                         val lineClasses =
                             when {
-                                addition -> setOf("blob-code-addition")
-                                deletion -> setOf("blob-code-deletion")
+                                addition -> AdditionClasses
+                                deletion -> DeletionClasses
                                 else -> emptySet()
                             }
                         if (line.content.isNotEmpty())
@@ -864,7 +961,8 @@ private fun NativeHtmlSuggestion(
                                 context.copy(
                                     textStyle = textStyle,
                                     inCode = true,
-                                    ancestorClasses = context.ancestorClasses + listOf(lineClasses),
+                                    ancestorClasses =
+                                        context.ancestorClasses.plusElement(lineClasses),
                                 ),
                                 preserveWhitespace = true,
                             )

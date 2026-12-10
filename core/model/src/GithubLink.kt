@@ -93,7 +93,12 @@ fun githubGitRefCandidates(
     val segments = location.refAndPath.split('/')
     if (segments.any(String::isEmpty)) return emptyList()
     val minRefSize =
-        if (segments.first() == "refs" && segments.getOrNull(1) in listOf("heads", "tags")) 3 else 1
+        if (
+            segments.first() == "refs" &&
+                (segments.getOrNull(1) == "heads" || segments.getOrNull(1) == "tags")
+        )
+            3
+        else 1
     return (segments.size downTo minRefSize).mapNotNull { refSize ->
         val ref = segments.take(refSize).joinToString("/")
         val path = segments.drop(refSize).joinToString("/")
@@ -120,13 +125,12 @@ fun resolveGithubGitObject(
         if (!location.directory && path.isEmpty()) return null
         return defaultRef?.let { GithubGitObject(it, path, location.anchor) }
     }
-    val knownRefs = buildList {
+    val knownRefs = buildSet {
         refs.forEach { ref ->
             if (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/")) add(ref)
         }
         defaultRef?.takeIf(String::isNotBlank)?.let(::add)
     }
-        .distinct()
     githubGitRefCandidates(location).forEach { candidate ->
         candidate.qualifiedRefs
             .firstOrNull { it in knownRefs }
@@ -177,7 +181,7 @@ fun parseGithubLink(url: String): GithubLinkTarget? {
         return GithubLinkTarget.Notifications
     }
     if (
-        owner in setOf("orgs", "users") &&
+        (owner == "orgs" || owner == "users") &&
             segments.size == 4 &&
             segments[2] == "projects" &&
             anchor == null &&
@@ -228,7 +232,7 @@ fun parseGithubLink(url: String): GithubLinkTarget? {
         segments.size == 2 &&
             tab == null &&
             anchor == null &&
-            segments[1] in setOf("following", "followers")
+            (segments[1] == "following" || segments[1] == "followers")
     ) {
         return GithubLinkTarget.Collection(
             owner,
@@ -237,7 +241,7 @@ fun parseGithubLink(url: String): GithubLinkTarget? {
         )
     }
     val name = segments[1].removeSuffix(".git")
-    if (tab != null || name in setOf(".", "..") || !RepositoryName.matches(name)) return null
+    if (tab != null || name == "." || name == ".." || !RepositoryName.matches(name)) return null
     if (segments.size == 2) {
         return GithubLinkTarget.Repository(
             owner,
@@ -311,12 +315,21 @@ fun parseGithubLink(url: String): GithubLinkTarget? {
             if (segments.size < 4) return null
             // 代码行锚点仍交给浏览器；文件内的标题锚点随文件打开。
             if (anchor != null && CodeLineAnchor.matches(anchor)) return null
-            if (segments.drop(3).any { part -> part.split('/').any(String::isEmpty) }) return null
+            val tail = segments.subList(3, segments.size)
+            if (
+                tail.any { part ->
+                    part.isEmpty() ||
+                        part.startsWith('/') ||
+                        part.endsWith('/') ||
+                        part.contains("//")
+                }
+            )
+                return null
             GithubLinkTarget.Repository(
                 owner,
                 name,
                 GithubRepositoryLocation.GitObject(
-                    segments.drop(3).joinToString("/"),
+                    tail.joinToString("/"),
                     directory = segments[2] == "tree",
                     anchor = anchor,
                 ),
@@ -340,10 +353,10 @@ fun githubWebUri(url: String): URI? {
     val dotcom = host in GithubDotcomHosts
     val enterprise = scheme == "https" && host.endsWith(".ghe.com") && host.length > 8
     if (
-        scheme !in setOf("https", "github") ||
+        (scheme != "https" && scheme != "github") ||
             (!dotcom && !enterprise) ||
             uri.rawUserInfo != null ||
-            uri.port !in setOf(-1, 443)
+            (uri.port != -1 && uri.port != 443)
     )
         return null
     return if (scheme == "github") URI("https" + url.substring(uri.scheme.length)) else uri

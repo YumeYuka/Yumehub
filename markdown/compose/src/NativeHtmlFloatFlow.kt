@@ -3,11 +3,14 @@ package moe.yumeyuka.markdown.compose
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import moe.yumeyuka.markdown.core.HtmlElement
 import moe.yumeyuka.markdown.core.HtmlNode
 import moe.yumeyuka.markdown.core.HtmlText
@@ -36,7 +39,7 @@ internal fun nativeHtmlFloatImages(
             if (node !is HtmlElement) return
             if (node.isHidden(dark)) return
             val side = node.cssProperty("float") ?: node.attr("align")
-            if (node.tag == "img" && side in setOf("left", "right")) {
+            if (node.tag == "img" && (side == "left" || side == "right")) {
                 add(NativeHtmlFloatImage(node, side == "right", link))
             } else {
                 node.children.forEach { visit(it, node.attr("href") ?: link) }
@@ -54,8 +57,9 @@ internal fun NativeHtmlFloatFlow(
     modifier: Modifier,
     trimEdges: Boolean,
 ) {
-    val floats = groups.map { nativeHtmlFloatImages(it, context.style.palette.isDark) }
-    val excluded = floats.flatten().map { it.element.key }.toSet()
+    val isDark = context.style.palette.isDark
+    val floats = remember(groups, isDark) { groups.map { nativeHtmlFloatImages(it, isDark) } }
+    val excluded = remember(floats) { floats.flatten().mapTo(HashSet()) { it.element.key } }
     val textContext = context.copy(excludedImageKeys = context.excludedImageKeys + excluded)
     val margins = groups.map { group ->
         (group.singleOrNull() as? HtmlElement)
@@ -71,6 +75,7 @@ internal fun NativeHtmlFloatFlow(
                     (node.tag in FloatFlowLeafTags || hasText(node.children))
         }
     }
+    val floatDensity = LocalDensity.current.density
     SubcomposeLayout(modifier.fillMaxWidth()) { constraints ->
         val width = constraints.maxWidth
         val placements = mutableListOf<Triple<androidx.compose.ui.layout.Placeable, Int, Int>>()
@@ -94,12 +99,32 @@ internal fun NativeHtmlFloatFlow(
                 val requested = image.element.cssDimension("width")
                 val rawWidth = image.element.cssProperty("width") ?: image.element.attr("width")
                 val percentage = rawWidth?.takeIf { it.endsWith('%') }?.dropLast(1)?.toFloatOrNull()
+                val prefetched =
+                    context.slots.peekImageIntrinsicSize?.let { lookup ->
+                        val media =
+                            selectNativeHtmlImageSource(
+                                image.element,
+                                null,
+                                context.style.palette.isDark,
+                                floatDensity,
+                                context.viewportWidthCssPx,
+                            )
+                        val url = media?.url ?: image.element.attr("src")
+                        val size = url?.let(lookup) ?: media?.fallbackUrl?.let(lookup)
+                        if (size != null && size.width > 0 && size.height > 0) {
+                            val imageDensity = media?.density ?: 1.0
+                            IntSize(
+                                (size.width / imageDensity).roundToInt().coerceAtLeast(1),
+                                (size.height / imageDensity).roundToInt().coerceAtLeast(1),
+                            )
+                        } else null
+                    }
                 val naturalSizeState =
-                    context.layoutCache.imageSizeState("float:${image.element.key}")
+                    context.layoutCache.imageSizeState("float:${image.element.key}", prefetched)
                 val imageWidth =
                     (requested?.dp?.roundToPx()
                             ?: percentage?.let { (width * it / 100f).toInt() }
-                            ?: naturalSizeState.value?.width?.dp?.roundToPx()
+                            ?: (naturalSizeState.value ?: prefetched)?.width?.dp?.roundToPx()
                             ?: width)
                         .coerceIn(1, width.coerceAtLeast(1))
                 val placeable =
@@ -116,10 +141,7 @@ internal fun NativeHtmlFloatFlow(
                                 context,
                                 nativeHtmlNodeModifier(image.element, context, linkModifier),
                                 onIntrinsicSize = { imageWidth, imageHeight ->
-                                    val size = IntSize(imageWidth, imageHeight)
-                                    if (naturalSizeState.value != size) {
-                                        naturalSizeState.value = size
-                                    }
+                                    naturalSizeState.value = IntSize(imageWidth, imageHeight)
                                 },
                             )
                         }

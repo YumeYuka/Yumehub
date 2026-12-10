@@ -109,8 +109,7 @@ fun AppPage(
 ) {
     val host = requireNotNull(LocalAppPageHost.current) { "AppPage 必须由 AppPageHost 提供" }
     val pageStateHolder = LocalAppPageState.current
-    val fallbackState = rememberLazyListState()
-    val pageState = listState ?: pageStateHolder?.listState ?: fallbackState
+    val pageState = listState ?: pageStateHolder?.listState ?: rememberLazyListState()
     // 在页面组合中订阅栈顶归属；切回常驻页面时即使列表未变，也重新上报滚动状态与锁。
     val isCurrent = host.isCurrent
     SideEffect {

@@ -148,8 +148,10 @@ internal fun NotificationsControls(
     onFilterChange: (NotificationFilter) -> Unit,
 ) {
     val strings = LocalAppStrings.current.Notifications
+    val filterItems =
+        remember(strings) { NotificationFilter.entries.map { it to it.label(strings) } }
     GlasmioSegmentedControl(
-        items = NotificationFilter.entries.map { it to it.label(strings) },
+        items = filterItems,
         selected = state.filter,
         onSelected = onFilterChange,
         modifier = Modifier.fillMaxWidth(),

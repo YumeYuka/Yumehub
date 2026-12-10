@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import moe.yumeyuka.markdown.core.HtmlElement
 import moe.yumeyuka.markdown.core.HtmlNode
 import moe.yumeyuka.markdown.core.HtmlText
@@ -34,30 +35,43 @@ internal data class NativeHtmlImageLine(
     val images: List<NativeHtmlParagraphImage>?,
 )
 
+private val InlineImageWrapperTags = setOf("a", "span", "strong", "b", "em", "i", "del", "s")
+
 /** 只把独占硬换行的图片行取出；真正的图文混排继续交给行内文本布局。 */
 internal fun nativeHtmlImageParagraphLines(
     nodes: List<HtmlNode>,
     context: NativeHtmlRenderContext,
 ): List<NativeHtmlImageLine>? {
-    fun images(node: HtmlNode, link: String? = null): List<NativeHtmlParagraphImage>? =
+    fun collectImages(
+        node: HtmlNode,
+        out: MutableList<NativeHtmlParagraphImage>,
+        link: String? = null,
+    ): Boolean =
         when (node) {
-            is HtmlText -> if (node.text.isBlank()) emptyList() else null
+            is HtmlText -> node.text.isBlank()
             is HtmlElement ->
                 when {
                     node.key in context.excludedImageKeys ||
-                        node.isHidden(context.style.palette.isDark) -> emptyList()
-                    node.tag == "img" -> listOf(NativeHtmlParagraphImage(node, link))
-                    node.tag == "picture" ->
-                        node.children
-                            .filterIsInstance<HtmlElement>()
-                            .firstOrNull { it.tag == "img" }
-                            ?.let { listOf(NativeHtmlParagraphImage(it, link, node)) }
-                    node.tag in setOf("a", "span", "strong", "b", "em", "i", "del", "s") -> {
-                        val children = node.children.map { images(it, node.attr("href") ?: link) }
-                        if (children.any { it == null }) null
-                        else children.filterNotNull().flatten()
+                        node.isHidden(context.style.palette.isDark) -> true
+                    node.tag == "img" -> {
+                        out += NativeHtmlParagraphImage(node, link)
+                        true
                     }
-                    else -> null
+                    node.tag == "picture" -> {
+                        val img =
+                            node.children.filterIsInstance<HtmlElement>().firstOrNull {
+                                it.tag == "img"
+                            }
+                        if (img != null) {
+                            out += NativeHtmlParagraphImage(img, link, node)
+                            true
+                        } else false
+                    }
+                    node.tag in InlineImageWrapperTags -> {
+                        val nextLink = node.attr("href") ?: link
+                        node.children.all { collectImages(it, out, nextLink) }
+                    }
+                    else -> false
                 }
         }
     val lines = mutableListOf<List<HtmlNode>>()
@@ -69,13 +83,14 @@ internal fun nativeHtmlImageParagraphLines(
         } else pending += node
     }
     if (pending.isNotEmpty()) lines += pending.toList()
+    var anyImageLine = false
     val result = lines.map { line ->
-        val candidates = line.map { images(it) }
-        val pictures =
-            if (candidates.any { it == null }) null else candidates.filterNotNull().flatten()
-        NativeHtmlImageLine(line, pictures?.takeIf { it.isNotEmpty() })
+        val collected = mutableListOf<NativeHtmlParagraphImage>()
+        val imageOnly = line.all { collectImages(it, collected) } && collected.isNotEmpty()
+        if (imageOnly) anyImageLine = true
+        NativeHtmlImageLine(line, if (imageOnly) collected else null)
     }
-    return result.takeIf { it.any { line -> line.images != null } }
+    return result.takeIf { anyImageLine }
 }
 
 /** 图片段里每张图的盒子：WebView 兜底（动画 SVG）没有固有尺寸，必须由外层给出高度。 */
@@ -139,11 +154,49 @@ internal fun NativeHtmlImageParagraph(
                     ) {
                         images.forEach { image ->
                             val element = image.element
+                            val peek = context.slots.peekImageIntrinsicSize
+                            val prefetched =
+                                remember(
+                                    peek,
+                                    element,
+                                    image.picture,
+                                    context.style.palette.isDark,
+                                    density.density,
+                                    context.viewportWidthCssPx,
+                                ) {
+                                    peek?.let { lookup ->
+                                        val media =
+                                            selectNativeHtmlImageSource(
+                                                element,
+                                                image.picture,
+                                                context.style.palette.isDark,
+                                                density.density,
+                                                context.viewportWidthCssPx,
+                                            )
+                                        val url = media?.url ?: element.attr("src")
+                                        val size =
+                                            url?.let(lookup) ?: media?.fallbackUrl?.let(lookup)
+                                        if (size != null && size.width > 0 && size.height > 0) {
+                                            val imageDensity = media?.density ?: 1.0
+                                            IntSize(
+                                                (size.width / imageDensity)
+                                                    .roundToInt()
+                                                    .coerceAtLeast(1),
+                                                (size.height / imageDensity)
+                                                    .roundToInt()
+                                                    .coerceAtLeast(1),
+                                            )
+                                        } else null
+                                    }
+                                }
                             val intrinsicState =
                                 remember(context.layoutCache, element.key) {
-                                    context.layoutCache.imageSizeState("para:${element.key}")
+                                    context.layoutCache.imageSizeState(
+                                        "para:${element.key}",
+                                        prefetched,
+                                    )
                                 }
-                            val intrinsic = intrinsicState.value
+                            val intrinsic = intrinsicState.value ?: prefetched
                             val widthAttribute =
                                 element
                                     .nativeHtmlCssLength(
@@ -202,10 +255,7 @@ internal fun NativeHtmlImageParagraph(
                                 nativeHtmlNodeModifier(element, context, imageModifier),
                                 picture = image.picture,
                                 onIntrinsicSize = { w, h ->
-                                    val size = IntSize(w, h)
-                                    if (w > 0 && h > 0 && intrinsicState.value != size) {
-                                        intrinsicState.value = size
-                                    }
+                                    if (w > 0 && h > 0) intrinsicState.value = IntSize(w, h)
                                 },
                             )
                         }

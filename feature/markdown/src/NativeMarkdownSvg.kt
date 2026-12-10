@@ -41,7 +41,7 @@ import moe.yumeyuka.markdown.core.resolveSvgIntrinsicDimensions
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.RetainVisibleMarkdownCard
 
-private object SvgBitmapCache {
+internal object SvgBitmapCache {
     private val bitmaps =
         object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
             override fun sizeOf(key: String, value: ImageBitmap): Int =
@@ -93,7 +93,20 @@ internal fun NativeMarkdownSvgImage(
     val strings = LocalAppStrings.current
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val latestRequest by rememberUpdatedState(request)
-    val dimensions = remember(document) { resolveSvgIntrinsicDimensions(document) }
+    val dimensions =
+        remember(document, request.width, request.height) {
+            resolveSvgIntrinsicDimensions(document)
+                ?: run {
+                    val width = request.width?.takeIf { it.isFinite() && it > 0f }
+                    val height = request.height?.takeIf { it.isFinite() && it > 0f }
+                    when {
+                        width != null && height != null -> width to height
+                        width != null -> width to width
+                        height != null -> height to height
+                        else -> null
+                    }
+                }
+        }
     if (dimensions == null) {
         LaunchedEffect(document) {
             if (currentDocument()) latestRequest.onError?.invoke(strings.Markdown.ImageLoadFailed)
@@ -102,7 +115,8 @@ internal fun NativeMarkdownSvgImage(
         return
     }
     var intrinsicReported by remember(document) { mutableStateOf(false) }
-    if (document.requiresBrowser) {
+    var useBrowserFallback by remember(document) { mutableStateOf(false) }
+    if (document.requiresBrowser || useBrowserFallback) {
         var browserFailed by remember(document) { mutableStateOf(false) }
         if (browserFailed) {
             LaunchedEffect(document) {
@@ -138,7 +152,8 @@ internal fun NativeMarkdownSvgImage(
     val density = LocalDensity.current.density
     val pixels =
         remember(dimensions, density) { svgPixelSize(dimensions.first, dimensions.second, density) }
-    val cacheKey = remember(document, pixels) { svgCacheKey(document.markup, pixels) }
+    val contentHash = remember(document) { svgContentHash(document.markup) }
+    val cacheKey = remember(contentHash, pixels) { svgCacheKeyFromHash(contentHash, pixels) }
     // A new pixel target must not briefly expose the previous document's bitmap or failure.
     key(cacheKey) {
         val initialRender =
@@ -171,16 +186,14 @@ internal fun NativeMarkdownSvgImage(
                             svgBoundarySize(dimensions.second),
                         )
                     }
-                SvgRenderState.Failed ->
-                    latestRequest.onError?.invoke(strings.Markdown.ImageLoadFailed)
+                SvgRenderState.Failed -> useBrowserFallback = true
                 SvgRenderState.Loading -> Unit
             }
         }
         when (val image = rendered) {
             is SvgRenderState.Ready ->
                 Image(image.bitmap, request.alt, modifier, contentScale = ContentScale.Fit)
-            SvgRenderState.Failed ->
-                SvgFallbackText(request, modifier, strings.Markdown.ImageLoadFailed)
+            SvgRenderState.Failed -> Unit
             SvgRenderState.Loading -> Unit
         }
     }

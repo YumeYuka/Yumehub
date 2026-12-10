@@ -168,17 +168,16 @@ class HeaderMotionController(initialKey: Any) {
     }
 
     private fun pruneInactiveSpecs() {
+        if (specs.size <= 16) return
         val frame = frameState.value
         val active = setOf(frame.fromEntryKey, frame.toEntryKey, committedKey)
-        if (specs.size > 16) {
-            val iterator = specs.keys.iterator()
-            while (iterator.hasNext()) {
-                val k = iterator.next()
-                if (k !in active) {
-                    iterator.remove()
-                    leadingWidths.remove(k)
-                    trailingWidths.remove(k)
-                }
+        val iterator = specs.keys.iterator()
+        while (iterator.hasNext()) {
+            val k = iterator.next()
+            if (k !in active) {
+                iterator.remove()
+                leadingWidths.remove(k)
+                trailingWidths.remove(k)
             }
         }
     }
@@ -283,36 +282,45 @@ private class NavHeaderPulse {
     fun trigger() {
         val up = rising
         val down = 1 - up
-        for (channels in listOf(x, y)) {
-            channels[up].target = 1f
-            channels[up].spring = NavHeaderSprings.up
-            channels[up].delay = 0f
-            channels[down].target = 0f
-        }
+        x[up].target = 1f
+        x[up].spring = NavHeaderSprings.up
+        x[up].delay = 0f
+        x[down].target = 0f
         x[down].spring = NavHeaderSprings.downWidth
         x[down].delay = .142f
+        y[up].target = 1f
+        y[up].spring = NavHeaderSprings.up
+        y[up].delay = 0f
+        y[down].target = 0f
         y[down].spring = NavHeaderSprings.downHeight
         y[down].delay = .113f
         rising = down
     }
 
     fun snap() {
-        (x + y).forEach { it.snap(it.target) }
+        x[0].snap(x[0].target)
+        x[1].snap(x[1].target)
+        y[0].snap(y[0].target)
+        y[1].snap(y[1].target)
     }
 
     fun advance(dt: Float, reduced: Boolean) {
-        (x + y).forEach { it.advance(dt, reduced) }
+        x[0].advance(dt, reduced)
+        x[1].advance(dt, reduced)
+        y[0].advance(dt, reduced)
+        y[1].advance(dt, reduced)
     }
 
     fun scale(size: Float, pointLimit: Float, horizontal: Boolean): Float {
         val r = min(sqrt(1.2f), sqrt(1f + pointLimit / size.coerceAtLeast(1f)))
         val channels = if (horizontal) x else y
-        fun l(p: Float) = 1f / r + (r - 1f / r) * p
-        return l(channels[0].value) * l(channels[1].value)
+        val invR = 1f / r
+        val span = r - invR
+        return (invR + span * channels[0].value) * (invR + span * channels[1].value)
     }
 
     val settled: Boolean
-        get() = (x + y).all { it.settled }
+        get() = x[0].settled && x[1].settled && y[0].settled && y[1].settled
 }
 
 private data class NavLayerKey(val action: Any, val visual: Any)
@@ -346,8 +354,13 @@ private class NavGroupPresentation {
                 .coerceIn(0f, 1f)
         lastTick = now
         if (durationScale == 0f) {
-            (listOf(width, presence, kick) + layers.values.flatMap { listOf(it.visibility, it.x) })
-                .forEach { it.snap(it.target) }
+            width.snap(width.target)
+            presence.snap(presence.target)
+            kick.snap(kick.target)
+            layers.values.forEach {
+                it.visibility.snap(it.visibility.target)
+                it.x.snap(it.x.target)
+            }
             pulse.snap()
             returnIn = 0f
         }
@@ -618,6 +631,8 @@ private fun NavHeaderGroup(
     val targetActions = to?.actions.orEmpty()
     val fromKeys = from?.actions.orEmpty().map { NavLayerKey(it.key, it.visualKey) }
     val toKeys = to?.actions.orEmpty().map { NavLayerKey(it.key, it.visualKey) }
+    val fromKeySet = fromKeys.toHashSet()
+    val toKeySet = toKeys.toHashSet()
     val signature = if (progress == 0f && !tracking) fromKeys else toKeys
     val reduced = remember { mutableStateOf(false) }
     val changed = state.signature != signature
@@ -628,22 +643,26 @@ private fun NavHeaderGroup(
         }
         state.signature = signature
     }
-    (from?.actions.orEmpty() + targetActions).forEach { action ->
+    fun upsertAction(action: GlasmioHeaderAction) {
         val identity = NavLayerKey(action.key, action.visualKey)
-        val desiredVisibility =
-            (if (identity in fromKeys) 1f - progress else 0f) +
-                (if (identity in toKeys) progress else 0f)
+        val inFrom = identity in fromKeySet
+        val inTo = identity in toKeySet
+        val desiredVisibility = (if (inFrom) 1f - progress else 0f) + (if (inTo) progress else 0f)
         val existing = state.layers[identity]
         if (existing != null) existing.action = action
         else if (desiredVisibility > 0f || identity !in state.measuredWidths) {
             state.layers[identity] =
-                NavHeaderLayer(action, if (!state.initialized && identity in fromKeys) 1f else 0f)
+                NavHeaderLayer(action, if (!state.initialized && inFrom) 1f else 0f)
         }
     }
-    state.measuredWidths.keys.retainAll((fromKeys + toKeys + state.layers.keys).toSet())
+    from?.actions?.forEach(::upsertAction)
+    targetActions.forEach(::upsertAction)
+    state.measuredWidths.keys.retainAll {
+        it in fromKeySet || it in toKeySet || it in state.layers
+    }
     state.layers.forEach { (identity, layer) ->
-        val start = if (identity in fromKeys) 1f else 0f
-        val end = if (identity in toKeys) 1f else 0f
+        val start = if (identity in fromKeySet) 1f else 0f
+        val end = if (identity in toKeySet) 1f else 0f
         val targetVisibility = start + (end - start) * progress
         if (targetVisibility > 0f) {
             val liveAction =
@@ -741,13 +760,13 @@ private fun NavHeaderGroup(
     ) {
         val toolbarGroup = LocalIosToolbarActionGroup.current
         val visualCount = layerEntries.size
+        val blurPadPx = with(density) { 32.dp.roundToPx() }
         Layout(
             content = {
                 layerEntries.forEach { (identity, layer) ->
                     key("vis", identity) {
                         val foreground = rememberGraphicsLayer()
                         val recorded = remember { booleanArrayOf(false) }
-                        val blurPadPx = with(density) { 32.dp.roundToPx() }
                         Box(
                             Modifier.defaultMinSize(minWidth = 44.dp)
                                 .height(44.dp)

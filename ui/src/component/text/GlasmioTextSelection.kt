@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -70,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -228,7 +230,7 @@ fun GlasmioTextSelectionMenu(
                 viewport,
                 height,
                 with(density) { 8.dp.toPx() },
-                preferAbove = false,
+                preferAbove = true,
             )
         val position by
             animateOffsetAsState(
@@ -302,7 +304,7 @@ fun GlasmioTextSelectionMenu(
                     }
                     .glasmioMenuAnchor(menuAnchor),
             backdrop = backdrop,
-            shape = ContinuousRoundedRectangle(34.dp),
+            shape = TextSelectionToolbarShape,
             material = NavigationGlassMaterial.RegularMedium,
         ) {
             Row(
@@ -319,7 +321,7 @@ fun GlasmioTextSelectionMenu(
                         )
                     Box(
                         Modifier.height(44.dp)
-                            .clip(ContinuousRoundedRectangle(20.dp))
+                            .clip(TextSelectionActionShape)
                             .clickable(
                                 enabled = expanded && action.enabled,
                                 interactionSource = null,
@@ -355,7 +357,7 @@ fun GlasmioTextSelectionMenu(
                 if (additionalItems.isNotEmpty()) {
                     Box(
                         Modifier.size(36.dp)
-                            .clip(ContinuousRoundedRectangle(18.dp))
+                            .clip(TextSelectionMoreButtonShape)
                             .background(if (colors.isDark) Color(0xFF373737) else Color(0xFFEDEDED))
                             .clickable(
                                 enabled = expanded,
@@ -419,6 +421,10 @@ fun GlasmioTextSelectionMenu(
     }
 }
 
+private val TextSelectionToolbarShape = ContinuousRoundedRectangle(34.dp)
+private val TextSelectionActionShape = ContinuousRoundedRectangle(20.dp)
+private val TextSelectionMoreButtonShape = ContinuousRoundedRectangle(18.dp)
+
 private val TextSelectionToolbarScaleSpec =
     tween<Float>(
         durationMillis = 180,
@@ -437,16 +443,18 @@ private fun TextSelectionQuickActions(
     onClick: (GlasmioCascadingMenuItem) -> Unit,
 ) {
     val colors = LocalGlassColors.current
+    val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         actions.forEach { action ->
-            val scope = rememberCoroutineScope()
             val highlight = remember(scope) { InteractiveHighlight(scope) }
-            val shape = ContinuousRoundedRectangle(20.dp)
             Column(
                 Modifier.weight(1f)
                     .height(56.dp)
-                    .clip(shape)
-                    .background(Color.Black.copy(alpha = 0.15f * highlight.pressProgress), shape)
+                    .clip(TextSelectionActionShape)
+                    .drawBehind {
+                        val alpha = 0.15f * highlight.pressProgress
+                        if (alpha > 0f) drawRect(Color.Black.copy(alpha = alpha))
+                    }
                     .clickable(
                         enabled = action.enabled,
                         interactionSource = null,
@@ -497,11 +505,8 @@ fun GlasmioTextSelectionHost(
 ) {
     val toolbar = remember { GlasmioSelectionToolbar() }
     val editingHost = rememberGlasmioTextEditingHost()
-    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
-    var toolbarBounds by remember { mutableStateOf<Rect?>(null) }
-    var retainedPresentation by remember { mutableStateOf<TextSelectionToolbarPresentation?>(null) }
-    val latestCoordinates by rememberUpdatedState(coordinates)
-    val latestToolbarBounds by rememberUpdatedState(toolbarBounds)
+    val coordinatesState = remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
+    val toolbarBoundsState = remember { mutableStateOf<Rect?>(null) }
     DisposableEffect(toolbar) { onDispose { toolbar.hide() } }
     CompositionLocalProvider(
         LocalTextToolbar provides toolbar,
@@ -512,7 +517,7 @@ fun GlasmioTextSelectionHost(
             modifier
                 .fillMaxSize()
                 .onGloballyPositioned {
-                    coordinates = it
+                    coordinatesState.value = it
                     editingHost.coordinates = it
                 }
                 .pointerInput(toolbar) {
@@ -523,97 +528,138 @@ fun GlasmioTextSelectionHost(
                                 pass = PointerEventPass.Initial,
                             )
                         val point =
-                            latestCoordinates
+                            coordinatesState.value
                                 ?.takeIf { it.isAttached }
                                 ?.localToScreen(down.position)
                         if (
                             point != null &&
                                 toolbar.status == TextToolbarStatus.Shown &&
-                                latestToolbarBounds?.contains(point) != true
+                                toolbarBoundsState.value?.contains(point) != true
                         )
                             toolbar.hide()
                     }
                 },
         ) {
-            Box(
-                Modifier.matchParentSize()
-                    .then(
-                        if (editingHost.magnifying)
-                            Modifier.glassBackdropSource(editingHost.recording)
-                                .trackBackdropPosition(editingHost.recording)
-                        else Modifier,
-                    ),
-            ) {
-                content()
-            }
+            GlasmioTextBackdropHost(editingHost, content)
             GlasmioTextEditingOverlay(editingHost, backdrop)
-            val root = coordinates?.takeIf { it.isAttached }
-            val session = toolbar.session
-            val legacy = toolbar.legacy
-            val activePresentation =
-                if (root != null && (session != null || legacy != null)) {
-                    val editingBounds =
-                        editingHost.active?.takeIf { it.chromeVisible }?.selectionBounds()
-                    val screenBounds =
-                        editingBounds
-                            ?: if (session != null) {
-                                val bounds = session.dataProvider.contentBounds(root)
-                                Rect(
-                                    root.localToScreen(bounds.topLeft),
-                                    root.localToScreen(bounds.bottomRight),
-                                )
-                            } else {
-                                val bounds = requireNotNull(legacy).bounds
-                                val owner = root.findRootCoordinates()
-                                Rect(
-                                    owner.localToScreen(bounds.topLeft),
-                                    owner.localToScreen(bounds.bottomRight),
-                                )
-                            }
-                    val actions =
-                        if (session != null) modernTextActions(session)
-                        else legacyTextActions(requireNotNull(legacy), labels, toolbar::hide)
-                    val clipboard =
-                        listOf(
-                                TextContextMenuKeys.CutKey,
-                                TextContextMenuKeys.CopyKey,
-                                TextContextMenuKeys.PasteKey,
-                            )
-                            .mapNotNull { key -> actions.firstOrNull { it.first == key } }
-                    val primary = clipboard.ifEmpty { actions.take(3) }
-                    val remaining =
-                        actions
-                            .filter { candidate -> primary.none { it.first == candidate.first } }
-                            .map { it.second }
-                    TextSelectionToolbarPresentation(
-                        screenBounds,
-                        primary.map { it.second },
-                        remaining + additionalItems,
-                    )
-                } else null
-            // Read the retained snapshot only during exit, so updating it after an
-            // active composition does not schedule another composition.
-            val presentation = activePresentation ?: retainedPresentation
-            SideEffect { if (activePresentation != null) retainedPresentation = activePresentation }
-            if (presentation != null) {
-                GlasmioTextSelectionMenu(
-                    selectionBounds = presentation.selectionBounds,
-                    primaryActions = presentation.primaryActions,
-                    additionalItems = presentation.additionalItems,
-                    onDismiss = toolbar::hide,
-                    labels = labels,
-                    backdrop = backdrop,
-                    onToolbarBoundsChanged = { toolbarBounds = it },
-                    expanded = activePresentation != null,
-                    onClosed = {
-                        if (toolbar.status == TextToolbarStatus.Hidden) {
-                            retainedPresentation = null
-                            toolbarBounds = null
-                        }
-                    },
-                )
-            }
+            GlasmioTextSelectionMenuOverlay(
+                toolbar = toolbar,
+                editingHost = editingHost,
+                coordinatesProvider = { coordinatesState.value },
+                labels = labels,
+                additionalItems = additionalItems,
+                backdrop = backdrop,
+                onToolbarBoundsChanged = { toolbarBoundsState.value = it },
+            )
         }
+    }
+}
+
+@Composable
+private fun BoxScope.GlasmioTextBackdropHost(
+    editingHost: GlasmioTextEditingHost,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier.matchParentSize()
+            .then(
+                if (editingHost.magnifying)
+                    Modifier.glassBackdropSource(editingHost.recording)
+                        .trackBackdropPosition(editingHost.recording)
+                else Modifier,
+            ),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun GlasmioTextSelectionMenuOverlay(
+    toolbar: GlasmioSelectionToolbar,
+    editingHost: GlasmioTextEditingHost,
+    coordinatesProvider: () -> LayoutCoordinates?,
+    labels: GlasmioTextSelectionLabels,
+    additionalItems: List<GlasmioCascadingMenuItem>,
+    backdrop: Backdrop,
+    onToolbarBoundsChanged: (Rect?) -> Unit,
+) {
+    var retainedPresentation by remember { mutableStateOf<TextSelectionToolbarPresentation?>(null) }
+    val root = coordinatesProvider()?.takeIf { it.isAttached }
+    val session = toolbar.session
+    val legacy = toolbar.legacy
+    val activePresentation =
+        if (root != null && (session != null || legacy != null)) {
+            val editingBounds = editingHost.active?.takeIf { it.chromeVisible }?.selectionBounds()
+            val screenBounds =
+                editingBounds
+                    ?: if (session != null) {
+                        val bounds = session.dataProvider.contentBounds(root)
+                        Rect(
+                            root.localToScreen(bounds.topLeft),
+                            root.localToScreen(bounds.bottomRight),
+                        )
+                    } else {
+                        val bounds = requireNotNull(legacy).bounds
+                        val owner = root.findRootCoordinates()
+                        Rect(
+                            owner.localToScreen(bounds.topLeft),
+                            owner.localToScreen(bounds.bottomRight),
+                        )
+                    }
+            val actions =
+                if (session != null) modernTextActions(session)
+                else legacyTextActions(requireNotNull(legacy), labels, toolbar::hide)
+            val clipboard =
+                listOf(
+                        TextContextMenuKeys.CutKey,
+                        TextContextMenuKeys.CopyKey,
+                        TextContextMenuKeys.PasteKey,
+                    )
+                    .mapNotNull { key -> actions.firstOrNull { it.first == key } }
+            val primary =
+                if (clipboard.size <= 1) {
+                    (clipboard +
+                            listOfNotNull(
+                                actions.firstOrNull {
+                                    it.first == TextContextMenuKeys.SelectAllKey
+                                },
+                            ))
+                        .distinctBy { it.first }
+                        .ifEmpty { actions.take(3) }
+                } else {
+                    clipboard
+                }
+            val remaining =
+                actions
+                    .filter { candidate -> primary.none { it.first == candidate.first } }
+                    .map { it.second }
+            TextSelectionToolbarPresentation(
+                screenBounds,
+                primary.map { it.second },
+                remaining + additionalItems,
+            )
+        } else null
+    // Read the retained snapshot only during exit, so updating it after an
+    // active composition does not schedule another composition.
+    val presentation = activePresentation ?: retainedPresentation
+    SideEffect { if (activePresentation != null) retainedPresentation = activePresentation }
+    if (presentation != null) {
+        GlasmioTextSelectionMenu(
+            selectionBounds = presentation.selectionBounds,
+            primaryActions = presentation.primaryActions,
+            additionalItems = presentation.additionalItems,
+            onDismiss = toolbar::hide,
+            labels = labels,
+            backdrop = backdrop,
+            onToolbarBoundsChanged = onToolbarBoundsChanged,
+            expanded = activePresentation != null,
+            onClosed = {
+                if (toolbar.status == TextToolbarStatus.Hidden) {
+                    retainedPresentation = null
+                    onToolbarBoundsChanged(null)
+                }
+            },
+        )
     }
 }
 

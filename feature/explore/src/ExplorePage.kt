@@ -34,6 +34,7 @@ import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 import moe.yumeyuka.yumehub.ui.component.collaborationPagingStatus
 import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
+import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(FlowPreview::class)
@@ -47,7 +48,7 @@ fun ExplorePage(
     onOpenUser: (UserDto) -> Unit,
 ) {
     val feed: FeedViewModel = koinViewModel()
-    val cards = feed.cards
+    val openUri = rememberPageLinkHandler()
     val session by feed.session.collectAsStateWithLifecycle()
     val options = feed.options.collectAsStateWithLifecycle().value
     val login = session?.login
@@ -147,8 +148,9 @@ fun ExplorePage(
             }
             FeedScreen(
                 slots = slots,
-                cards = cards,
+                cardState = feed::cardState,
                 initialCard = feed::initialDisplayCard,
+                openUri = openUri,
                 onRetry = feed::retry,
                 onToggle = feed::toggle,
                 onOpenRepository = onOpenRepository,

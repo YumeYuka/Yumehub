@@ -256,26 +256,38 @@ internal fun MiuixTopAppBarLayout(
                                 val density = LocalDensity.current
                                 val width = with(density) { maxWidth.roundToPx() }
                                 val singleLineIncrease = if (largeTitleSuffix != null) 4 else 2
-                                val largerStyle =
-                                    baseTitleStyle.copy(
-                                        fontSize =
-                                            (baseTitleStyle.fontSize.value + singleLineIncrease).sp,
-                                        lineHeight =
-                                            (baseTitleStyle.lineHeight.value + singleLineIncrease)
-                                                .sp,
-                                    )
-                                val measurement =
-                                    measurer.measure(
-                                        text = largeTitle,
-                                        style = baseTitleStyle,
-                                        constraints = Constraints(maxWidth = width),
-                                    )
                                 val titleStyle =
-                                    if (
-                                        measurement.lineCount == 1 && !measurement.hasVisualOverflow
-                                    )
-                                        largerStyle
-                                    else baseTitleStyle
+                                    remember(
+                                        largeTitle,
+                                        baseTitleStyle,
+                                        singleLineIncrease,
+                                        width,
+                                        measurer,
+                                    ) {
+                                        val measurement =
+                                            measurer.measure(
+                                                text = largeTitle,
+                                                style = baseTitleStyle,
+                                                constraints = Constraints(maxWidth = width),
+                                            )
+                                        if (
+                                            measurement.lineCount == 1 &&
+                                                !measurement.hasVisualOverflow
+                                        ) {
+                                            baseTitleStyle.copy(
+                                                fontSize =
+                                                    (baseTitleStyle.fontSize.value +
+                                                            singleLineIncrease)
+                                                        .sp,
+                                                lineHeight =
+                                                    (baseTitleStyle.lineHeight.value +
+                                                            singleLineIncrease)
+                                                        .sp,
+                                            )
+                                        } else {
+                                            baseTitleStyle
+                                        }
+                                    }
                                 val suffixColor = GlasmioTheme.colors.secondaryContent
                                 val displayTitle =
                                     remember(
@@ -317,29 +329,35 @@ internal fun MiuixTopAppBarLayout(
                                 val density = LocalDensity.current
                                 val width = with(density) { maxWidth.roundToPx() }
                                 val titleStyle =
-                                    listOf(0, 2, 4)
-                                        .map { reduction ->
-                                            baseTitleStyle.copy(
-                                                fontSize =
-                                                    (baseTitleStyle.fontSize.value - reduction).sp,
-                                                lineHeight =
-                                                    (baseTitleStyle.lineHeight.value - reduction)
-                                                        .sp,
-                                            )
-                                        }
-                                        .let { styles ->
-                                            styles.firstOrNull { style ->
-                                                val measurement =
-                                                    measurer.measure(
-                                                        text = largeTitle,
-                                                        style = style,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        constraints = Constraints(maxWidth = width),
+                                    remember(largeTitle, baseTitleStyle, width, measurer) {
+                                        var chosen = baseTitleStyle
+                                        for (reduction in SingleLineTitleReductions) {
+                                            val candidate =
+                                                if (reduction == 0) baseTitleStyle
+                                                else
+                                                    baseTitleStyle.copy(
+                                                        fontSize =
+                                                            (baseTitleStyle.fontSize.value -
+                                                                    reduction)
+                                                                .sp,
+                                                        lineHeight =
+                                                            (baseTitleStyle.lineHeight.value -
+                                                                    reduction)
+                                                                .sp,
                                                     )
-                                                !measurement.hasVisualOverflow
-                                            } ?: styles.last()
+                                            chosen = candidate
+                                            val measurement =
+                                                measurer.measure(
+                                                    text = largeTitle,
+                                                    style = candidate,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    constraints = Constraints(maxWidth = width),
+                                                )
+                                            if (!measurement.hasVisualOverflow) break
                                         }
+                                        chosen
+                                    }
                                 Text(
                                     text = largeTitle,
                                     color = animatedTitleColor,
@@ -595,6 +613,8 @@ private fun ellipsizeTitleWithSuffix(
     }
     return best
 }
+
+private val SingleLineTitleReductions = intArrayOf(0, 2, 4)
 
 /** Viewport geometry published by layout and read only while drawing the title layers. */
 private class TopAppBarTitleClip {

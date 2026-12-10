@@ -188,8 +188,15 @@ private fun parseDiffFile(patch: JsonObject, base: String, head: String): PullRe
             rawLines == null -> StructuredDiffUnavailableReason.MissingLines
             else -> null
         }
-    val lines = mutableListOf<StructuredDiffLineDto>()
-    if (unavailable == null && rawLines != null) {
+    val lines =
+        if (unavailable == null && rawLines != null) {
+            ArrayList<StructuredDiffLineDto>(rawLines.size)
+        } else {
+            emptyList<StructuredDiffLineDto>()
+        }
+    var addedCount = 0
+    var deletedCount = 0
+    if (unavailable == null && rawLines != null && lines is ArrayList<StructuredDiffLineDto>) {
         for (rawLine in rawLines) {
             val line = rawLine as? JsonObject
             val type =
@@ -227,15 +234,17 @@ private fun parseDiffFile(patch: JsonObject, base: String, head: String): PullRe
                 unavailable = StructuredDiffUnavailableReason.InvalidLines
                 break
             }
+            when (type) {
+                StructuredDiffLineType.Addition -> addedCount++
+                StructuredDiffLineType.Deletion -> deletedCount++
+                else -> Unit
+            }
             lines.add(StructuredDiffLineDto(type, text, left, right, missingNewline))
         }
     }
-    if (
-        unavailable == null &&
-            (lines.count { it.type == StructuredDiffLineType.Addition } != additions ||
-                lines.count { it.type == StructuredDiffLineType.Deletion } != deletions)
-    )
+    if (unavailable == null && (addedCount != additions || deletedCount != deletions)) {
         unavailable = StructuredDiffUnavailableReason.InvalidLines
+    }
     val status =
         when (patch.requiredText("status")) {
             "ADDED" -> "added"

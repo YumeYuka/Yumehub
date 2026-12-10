@@ -495,8 +495,9 @@ private fun PageTabSwitcher(
 ) {
     if (topTabs) {
         val strings = LocalAppStrings.current
+        val items = remember(strings) { mainNavigationTabs.map { it to it.title(strings) } }
         GlasmioSegmentedControl(
-            items = mainNavigationTabs.map { it to it.title(strings) },
+            items = items,
             selected = currentTab,
             onSelected = onSelectTab,
         )

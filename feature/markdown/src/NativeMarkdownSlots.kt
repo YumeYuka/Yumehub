@@ -1,7 +1,6 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
 import android.net.Uri
-import android.util.LruCache
 import android.view.View
 import android.widget.VideoView
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -64,45 +62,19 @@ import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
 import okhttp3.OkHttpClient
 import org.koin.compose.koinInject
 
-private object NativeMarkdownImageMetaCache {
-    private val sources = LruCache<String, NativeMarkdownImageSource>(128)
-    private val bitmapSizes = LruCache<String, IntSize>(256)
-    private val displaySizes = LruCache<String, IntSize>(256)
-
-    fun getSource(key: String): NativeMarkdownImageSource? = sources.get(key)
-
-    fun putSource(key: String, source: NativeMarkdownImageSource) {
-        if (
-            source is NativeMarkdownImageSource.Svg || source === NativeMarkdownImageSource.Bitmap
-        ) {
-            sources.put(key, source)
-        }
-    }
-
-    fun getBitmapSize(key: String): IntSize? = bitmapSizes.get(key)
-
-    fun putBitmapSize(key: String, size: IntSize) {
-        if (size.width > 0 && size.height > 0) bitmapSizes.put(key, size)
-    }
-
-    fun getDisplaySize(key: String): IntSize? = displaySizes.get(key)
-
-    fun putDisplaySize(key: String, size: IntSize) {
-        if (size.width > 0 && size.height > 0) displaySizes.put(key, size)
-    }
-}
-
 @Composable
 internal fun rememberNativeMarkdownSlots(
     isCurrentDocument: () -> Boolean,
     isInteractive: () -> Boolean,
     mediaActive: Boolean,
     resourceRevision: Any? = null,
+    cacheNamespace: String? = null,
 ): NativeHtmlSlots {
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val interactive by rememberUpdatedState(isInteractive)
     val latestMediaActive by rememberUpdatedState(mediaActive)
-    val resourceNamespace = remember(resourceRevision) { UUID.randomUUID().toString() }
+    val resourceNamespace =
+        cacheNamespace ?: remember(resourceRevision) { UUID.randomUUID().toString() }
     return remember(resourceRevision, resourceNamespace) {
         NativeHtmlSlots(
             image = { request, modifier ->
@@ -125,6 +97,9 @@ internal fun rememberNativeMarkdownSlots(
                 ) {
                     BasicText(request.label, style = GlasmioTheme.textStyles.footnote)
                 }
+            },
+            peekImageIntrinsicSize = { url ->
+                NativeMarkdownImageMetaCache.peekIntrinsicSize(resourceNamespace, url)
             },
         )
     }
@@ -237,20 +212,22 @@ private fun NativeMarkdownImageContent(
         resourceNamespace ?: remember(resourceRevision) { UUID.randomUUID().toString() }
     val client: OkHttpClient = koinInject()
     val svgMarkup = request.svg?.takeIf(String::isNotBlank)
+    val primaryUrl =
+        remember(request.url) { request.url.takeIf { nativeMarkdownHttpsUri(it) != null } }
+    val fallbackUrl =
+        remember(request.fallbackUrl) {
+            request.fallbackUrl?.takeIf { nativeMarkdownHttpsUri(it) != null }
+        }
     val sourceCacheKey =
         remember(imageNamespace, request.url, svgMarkup) {
             if (svgMarkup != null)
-                "inline:$imageNamespace:${svgMarkup.length}:${svgMarkup.hashCode()}:$svgMarkup"
-            else "remote:$imageNamespace:${request.url}"
+                NativeMarkdownImageMetaCache.inlineSourceKey(imageNamespace, svgMarkup)
+            else NativeMarkdownImageMetaCache.remoteSourceKey(imageNamespace, request.url)
         }
     val initialSource =
-        remember(sourceCacheKey, request.url, svgMarkup) {
+        remember(sourceCacheKey, primaryUrl, svgMarkup) {
             NativeMarkdownImageMetaCache.getSource(sourceCacheKey)
-                ?: if (
-                    svgMarkup == null &&
-                        nativeMarkdownHttpsUri(request.url) != null &&
-                        isKnownBitmapImageUrl(request.url)
-                )
+                ?: if (svgMarkup == null && primaryUrl != null && isKnownBitmapImageUrl(primaryUrl))
                     NativeMarkdownImageSource.Bitmap
                 else NativeMarkdownImageSource.Loading
         }
@@ -258,6 +235,7 @@ private fun NativeMarkdownImageContent(
         produceState<NativeMarkdownImageSource>(
             initialSource,
             sourceCacheKey,
+            fallbackUrl,
         ) {
             if (initialSource !== NativeMarkdownImageSource.Loading) {
                 value = initialSource
@@ -265,12 +243,19 @@ private fun NativeMarkdownImageContent(
             }
             val resolved =
                 when {
-                    svgMarkup != null -> parseNativeMarkdownSvg(svgMarkup)
-                    nativeMarkdownHttpsUri(request.url) == null -> NativeMarkdownImageSource.Failed
-                    isKnownBitmapImageUrl(request.url) -> NativeMarkdownImageSource.Bitmap
-                    else -> probeNativeMarkdownImageSource(client, request.url)
+                    svgMarkup != null ->
+                        parseNativeMarkdownSvg(svgMarkup).also {
+                            NativeMarkdownImageMetaCache.putSource(sourceCacheKey, it)
+                        }
+                    primaryUrl == null -> NativeMarkdownImageSource.Failed
+                    else ->
+                        NativeMarkdownImageCoordinator.resolveRemoteSource(
+                            client,
+                            imageNamespace,
+                            primaryUrl,
+                            fallbackUrl,
+                        )
                 }
-            NativeMarkdownImageMetaCache.putSource(sourceCacheKey, resolved)
             value = resolved
         }
     when (val loaded = source) {
@@ -300,8 +285,6 @@ private fun NativeMarkdownImageContent(
     }
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val latestRequest by rememberUpdatedState(request)
-    val primaryUrl = request.url.takeIf { nativeMarkdownHttpsUri(it) != null }
-    val fallbackUrl = request.fallbackUrl?.takeIf { nativeMarkdownHttpsUri(it) != null }
     val contentScale =
         if (
             request.width?.let { it.isFinite() && it > 0f } == true &&
@@ -320,23 +303,19 @@ private fun NativeMarkdownImageContent(
         )
         return
     }
+    val initialUrl =
+        remember(imageNamespace, primaryUrl, fallbackUrl) {
+            NativeMarkdownImageMetaCache.getResolvedUrl(imageNamespace, primaryUrl)?.takeIf {
+                it == primaryUrl || it == fallbackUrl
+            } ?: primaryUrl
+        }
     var currentUrl by
-        remember(imageNamespace, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
+        remember(imageNamespace, primaryUrl, fallbackUrl) { mutableStateOf(initialUrl) }
     key(imageNamespace, currentUrl) {
-        val displaySizeKey =
-            remember(imageNamespace, request.nodeKey, currentUrl) {
-                "$imageNamespace:${request.nodeKey}:$currentUrl"
-            }
         val cachedSize =
-            remember(currentUrl) { NativeMarkdownImageMetaCache.getBitmapSize(currentUrl) }
-        var displaySize by
-            remember(displaySizeKey) {
-                mutableStateOf(
-                    NativeMarkdownImageMetaCache.getDisplaySize(displaySizeKey) ?: IntSize.Zero,
-                )
+            remember(imageNamespace, currentUrl) {
+                NativeMarkdownImageMetaCache.getBitmapSize(imageNamespace, currentUrl)
             }
-        // 只报告一次固有尺寸：之后的解码按显示尺寸进行，不能再回写布局，否则宽度会按
-        // 像素密度逐轮放大。
         var intrinsicReported by
             remember(imageNamespace, currentUrl) { mutableStateOf(cachedSize != null) }
         LaunchedEffect(cachedSize) {
@@ -345,10 +324,9 @@ private fun NativeMarkdownImageContent(
             }
         }
         val state = rememberAsyncImageState()
-        val requestSize = if (intrinsicReported) displaySize else IntSize.Zero
         val imageRequest =
-            remember(context, currentUrl, imageNamespace, requestSize) {
-                nativeMarkdownImageRequest(context, currentUrl, imageNamespace, requestSize)
+            remember(context, currentUrl, imageNamespace) {
+                nativeMarkdownImageRequest(context, currentUrl, imageNamespace)
             }
         val result = state.result
         val failed = result is ImageResult.Error && currentUrl == (fallbackUrl ?: primaryUrl)
@@ -359,11 +337,17 @@ private fun NativeMarkdownImageContent(
             if (!currentDocument()) return@LaunchedEffect
             when (result) {
                 is ImageResult.Success -> {
-                    // 只采用首次加载的原图尺寸，之后按显示尺寸解码不再回写布局。
                     if (!intrinsicReported) {
                         intrinsicReported = true
                         val size = IntSize(result.imageInfo.width, result.imageInfo.height)
-                        NativeMarkdownImageMetaCache.putBitmapSize(currentUrl, size)
+                        NativeMarkdownImageMetaCache.putBitmapSize(imageNamespace, currentUrl, size)
+                        if (currentUrl != primaryUrl) {
+                            NativeMarkdownImageMetaCache.putBitmapSize(
+                                imageNamespace,
+                                primaryUrl,
+                                size,
+                            )
+                        }
                         latestRequest.onIntrinsicSize?.invoke(size.width, size.height)
                     }
                 }
@@ -371,6 +355,11 @@ private fun NativeMarkdownImageContent(
                     if (
                         currentUrl == primaryUrl && fallbackUrl != null && fallbackUrl != primaryUrl
                     ) {
+                        NativeMarkdownImageMetaCache.putResolvedUrl(
+                            imageNamespace,
+                            primaryUrl,
+                            fallbackUrl,
+                        )
                         currentUrl = fallbackUrl
                     } else {
                         latestRequest.onError?.invoke(strings.Markdown.ImageLoadFailed)
@@ -379,15 +368,7 @@ private fun NativeMarkdownImageContent(
                 else -> Unit
             }
         }
-        Box(
-            modifier.onSizeChanged { size ->
-                if (size.width > 0 && size.height > 0 && displaySize != size) {
-                    NativeMarkdownImageMetaCache.putDisplaySize(displaySizeKey, size)
-                    displaySize = size
-                }
-            },
-            propagateMinConstraints = true,
-        ) {
+        Box(modifier, propagateMinConstraints = true) {
             AsyncImage(
                 request = imageRequest,
                 contentDescription = request.alt,

@@ -47,6 +47,7 @@ fun NativeHtmlDocument(
     scrollToAnchor: String? = null,
     maxViewportHeightPx: Int = Int.MAX_VALUE,
     documentRevision: Any? = null,
+    hostedSelection: Boolean = false,
 ) {
     require(maxViewportHeightPx > 0)
     val documentModifier =
@@ -65,6 +66,7 @@ fun NativeHtmlDocument(
         scrollToAnchor = scrollToAnchor,
         contentPadding = PaddingValues(),
         documentRevision = documentRevision,
+        hostedSelection = hostedSelection,
     )
 }
 
@@ -112,24 +114,27 @@ fun NativeHtmlViewport(
         val index = blocksState.resolveAnchorIndex(anchor) ?: return@LaunchedEffect
         listState.animateScrollToItem(index)
     }
-    LazyColumn(
-        state = listState,
-        contentPadding = contentPadding,
-        modifier =
-            modifier.fillMaxSize().testTag("native-html:viewport-scroll").onGloballyPositioned {
-                coordinates ->
-                if (!ready && coordinates.size.width > 0 && coordinates.size.height > 0) {
-                    ready = true
-                    latestActions.onReady?.invoke()
-                }
-            },
-    ) {
-        items(
-            count = blocksState.slices.size,
-            key = { blocksState.slices[it].key },
-            contentType = { blocksState.contentType(it) },
-        ) { index ->
-            NativeHtmlBlockItem(blocksState, index)
+    SelectionContainer(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            modifier =
+                Modifier.fillMaxSize()
+                    .testTag("native-html:viewport-scroll")
+                    .onGloballyPositioned { coordinates ->
+                        if (!ready && coordinates.size.width > 0 && coordinates.size.height > 0) {
+                            ready = true
+                            latestActions.onReady?.invoke()
+                        }
+                    },
+        ) {
+            items(
+                count = blocksState.slices.size,
+                key = { blocksState.slices[it].key },
+                contentType = { blocksState.contentType(it) },
+            ) { index ->
+                NativeHtmlBlockItem(blocksState, index, hostedSelection = true)
+            }
         }
     }
 }
@@ -144,6 +149,7 @@ private fun NativeHtmlContainer(
     scrollToAnchor: String?,
     contentPadding: PaddingValues,
     documentRevision: Any?,
+    hostedSelection: Boolean,
 ) {
     val expanded = remember(content, documentRevision) { mutableStateMapOf<String, Boolean>() }
     val requesters =
@@ -186,24 +192,38 @@ private fun NativeHtmlContainer(
             },
         propagateMinConstraints = true,
     ) {
+        val viewportWidthCssPx = maxWidth.value
         val context =
-            NativeHtmlRenderContext(
+            remember(
                 style,
                 actions,
                 slots,
                 expanded,
                 requesters,
-                cssTypography.bodyStyle(),
                 openAnchor,
-                viewportWidthCssPx = maxWidth.value,
-                cssTypography = cssTypography,
-                layoutCache = layoutCache,
-            )
-        SelectionContainer {
+                viewportWidthCssPx,
+                cssTypography,
+                layoutCache,
+            ) {
+                NativeHtmlRenderContext(
+                    style,
+                    actions,
+                    slots,
+                    expanded,
+                    requesters,
+                    cssTypography.bodyStyle(),
+                    openAnchor,
+                    viewportWidthCssPx = viewportWidthCssPx,
+                    cssTypography = cssTypography,
+                    layoutCache = layoutCache,
+                )
+            }
+        val documentBody: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth().padding(contentPadding)) {
                 NativeHtmlChildren(content.children, context)
             }
         }
+        if (hostedSelection) documentBody() else SelectionContainer { documentBody() }
     }
 }
 
@@ -214,8 +234,8 @@ internal class NativeHtmlLayoutCache {
     private val scrollStates = HashMap<String, ScrollState>()
     private val tabWidthMaps = HashMap<String, SnapshotStateMap<String, Float>>()
 
-    fun imageSizeState(key: String): MutableState<IntSize?> =
-        imageSizes.getOrPut(key) { mutableStateOf(null) }
+    fun imageSizeState(key: String, initial: IntSize? = null): MutableState<IntSize?> =
+        imageSizes.getOrPut(key) { mutableStateOf(initial) }
 
     fun scrollState(key: String): ScrollState = scrollStates.getOrPut(key) { ScrollState(0) }
 
@@ -250,6 +270,9 @@ internal fun nativeHtmlNodeModifier(
     context: NativeHtmlRenderContext,
     modifier: Modifier = Modifier,
 ): Modifier {
+    val id = element.attr("data-fixture-id") ?: element.attr("id") ?: element.key
+    val tagged = modifier.testTag("html:$id")
+    if (element.semantic.anchorNames.isEmpty()) return tagged
     val requester = remember(element.key) { BringIntoViewRequester() }
     DisposableEffect(element.key, context.anchorRequesters) {
         context.anchorRequesters[element.key] = requester
@@ -259,26 +282,54 @@ internal fun nativeHtmlNodeModifier(
             }
         }
     }
-    val id = element.attr("data-fixture-id") ?: element.attr("id") ?: element.key
-    return modifier.bringIntoViewRequester(requester).testTag("html:$id")
+    return tagged.bringIntoViewRequester(requester)
 }
 
-internal fun HtmlElement.classes(): Set<String> =
-    attr("class")?.splitToSequence(' ', '\t', '\r', '\n')?.filter(String::isNotEmpty)?.toSet()
-        ?: emptySet()
+internal fun HtmlElement.classes(): Set<String> {
+    val raw = attr("class") ?: return emptySet()
+    val len = raw.length
+    var i = 0
+    while (i < len && raw[i].isAsciiSpace()) i++
+    if (i >= len) return emptySet()
+    val result = LinkedHashSet<String>()
+    while (i < len) {
+        val start = i
+        while (i < len && !raw[i].isAsciiSpace()) i++
+        result.add(raw.substring(start, i))
+        while (i < len && raw[i].isAsciiSpace()) i++
+    }
+    return result
+}
 
-internal fun HtmlElement.cssProperty(name: String): String? =
-    attr("style")
-        ?.split(';')
-        ?.mapNotNull { declaration ->
-            val separator = declaration.indexOf(':')
-            if (separator < 0) null
-            else
-                declaration.take(separator).trim().lowercase() to
-                    declaration.drop(separator + 1).trim()
+internal fun HtmlElement.cssProperty(name: String): String? {
+    val raw = attr("style") ?: return null
+    val targetLen = name.length
+    val len = raw.length
+    var matched: String? = null
+    var pos = 0
+    while (pos < len) {
+        val semi = raw.indexOf(';', pos).let { if (it < 0) len else it }
+        val colon = raw.indexOf(':', pos)
+        if (colon in pos until semi) {
+            var kStart = pos
+            var kEnd = colon
+            while (kStart < kEnd && raw[kStart].isWhitespace()) kStart++
+            while (kEnd > kStart && raw[kEnd - 1].isWhitespace()) kEnd--
+            if (
+                kEnd - kStart == targetLen &&
+                    raw.regionMatches(kStart, name, 0, targetLen, ignoreCase = true)
+            ) {
+                var vStart = colon + 1
+                var vEnd = semi
+                while (vStart < vEnd && raw[vStart].isWhitespace()) vStart++
+                while (vEnd > vStart && raw[vEnd - 1].isWhitespace()) vEnd--
+                matched = raw.substring(vStart, vEnd)
+            }
         }
-        ?.lastOrNull { it.first == name.lowercase() }
-        ?.second
+        pos = semi + 1
+    }
+    return matched
+}
 
 internal fun HtmlElement.cssDimension(name: String): Float? =
     (cssProperty(name) ?: attr(name))?.trim()?.removeSuffix("px")?.toFloatOrNull()
@@ -286,11 +337,7 @@ internal fun HtmlElement.cssDimension(name: String): Float? =
 internal fun HtmlElement.isHidden(dark: Boolean): Boolean {
     if (attr("hidden") != null) return true
     if (cssProperty("display") == "none" || cssProperty("visibility") == "hidden") return true
-    if (
-        classes().any {
-            it == "anchor" || it == "email-hidden-toggle" || it == "email-hidden-reply"
-        }
-    ) {
+    if (hasClass("anchor") || hasClass("email-hidden-toggle") || hasClass("email-hidden-reply")) {
         return true
     }
     val target = attr("href") ?: attr("src")
@@ -298,3 +345,6 @@ internal fun HtmlElement.isHidden(dark: Boolean): Boolean {
     if (!dark && target?.endsWith("#gh-dark-mode-only") == true) return true
     return false
 }
+
+private fun Char.isAsciiSpace(): Boolean =
+    this == ' ' || this == '\t' || this == '\r' || this == '\n'

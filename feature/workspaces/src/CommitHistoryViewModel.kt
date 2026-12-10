@@ -104,8 +104,6 @@ internal class CommitHistoryViewModel(
 
     private fun loadFirstPage() {
         loadJob?.cancel()
-        mutableUiState.value =
-            mutableUiState.value.copy(loading = true, error = null, loadingMore = false)
         loadPage(after = null, append = false)
     }
 
@@ -115,7 +113,7 @@ internal class CommitHistoryViewModel(
         val ref = mutableUiState.value.ref
         mutableUiState.value =
             if (append) mutableUiState.value.copy(loadingMore = true, loadMoreError = null)
-            else mutableUiState.value.copy(loading = true, error = null)
+            else mutableUiState.value.copy(loading = true, error = null, loadingMore = false)
         loadJob = viewModelScope.launch {
             try {
                 val page =

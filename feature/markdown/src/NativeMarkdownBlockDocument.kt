@@ -17,6 +17,7 @@ import moe.yumeyuka.markdown.compose.NativeHtmlBlocksState
 import moe.yumeyuka.markdown.compose.rememberNativeHtmlBlocksState
 import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRepository
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.LocalMarkdownSelectionHosted
 import moe.yumeyuka.yumehub.ui.component.MarkdownActions
 import moe.yumeyuka.yumehub.ui.component.MarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
@@ -119,6 +120,7 @@ private fun rememberScopedNativeMarkdownBlockDocument(
                     isInteractive = binding.allowsInteraction,
                     mediaActive = binding.allowsInteraction() && resumed,
                     resourceRevision = document.revision,
+                    cacheNamespace = document.cacheNamespace,
                 )
             val anchoredActions =
                 remember(binding.actions, document.request.pageUrl) {
@@ -183,7 +185,12 @@ private class NativeMarkdownBlockDocumentImpl(
     @Composable
     override fun Block(index: Int, modifier: Modifier) {
         val state = blocksState ?: return
-        NativeHtmlBlockItem(state = state, index = index, modifier = modifier)
+        NativeHtmlBlockItem(
+            state = state,
+            index = index,
+            modifier = modifier,
+            hostedSelection = LocalMarkdownSelectionHosted.current,
+        )
     }
 
     @Composable

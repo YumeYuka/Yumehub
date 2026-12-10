@@ -43,10 +43,10 @@ import moe.yumeyuka.yumehub.core.model.githubWebUri
 import moe.yumeyuka.yumehub.ui.component.LocalEditorFocusReady
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.HeaderMotionController
-import moe.yumeyuka.yumehub.ui.navigation.NavigationHeaderOverlay
 import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
 import moe.yumeyuka.yumehub.ui.navigation.LocalHeaderMotion
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
+import moe.yumeyuka.yumehub.ui.navigation.NavigationHeaderOverlay
 
 private const val MinPredictiveBackPercent = 1f
 private const val MaxPredictiveBackPercent = 100f
@@ -55,7 +55,8 @@ private const val MaxPredictiveBackPercent = 100f
 private val yumePageAnimator = fade(tween(300)) + slide(tween(400)) + scale(tween(500))
 
 private fun routeStackAnimation(): StackAnimation<RouteEntry, RouteChild> =
-    // RouteChild already consumes pointer input on non-top pages, so the outgoing page cannot react.
+    // RouteChild already consumes pointer input on non-top pages, so the outgoing page cannot
+    // react.
     // Decompose's full-screen overlay would also block the page that just arrived until every
     // combined animator finishes (the 500 ms scale), which reads as dead taps after the slide.
     stackAnimation(animator = RouteEntryAnimator, disableInputDuringAnimation = false)
@@ -70,10 +71,14 @@ private object RouteEntryAnimator : StackAnimator {
     ) {
         var finished by remember(direction, isInitial) { mutableStateOf(isInitial) }
         val entering = direction == Direction.ENTER_FRONT || direction == Direction.ENTER_BACK
-        yumePageAnimator(direction, isInitial, {
-            finished = true
-            onFinished()
-        }) { modifier ->
+        yumePageAnimator(
+            direction,
+            isInitial,
+            {
+                finished = true
+                onFinished()
+            },
+        ) { modifier ->
             CompositionLocalProvider(
                 LocalRouteEntryReady provides (direction != Direction.ENTER_FRONT || finished),
                 LocalCardMotionEnabled provides (entering && finished),
@@ -238,12 +243,6 @@ internal class AppNavigationComponent(
         resetStacks()
     }
 
-    fun ensureSession(login: String) {
-        if (sessionLogin == login) return
-        sessionLogin = login
-        resetStacks()
-    }
-
     private fun resetStacks() {
         mainTabState = MainTab.Home
         state.locked = false
@@ -307,14 +306,16 @@ internal fun AppNavContainer(
         LocalNavigationEventDispatcherOwner provides dispatcherOwner,
         LocalHeaderMotion provides headerMotion,
     ) {
-        val navBackdrop = if (GlasmioTheme.appearance.usesBackdrop) rememberLayerBackdrop() else null
+        val navBackdrop =
+            if (GlasmioTheme.appearance.usesBackdrop) rememberLayerBackdrop() else null
         Box(modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize()
                     .then(
                         if (navBackdrop == null) Modifier
-                        else Modifier.layerBackdrop(navBackdrop, reuseContent = true)
-                            .trackBackdropPosition(navBackdrop),
+                        else
+                            Modifier.layerBackdrop(navBackdrop, reuseContent = true)
+                                .trackBackdropPosition(navBackdrop),
                     )
                     .background(GlasmioTheme.colors.groupedBackground),
             ) {

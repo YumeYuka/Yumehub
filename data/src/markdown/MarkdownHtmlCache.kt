@@ -22,9 +22,20 @@ internal data class MarkdownHtmlKey(
 // UTF-16 保留原始 String 的每个代码单元，避免非法代理字符经 UTF-8 替换后碰撞。
 internal fun markdownSourceVersion(text: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    for (character in text) {
-        digest.update((character.code ushr 8).toByte())
-        digest.update(character.code.toByte())
+    val len = text.length
+    if (len > 0) {
+        val buf = ByteArray(minOf(len * 2, 2048))
+        var offset = 0
+        for (i in 0 until len) {
+            val code = text[i].code
+            buf[offset++] = (code ushr 8).toByte()
+            buf[offset++] = code.toByte()
+            if (offset == buf.size) {
+                digest.update(buf, 0, offset)
+                offset = 0
+            }
+        }
+        if (offset > 0) digest.update(buf, 0, offset)
     }
     return digest.digest().toHexString()
 }

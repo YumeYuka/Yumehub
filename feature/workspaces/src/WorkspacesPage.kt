@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -89,7 +88,6 @@ fun WorkspacesPage(
         refreshOnFirstActivation = false,
         onRefresh = viewModel::refresh,
     )
-    val branches by viewModel.branches.uiState.collectAsStateWithLifecycle()
     val host = requireNotNull(LocalAppPageHost.current)
     val open = moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler()
     val openExternal = rememberExternalUriHandler()
@@ -97,13 +95,9 @@ fun WorkspacesPage(
     val latestStrings by rememberUpdatedState(strings)
     val latestContext by rememberUpdatedState(context)
     var branchPickerVisible by rememberSaveable { mutableStateOf(false) }
-    var activeRef by remember { mutableStateOf(state.ref) }
-    var branchEpoch by remember { mutableIntStateOf(0) }
     val currentRef = state.ref
-    if (currentRef != null && currentRef != activeRef) {
-        if (activeRef != null) branchEpoch++
-        activeRef = currentRef
-    }
+    val refTracker = remember { RefEpochTracker(currentRef) }
+    val branchEpoch = refTracker.epochFor(currentRef)
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -194,12 +188,9 @@ fun WorkspacesPage(
     )
     WorkspaceBranchSheet(
         visible = branchPickerVisible,
-        branches = branches,
+        branches = viewModel.branches,
         selectedBranch = state.ref,
         onDismiss = { branchPickerVisible = false },
-        onRetry = viewModel.branches::retry,
-        onLoadMore = viewModel.branches::loadMore,
-        onQueryChange = viewModel.branches::search,
         onSelect = { branch ->
             if (host.navigationEnabled) viewModel.switchBranch(branch)
             branchPickerVisible = false
@@ -290,17 +281,22 @@ private fun ColumnScope.WorkspacesScreen(
                         (state.entries as? WorkspacesLoad.Ready)?.value ?: return@SkeletonSwap
                     if (entries.isNotEmpty()) {
                         LazyColumn(state = directoryScroll, userScrollEnabled = scrollingEnabled) {
-                            itemsIndexed(entries, key = { _, entry -> entry.path }) { index, entry
-                                ->
+                            itemsIndexed(
+                                entries,
+                                key = { _, entry -> entry.path },
+                                contentType = { _, entry ->
+                                    if (entry.directory) "dir" else "file"
+                                },
+                            ) { index, entry ->
+                                val rawUpdatedAt =
+                                    if (entry.directory) null else state.updatedAt[entry.path]
+                                val updatedAt =
+                                    remember(rawUpdatedAt, strings) {
+                                        workspaceRelativeTime(rawUpdatedAt, strings)
+                                    }
                                 WorkspaceRow(
                                     entry = entry,
-                                    updatedAt =
-                                        if (entry.directory) null
-                                        else
-                                            workspaceRelativeTime(
-                                                state.updatedAt[entry.path],
-                                                strings,
-                                            ),
+                                    updatedAt = updatedAt,
                                     enabled = enabled && !entry.submodule,
                                     showTopSeparator = index > 0,
                                     onClick = {
@@ -311,7 +307,11 @@ private fun ColumnScope.WorkspacesScreen(
                             }
                         }
                     } else {
-                        EmptyState(scene = EmptyScene.Inbox, title = strings.Empty)
+                        GlasmioListRow(
+                            title = strings.Empty,
+                            showDisclosure = false,
+                            showTopSeparator = false,
+                        )
                     }
                 }
             }
@@ -356,7 +356,8 @@ internal fun WorkspaceCommitCard(
         commit?.authorLogin?.takeIf(String::isNotBlank)
             ?: commit?.authorName?.takeIf(String::isNotBlank)
             ?: strings.UnknownAuthor
-    val time = workspaceRelativeTime(commit?.committedDate, strings)
+    val committedDate = commit?.committedDate
+    val time = remember(committedDate, strings) { workspaceRelativeTime(committedDate, strings) }
     CommitSummary(
         message = commit?.message?.takeIf(String::isNotBlank) ?: strings.NoCommit,
         author = author,
@@ -391,6 +392,18 @@ private fun WorkspaceRow(
         enabled = enabled,
         onClick = if (enabled) onClick else null,
     )
+}
+
+private class RefEpochTracker(private var activeRef: String?) {
+    private var epoch = 0
+
+    fun epochFor(ref: String?): Int {
+        if (ref != null && ref != activeRef) {
+            if (activeRef != null) epoch++
+            activeRef = ref
+        }
+        return epoch
+    }
 }
 
 private fun workspaceRelativeTime(

@@ -1,15 +1,107 @@
 package moe.yumeyuka.yumehub.ui.navigation
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 
-/** 与普通 item 相同的 key、类型与作用域契约，宿主据此区分正文和列表文字。 */
+/** 只隔离普通列表文字，不增加布局或改变 LazyColumn 的 key、类型与实际 item 作用域。 */
+@OptIn(ExperimentalFoundationApi::class)
+internal class ReadingLazyListScope(
+    private val delegate: LazyListScope,
+    private val upstreamBringIntoViewSpec: BringIntoViewSpec,
+) : LazyListScope {
+    override fun item(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable LazyItemScope.() -> Unit,
+    ) {
+        delegate.item(key, contentType) {
+            val itemScope = this
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides this@ReadingLazyListScope.upstreamBringIntoViewSpec,
+            ) {
+                DisableSelection { content(itemScope) }
+            }
+        }
+    }
+
+    override fun items(
+        count: Int,
+        key: ((Int) -> Any)?,
+        contentType: (Int) -> Any?,
+        itemContent: @Composable LazyItemScope.(Int) -> Unit,
+    ) {
+        delegate.items(count, key, contentType) { index ->
+            val itemScope = this
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides this@ReadingLazyListScope.upstreamBringIntoViewSpec,
+            ) {
+                DisableSelection { itemContent(itemScope, index) }
+            }
+        }
+    }
+
+    override fun stickyHeader(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable LazyItemScope.(Int) -> Unit,
+    ) {
+        delegate.stickyHeader(key, contentType) { globalIndex ->
+            val itemScope = this
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides this@ReadingLazyListScope.upstreamBringIntoViewSpec,
+            ) {
+                DisableSelection { content(itemScope, globalIndex) }
+            }
+        }
+    }
+
+    fun readingItem(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable LazyItemScope.() -> Unit,
+    ) {
+        delegate.item(key, contentType) {
+            val itemScope = this
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides this@ReadingLazyListScope.upstreamBringIntoViewSpec,
+            ) {
+                content(itemScope)
+            }
+        }
+    }
+
+    fun readingItems(
+        count: Int,
+        key: ((Int) -> Any)?,
+        contentType: (Int) -> Any?,
+        itemContent: @Composable LazyItemScope.(Int) -> Unit,
+    ) {
+        delegate.items(count, key, contentType) { index ->
+            val itemScope = this
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides this@ReadingLazyListScope.upstreamBringIntoViewSpec,
+            ) {
+                itemContent(itemScope, index)
+            }
+        }
+    }
+}
+
+/** 列表宿主下显式允许正文跨块选择；普通 LazyListScope 直接保留原 item。 */
 fun LazyListScope.readingItem(
     key: Any? = null,
     contentType: Any? = null,
     content: @Composable LazyItemScope.() -> Unit,
-) = item(key, contentType, content)
+) {
+    if (this is ReadingLazyListScope) this.readingItem(key, contentType, content)
+    else item(key, contentType, content)
+}
 
 /** 与 count 版 items 保持同一 paging/key/type 契约，不提前读取任何条目。 */
 fun LazyListScope.readingItems(
@@ -17,4 +109,7 @@ fun LazyListScope.readingItems(
     key: ((Int) -> Any)? = null,
     contentType: (Int) -> Any? = { null },
     itemContent: @Composable LazyItemScope.(Int) -> Unit,
-) = items(count, key, contentType, itemContent)
+) {
+    if (this is ReadingLazyListScope) this.readingItems(count, key, contentType, itemContent)
+    else items(count, key, contentType, itemContent)
+}

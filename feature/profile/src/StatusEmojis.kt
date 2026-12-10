@@ -21,6 +21,9 @@ internal data class StatusEmojiCategory(val category: String, val emojis: List<S
 /** 别名资源来自 github/gemoji 的 db/emoji.json，运行时只读取本地文件。 */
 private object StatusEmojiAliases {
     @Volatile private var cached: Map<String, String>? = null
+    @Volatile private var cachedCategories: List<StatusEmojiCategory>? = null
+
+    fun peek(): Map<String, String>? = cached
 
     @Synchronized
     fun load(context: Context): Map<String, String> =
@@ -30,6 +33,15 @@ private object StatusEmojiAliases {
                     .jsonObject
                     .mapValues { (_, value) -> value.jsonPrimitive.content }
                     .also { cached = it }
+            }
+
+    @Synchronized
+    fun loadCategories(context: Context): List<StatusEmojiCategory> =
+        cachedCategories
+            ?: context.resources.openRawResource(R.raw.status_emojis).use { input ->
+                parseStatusEmojiCategories(input.bufferedReader(Charsets.UTF_8).readText()).also {
+                    cachedCategories = it
+                }
             }
 }
 
@@ -44,15 +56,20 @@ internal fun resolveStatusEmoji(value: String, aliases: Map<String, String>): St
 @Composable
 internal fun rememberStatusEmoji(value: String): State<String> {
     val context = LocalContext.current.applicationContext
-    val initial = resolveStatusEmoji(value, emptyMap())
+    val cachedAliases = StatusEmojiAliases.peek()
+    val trimmed = value.trim()
+    val isShortcode = trimmed.startsWith(':') && trimmed.endsWith(':')
+    val initial =
+        if (isShortcode && cachedAliases != null) resolveStatusEmoji(trimmed, cachedAliases)
+        else if (isShortcode) "" else trimmed
     // 切换表情时重新建立展示状态，避免短暂沿用上一个状态的表情。
     return key(value, context) {
         produceState(initial) {
-            if (value.trim().startsWith(':') && value.trim().endsWith(':')) {
+            if (isShortcode && cachedAliases == null) {
                 this.value =
                     try {
                         withContext(Dispatchers.IO) {
-                            resolveStatusEmoji(value, StatusEmojiAliases.load(context))
+                            resolveStatusEmoji(trimmed, StatusEmojiAliases.load(context))
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -66,9 +83,7 @@ internal fun rememberStatusEmoji(value: String): State<String> {
 }
 
 internal fun loadStatusEmojiCategories(context: Context): List<StatusEmojiCategory> =
-    context.resources.openRawResource(R.raw.status_emojis).use { input ->
-        parseStatusEmojiCategories(input.bufferedReader(Charsets.UTF_8).readText())
-    }
+    StatusEmojiAliases.loadCategories(context)
 
 /** 使用 JSON 树解析打包资源，不依赖 feature 模块未启用的序列化编译器插件。 */
 internal fun parseStatusEmojiCategories(source: String): List<StatusEmojiCategory> {

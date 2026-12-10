@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -8,11 +9,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.neoruaa.glasmio.core.GlasmioTheme
 import java.util.LinkedHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -28,6 +36,8 @@ import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRepository
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import moe.yumeyuka.yumehub.ui.component.isEmptyStateNetworkFailure
 import moe.yumeyuka.yumehub.ui.component.placeholders.DocumentGeometry
+import okhttp3.OkHttpClient
+import org.koin.compose.koinInject
 
 /** 引用身份区分 A → B → A 的内容更新，不把相同原文误认为同一轮请求。 */
 internal class NativeMarkdownRevision
@@ -37,6 +47,7 @@ internal data class NativeMarkdownDocument(
     val revision: NativeMarkdownRevision,
     val content: HtmlDocument,
     val geometry: DocumentGeometry,
+    val cacheNamespace: String,
 )
 
 internal enum class NativeMarkdownFailure {
@@ -156,11 +167,22 @@ internal fun rememberNativeMarkdownDocument(
 ): NativeMarkdownDocumentState {
     val request = content.copy(scrollToAnchor = null)
     val viewerLogin = repository.viewerLogin
+    val context = LocalContext.current.applicationContext
+    val client: OkHttpClient = koinInject()
+    val dark = GlasmioTheme.colors.isDark
+    val density = LocalDensity.current.density
+    val viewportWidthCssPx = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
     val documentCache: NativeMarkdownDocumentCacheViewModel =
         viewModel(key = "github-markdown-document-cache")
     val session = repository.sessionRevision.value
     var retry by remember(request) { mutableIntStateOf(0) }
     val revision = remember(request, retry, viewerLogin) { NativeMarkdownRevision() }
+    val cacheNamespace =
+        remember(session, retry) {
+            if (retry == 0) "session:$session" else "session:$session:r$retry"
+        }
+    val prefetchScope = remember(revision) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    DisposableEffect(prefetchScope) { onDispose { prefetchScope.cancel() } }
     val cachedDocument =
         remember(request, viewerLogin, retry, documentCache, session) {
             documentCache.bindSession(session)
@@ -172,11 +194,17 @@ internal fun rememberNativeMarkdownDocument(
         remember(revision) {
             mutableStateOf(
                 cachedDocument?.let {
-                    NativeMarkdownDocument(request, revision, it.content, it.geometry)
+                    NativeMarkdownDocument(
+                        request,
+                        revision,
+                        it.content,
+                        it.geometry,
+                        cacheNamespace,
+                    )
                 },
             )
         }
-    var loading by remember(request, retry, viewerLogin) { mutableStateOf(cachedDocument == null) }
+    var loading by remember(revision) { mutableStateOf(cachedDocument == null) }
     var failure by remember(revision) { mutableStateOf<NativeMarkdownFailure?>(null) }
     var finished by remember(revision) { mutableStateOf(cachedDocument != null) }
 
@@ -231,9 +259,27 @@ internal fun rememberNativeMarkdownDocument(
                 parsed = parse(html)
             }
             ensureActive()
+            prefetchInitialMarkdownImages(
+                context = context,
+                client = client,
+                cacheNamespace = cacheNamespace,
+                document = parsed,
+                dark = dark,
+                density = density,
+                viewportWidthCssPx = viewportWidthCssPx,
+                backgroundScope = prefetchScope,
+            )
+            ensureActive()
             if (latestAccount.value() && latestRevision.value === revision) {
                 val cached = documentCache.put(request, viewerLogin, html, parsed)
-                document = NativeMarkdownDocument(request, revision, parsed, cached.geometry)
+                document =
+                    NativeMarkdownDocument(
+                        request,
+                        revision,
+                        parsed,
+                        cached.geometry,
+                        cacheNamespace,
+                    )
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -255,15 +301,31 @@ internal fun rememberNativeMarkdownDocument(
             }
         }
     }
-    return NativeMarkdownDocumentState(
-        request = request,
-        revision = revision,
-        document = document,
-        loading = loading,
-        failure = failure,
-        requestEnabled = requestEnabled,
-        retry = { retry++ },
-    )
+    LaunchedEffect(document, dark, cacheNamespace, requestEnabled) {
+        val current = document ?: return@LaunchedEffect
+        if (!requestEnabled) return@LaunchedEffect
+        prefetchRemainingMarkdownImages(
+            context = context,
+            client = client,
+            cacheNamespace = cacheNamespace,
+            document = current.content,
+            dark = dark,
+            density = density,
+            viewportWidthCssPx = viewportWidthCssPx,
+        )
+    }
+    val onRetry: () -> Unit = remember(request) { { retry++ } }
+    return remember(request, revision, document, loading, failure, requestEnabled, onRetry) {
+        NativeMarkdownDocumentState(
+            request = request,
+            revision = revision,
+            document = document,
+            loading = loading,
+            failure = failure,
+            requestEnabled = requestEnabled,
+            retry = onRetry,
+        )
+    }
 }
 
 internal fun shouldUnfurlNativeMarkdownReferences(
@@ -275,15 +337,17 @@ internal fun shouldUnfurlNativeMarkdownReferences(
     if (request.nodeId.isNullOrBlank()) return false
     // Release 的 descriptionHTML 无展开参数，不能用工作项正文查询替换。
     if (request.pageUrl?.let(::parseGithubLink) is GithubLinkTarget.Releases) return false
-    fun hasExpandedReference(nodes: List<HtmlNode>): Boolean =
-        nodes.filterIsInstance<HtmlElement>().any {
-            it.tag == "svg" || it.hasClass("issue-shorthand") || hasExpandedReference(it.children)
-        }
-    fun needsUnfurl(nodes: List<HtmlNode>): Boolean =
-        nodes.filterIsInstance<HtmlElement>().any { element ->
-            (element.tag == "a" &&
-                element.hasClass("issue-link") &&
-                !hasExpandedReference(element.children)) || needsUnfurl(element.children)
-        }
+    fun hasExpandedReference(nodes: List<HtmlNode>): Boolean = nodes.any { node ->
+        node is HtmlElement &&
+            (node.tag == "svg" ||
+                node.hasClass("issue-shorthand") ||
+                hasExpandedReference(node.children))
+    }
+    fun needsUnfurl(nodes: List<HtmlNode>): Boolean = nodes.any { node ->
+        node is HtmlElement &&
+            ((node.tag == "a" &&
+                node.hasClass("issue-link") &&
+                !hasExpandedReference(node.children)) || needsUnfurl(node.children))
+    }
     return needsUnfurl(document.children)
 }

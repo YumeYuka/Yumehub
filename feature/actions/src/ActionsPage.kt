@@ -347,8 +347,7 @@ fun ActionsPage(
                 vm.artifactFailure != null ||
                 artifacts?.next != null
         val artifactCount = files.size + if (artifactStatus) 1 else 0
-        val artifactsEmpty = artifacts != null && files.isEmpty() && !artifactStatus
-        if (artifactCount > 0 || artifactsEmpty)
+        if (artifactCount > 0)
             item(key = "artifacts-heading") {
                 SectionHeader(strings.Release.Artifacts, Modifier.padding(bottom = 8.dp))
             }
@@ -376,10 +375,6 @@ fun ActionsPage(
                 }
             }
         }
-        if (artifactsEmpty)
-            item(key = "artifacts-empty") {
-                EmptyState(EmptyScene.Inbox, strings.Activity.NoArtifacts)
-            }
         if (artifactStatus)
             item(key = "artifacts-status") {
                 LazyGroupedRow(files.size, artifactCount) {
@@ -429,11 +424,21 @@ fun ActionsPage(
         }
         if (detail != null && jobs.isEmpty() && !jobStatus)
             item(key = "jobs-empty") {
-                EmptyState(
-                    EmptyScene.Inbox,
-                    strings.Activity.NoJobs,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
+                if (artifactCount == 0) {
+                    EmptyState(
+                        EmptyScene.Inbox,
+                        strings.Activity.NoJobs,
+                        modifier = Modifier.fillParentMaxHeight(),
+                    )
+                } else {
+                    GlasmioGroupedList(Modifier.padding(top = 12.dp)) {
+                        GlasmioListRow(
+                            title = strings.Activity.NoJobs,
+                            showDisclosure = false,
+                            showTopSeparator = false,
+                        )
+                    }
+                }
             }
         if (jobStatus)
             item(key = "jobs-status") {

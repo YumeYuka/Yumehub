@@ -136,11 +136,15 @@ fun HomePage(
             ListSection(strings.Favorites) {
                 val failure = (state as? HomeFavoritesState.Error)?.cause
                 if (failure != null) {
-                    if (failure.isEmptyStateNetworkFailure()) {
-                        OfflineEmptyState()
-                    } else {
-                        EmptyState(scene = EmptyScene.Inbox, title = strings.FavoritesLoadFailed)
-                    }
+                    GlasmioListRow(
+                        title =
+                            if (failure.isEmptyStateNetworkFailure()) common.NoOfflineData
+                            else strings.FavoritesLoadFailed,
+                        detail = common.Retry,
+                        showDisclosure = false,
+                        showTopSeparator = false,
+                        onClick = viewModel::retry,
+                    )
                 }
                 LoadingContent(
                     loading = state == HomeFavoritesState.Loading,
@@ -148,10 +152,11 @@ fun HomePage(
                 ) {
                     if (favorites == null) return@LoadingContent
                     if (favorites.repositories.isEmpty()) {
-                        EmptyState(
-                            scene = EmptyScene.Inbox,
+                        GlasmioListRow(
                             title = strings.NoFavorites,
-                            description = strings.FavoritesHint,
+                            subtitle = strings.FavoritesHint,
+                            showDisclosure = false,
+                            showTopSeparator = false,
                         )
                     } else
                         Column {
@@ -181,13 +186,15 @@ fun HomePage(
             editingWork = false
         },
     )
-    PendingMutationsSheet(
-        visible = pendingSheetVisible && pendingMutations.isNotEmpty(),
-        pending = pendingMutations,
-        allStrings = allStrings,
-        onDismiss = { pendingSheetVisible = false },
-        onAcknowledge = { acknowledgeCandidate = it },
-    )
+    if (pendingMutations.isNotEmpty()) {
+        PendingMutationsSheet(
+            visible = pendingSheetVisible,
+            pending = pendingMutations,
+            allStrings = allStrings,
+            onDismiss = { pendingSheetVisible = false },
+            onAcknowledge = { acknowledgeCandidate = it },
+        )
+    }
     acknowledgeCandidate?.let { candidate ->
         MutationAcknowledgementDialog(
             onDismiss = { acknowledgeCandidate = null },

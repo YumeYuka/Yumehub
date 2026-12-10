@@ -30,21 +30,21 @@ import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.core.model.WorkTarget
-import moe.yumeyuka.yumehub.ui.component.rememberWorkRowProjection
-import moe.yumeyuka.yumehub.ui.component.workMergeProgress
 import moe.yumeyuka.yumehub.data.api.dto.NotificationDto
 import moe.yumeyuka.yumehub.data.api.dto.NotificationPreviewDto
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.WorkStatusTokens
 import moe.yumeyuka.yumehub.ui.component.WorkflowStatusIcon
 import moe.yumeyuka.yumehub.ui.component.formatRelativeTime
-import moe.yumeyuka.yumehub.ui.component.titleOpticalCenter
 import moe.yumeyuka.yumehub.ui.component.placeholders.AnimatedCardField
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingCard
 import moe.yumeyuka.yumehub.ui.component.placeholders.NotificationRowPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.NotificationRowTokens
+import moe.yumeyuka.yumehub.ui.component.rememberWorkRowProjection
+import moe.yumeyuka.yumehub.ui.component.titleOpticalCenter
+import moe.yumeyuka.yumehub.ui.component.workMergeProgress
 import moe.yumeyuka.yumehub.ui.theme.ActivityColors
 import moe.yumeyuka.yumehub.ui.theme.WorkColors
 
@@ -81,25 +81,46 @@ private fun NotificationCardContent(
     val colors = GlasmioTheme.colors
     val styles = GlasmioTheme.textStyles
     val metadataStyle =
-        styles.footnote.copy(
-            fontSize = NotificationRowTokens.MetadataSize,
-            lineHeight = NotificationRowTokens.MetadataLineHeight,
-        )
-    val titleStyle =
-        styles.body.copy(
-            fontSize = NotificationRowTokens.TitleSize,
-            lineHeight = NotificationRowTokens.TitleLineHeight,
-            fontWeight = FontWeight.Medium,
-        )
-    val work = remember(notification) {
-        when (val target = notification.toTarget()) {
-            is NotificationTarget.Issue -> WorkTarget(target.owner, target.repository, target.number, CollaborationKind.Issue)
-            is NotificationTarget.PullRequest -> WorkTarget(target.owner, target.repository, target.number, CollaborationKind.PullRequest)
-            else -> null
+        remember(styles.footnote) {
+            styles.footnote.copy(
+                fontSize = NotificationRowTokens.MetadataSize,
+                lineHeight = NotificationRowTokens.MetadataLineHeight,
+            )
         }
-    }
+    val titleStyle =
+        remember(styles.body) {
+            styles.body.copy(
+                fontSize = NotificationRowTokens.TitleSize,
+                lineHeight = NotificationRowTokens.TitleLineHeight,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    val work =
+        remember(notification) {
+            when (val target = notification.toTarget()) {
+                is NotificationTarget.Issue ->
+                    WorkTarget(
+                        target.owner,
+                        target.repository,
+                        target.number,
+                        CollaborationKind.Issue,
+                    )
+                is NotificationTarget.PullRequest ->
+                    WorkTarget(
+                        target.owner,
+                        target.repository,
+                        target.number,
+                        CollaborationKind.PullRequest,
+                    )
+                else -> null
+            }
+        }
     val write = rememberWorkRowProjection(work)
-    val title = write.title ?: write.confirmed?.title ?: notification.subject?.title?.takeIf(String::isNotBlank) ?: strings.Untitled
+    val title =
+        write.title
+            ?: write.confirmed?.title
+            ?: notification.subject?.title?.takeIf(String::isNotBlank)
+            ?: strings.Untitled
     val statusSlotSize =
         maxOf(
             WorkStatusTokens.IconSize,
@@ -173,7 +194,11 @@ private fun NotificationCardContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    formatRelativeTime(notification.updatedAt, strings)?.let { time ->
+                    val relativeTime =
+                        remember(notification.updatedAt, strings) {
+                            formatRelativeTime(notification.updatedAt, strings)
+                        }
+                    relativeTime?.let { time ->
                         Text(
                             time,
                             style = metadataStyle,
@@ -183,7 +208,12 @@ private fun NotificationCardContent(
                     }
                 }
                 workMergeProgress(write.mergePhase)?.let {
-                    Text(it, modifier = Modifier.padding(top = 3.dp), style = metadataStyle, color = colors.secondaryContent)
+                    Text(
+                        it,
+                        modifier = Modifier.padding(top = 3.dp),
+                        style = metadataStyle,
+                        color = colors.secondaryContent,
+                    )
                 }
                 AnimatedCardField(activity) { shown ->
                     NotificationPreviewContent(
@@ -258,9 +288,10 @@ private fun NotificationSubjectIcon(
             type == "Gist" -> Lucide.Code
             type == "RepositoryInvitation" || type == "MemberFeatureRequestNotification" ->
                 Lucide.UserPlus
-            type == "RepositoryVulnerabilityAlert" || type == "RepositoryAdvisory" ||
-                type == "RepositoryDependabotAlertsThread" || type == "SecurityAdvisory" ->
-                Lucide.ShieldAlert
+            type == "RepositoryVulnerabilityAlert" ||
+                type == "RepositoryAdvisory" ||
+                type == "RepositoryDependabotAlertsThread" ||
+                type == "SecurityAdvisory" -> Lucide.ShieldAlert
             else -> Lucide.Bell
         }
     val color =
@@ -268,8 +299,7 @@ private fun NotificationSubjectIcon(
             pullRequest && (merged || preview?.merged == true) || completed -> WorkColors.merged
             pullRequest && closed -> WorkColors.closed
             closed || preview?.draft == true -> WorkColors.draft
-            type in listOf("Issue", "PullRequest") && preview?.state == "OPEN" ->
-                WorkColors.open
+            (type == "Issue" || pullRequest) && preview?.state == "OPEN" -> WorkColors.open
             else -> GlasmioTheme.colors.secondaryContent
         }
     AppIcon(icon, contentDescription = null, tint = color, size = iconSize)

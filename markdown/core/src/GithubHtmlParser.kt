@@ -57,6 +57,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
     private val specialSources = IdentityHashMap<Element, SpecialSource>()
     private val imageCandidates = IdentityHashMap<Element, List<HtmlMediaCandidate>>()
     private val urls = HtmlUrlResolver(options)
+    private val ancestorStack = ArrayList<String>()
     private var taskCount = 0
 
     fun parse(html: String): HtmlDocument {
@@ -69,7 +70,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
         val children =
             freeze(
                 body.childNodes().mapIndexedNotNull { i, node ->
-                    convert(node, "n$i", emptyList())
+                    convert(node, "n$i")
                 },
             )
         return HtmlDocument(
@@ -120,10 +121,10 @@ private class ParseSession(private val options: HtmlParseOptions) {
         body.getAllElements().forEach { element ->
             specialSource(element)?.let { specialSources[element] = it }
         }
-        val pending = ArrayDeque<Node>()
-        pending.add(body)
+        val pending = ArrayDeque<Pair<Node, Boolean>>()
+        pending.add(body to false)
         while (pending.isNotEmpty()) {
-            val node = pending.removeLast()
+            val (node, parentInSvg) = pending.removeLast()
             when (node) {
                 is Comment,
                 is DataNode -> node.remove()
@@ -138,10 +139,12 @@ private class ParseSession(private val options: HtmlParseOptions) {
                             )
                         val children = node.childNodes().toList()
                         node.unwrap()
-                        children.asReversed().forEach(pending::add)
+                        for (i in children.lastIndex downTo 0) {
+                            pending.add(children[i] to parentInSvg)
+                        }
                         continue
                     }
-                    val inSvg = tag == "svg" || node.parents().any { it.normalName() == "svg" }
+                    val inSvg = parentInSvg || tag == "svg"
                     if (inSvg && !isAllowedSvgTag(tag)) {
                         node.remove()
                         continue
@@ -150,12 +153,9 @@ private class ParseSession(private val options: HtmlParseOptions) {
                         // 仅保留 SVG 内部的样式表：徽标和绘制的字体会用 class 写字体族与
                         // 颜色。HTML 的全局样式仍移除，避免清理后的选择器影响正文。
                         val cleaned =
-                            node
-                                .data()
-                                .ifEmpty { node.wholeText() }
-                                .takeIf { node.parents().any { it.normalName() == "svg" } }
-                                ?.let(::cleanSvgCss)
-                                .orEmpty()
+                            if (parentInSvg) {
+                                cleanSvgCss(node.data().ifEmpty { node.wholeText() })
+                            } else ""
                         if (cleaned.isEmpty()) {
                             diagnostics +=
                                 HtmlDiagnostic(HtmlDiagnosticKind.REMOVED_ELEMENT, "", tag)
@@ -172,8 +172,11 @@ private class ParseSession(private val options: HtmlParseOptions) {
                         node.remove()
                         continue
                     }
-                    sanitizeAttributes(node)
-                    node.childNodes().asReversed().forEach(pending::add)
+                    if (inSvg) sanitizeSvgAttributes(node) else sanitizeAttributes(node)
+                    val children = node.childNodes()
+                    for (i in children.lastIndex downTo 0) {
+                        pending.add(children[i] to inSvg)
+                    }
                 }
             }
         }
@@ -181,10 +184,6 @@ private class ParseSession(private val options: HtmlParseOptions) {
 
     private fun sanitizeAttributes(element: Element) {
         val tag = element.normalName()
-        if (tag == "svg" || element.parents().any { it.normalName() == "svg" }) {
-            sanitizeSvgAttributes(element)
-            return
-        }
         element.attributes().asList().forEach { attribute ->
             val name = attribute.key.lowercase()
             val value = attribute.value
@@ -259,41 +258,49 @@ private class ParseSession(private val options: HtmlParseOptions) {
         diagnostics += HtmlDiagnostic(HtmlDiagnosticKind.REMOVED_ATTRIBUTE, "", name)
     }
 
-    private fun convert(node: Node, key: String, ancestors: List<String>): HtmlNode? =
+    private fun convert(node: Node, key: String): HtmlNode? =
         when (node) {
             is TextNode -> HtmlText(key, node.wholeText)
-            is Element -> convertElement(node, key, ancestors)
+            is Element -> convertElement(node, key)
             else -> null
         }
 
     private fun convertElement(
         element: Element,
         key: String,
-        ancestors: List<String>,
     ): HtmlElement {
         val tag = canonicalTag(element)
+        val rawId = element.attr("id").ifBlank { null }
+        val rawName = element.attr("name").ifBlank { null }
         val names =
-            freeze(
-                listOfNotNull(
-                        element.attr("id").ifBlank { null },
-                        element.attr("name").ifBlank { null },
-                    )
-                    .distinct(),
-            )
-        names.forEach { name ->
-            anchors.putIfAbsent(name, HtmlAnchor(name, key, freeze(ancestors)))
+            when {
+                rawId == null && rawName == null -> emptyList()
+                rawId != null && rawName != null && rawId != rawName ->
+                    freeze(listOf(rawId, rawName))
+                else -> listOf(rawId ?: rawName!!)
+            }
+        if (names.isNotEmpty()) {
+            val frozenAncestors = freeze(ancestorStack)
+            names.forEach { name ->
+                anchors.putIfAbsent(name, HtmlAnchor(name, key, frozenAncestors))
+            }
         }
         // 任务编号在进入子节点前生成，严格保持官方 querySelectorAll 的前序 DOM 次序。
         val task =
             if (isTask(element)) {
                 HtmlTask(taskCount++, element.hasAttr("checked"), element.hasAttr("disabled"))
             } else null
+        ancestorStack.add(key)
         val children =
-            freeze(
-                element.childNodes().mapIndexedNotNull { i, child ->
-                    convert(child, "$key.$i", ancestors + key)
-                },
-            )
+            try {
+                freeze(
+                    element.childNodes().mapIndexedNotNull { i, child ->
+                        convert(child, "$key.$i")
+                    },
+                )
+            } finally {
+                ancestorStack.removeAt(ancestorStack.lastIndex)
+            }
         val special = specialSources[element]
         val suggestion =
             if (element.hasClass("js-suggested-changes-blob")) suggestion(element) else null
@@ -399,7 +406,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
 
     private fun specialSource(element: Element): SpecialSource? {
         val tag = element.normalName()
-        val classes = element.classNames()
+        val classes = if (element.hasAttr("class")) element.classNames() else emptySet()
         val math = tag == "math-renderer" || tag == "math" || classes.any { it in MathClasses }
         if (math) {
             val source =
@@ -407,8 +414,10 @@ private class ParseSession(private val options: HtmlParseOptions) {
                     ?: element.selectFirst("annotation[encoding=application/x-tex]")?.wholeText()
                     ?: element.selectFirst(".math")?.wholeText()
                     ?: element.wholeText()
+            val dataType = element.attr("data-type").lowercase()
             val display =
-                element.attr("data-type").lowercase() in setOf("display", "block") ||
+                dataType == "display" ||
+                    dataType == "block" ||
                     element.attr("display") == "block" ||
                     classes.any { it in DisplayMathClasses } ||
                     source.trim().startsWith("$$") ||
@@ -472,17 +481,20 @@ private fun jsonSource(json: JsonElement, depth: Int = 0): String? {
         is JsonPrimitive -> json.takeIf { it.isString }?.content
         is JsonArray -> json.firstNotNullOfOrNull { jsonSource(it, depth + 1) }
         is JsonObject -> {
-            val direct =
-                listOf("source", "code", "raw", "text").firstNotNullOfOrNull { key ->
-                    (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                }
+            val direct = JsonSourceDirectKeys.firstNotNullOfOrNull { key ->
+                (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            }
             direct
-                ?: listOf("data", "payload", "content").firstNotNullOfOrNull { key ->
+                ?: JsonSourceNestedKeys.firstNotNullOfOrNull { key ->
                     json[key]?.let { jsonSource(it, depth + 1) }
                 }
         }
     }
 }
+
+private val JsonSourceDirectKeys = listOf("source", "code", "raw", "text")
+private val JsonSourceNestedKeys = listOf("data", "payload", "content")
+private val MathDelimiters = listOf("$$" to "$$", "\\[" to "\\]", "\\(" to "\\)", "$" to "$")
 
 private fun firstAttribute(element: Element, vararg names: String): String? =
     names.firstNotNullOfOrNull {
@@ -491,7 +503,7 @@ private fun firstAttribute(element: Element, vararg names: String): String? =
 
 private fun stripMathDelimiters(raw: String): String {
     val source = raw.trim()
-    for ((start, end) in listOf("$$" to "$$", "\\[" to "\\]", "\\(" to "\\)", "$" to "$")) {
+    for ((start, end) in MathDelimiters) {
         if (
             source.length >= start.length + end.length &&
                 source.startsWith(start) &&
@@ -503,7 +515,8 @@ private fun stripMathDelimiters(raw: String): String {
     return source
 }
 
-private fun isTask(element: Element): Boolean = element.classNames().any { it in TaskClasses }
+private fun isTask(element: Element): Boolean =
+    element.hasAttr("class") && element.classNames().any { it in TaskClasses }
 
 private fun isAllowedAttribute(name: String): Boolean =
     isSafeName(name) &&
@@ -796,10 +809,12 @@ private fun isSafeSvgAnimationValue(name: String, value: String): Boolean {
         value.none { it in "&\"'" }
 }
 
+private val LocalSvgReferencePattern =
+    Regex("url\\(\\s*(['\"]?)#[-A-Za-z0-9_.:]+\\1\\s*\\)", RegexOption.IGNORE_CASE)
+
 private fun isLocalSvgReference(value: String): Boolean {
     if (!SvgCssUrl.containsMatchIn(value)) return true
-    return Regex("url\\(\\s*(['\"]?)#[-A-Za-z0-9_.:]+\\1\\s*\\)", RegexOption.IGNORE_CASE)
-        .matches(value.trim())
+    return LocalSvgReferencePattern.matches(value.trim())
 }
 
 private fun canonicalTag(element: Element): String =
@@ -813,10 +828,10 @@ private fun canonicalAttribute(name: String): String =
     SvgAttributeNames[name.lowercase()] ?: name.lowercase()
 
 internal fun <T> freeze(values: Collection<T>): List<T> =
-    Collections.unmodifiableList(ArrayList(values))
+    if (values.isEmpty()) emptyList() else Collections.unmodifiableList(ArrayList(values))
 
 private fun <K, V> freezeMap(values: Map<K, V>): Map<K, V> =
-    Collections.unmodifiableMap(LinkedHashMap(values))
+    if (values.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(values))
 
 private val RemovedTags =
     setOf(

@@ -36,13 +36,17 @@ internal constructor(
     /** 与官方锚点行为一致：只解码一次，并兼容 user-content 前缀。 */
     fun resolveAnchor(raw: String): HtmlAnchor? {
         val name = decodeHtmlAnchor(raw.removePrefix("#"))
-        return listOf(
-                name,
-                name.lowercase(),
-                "user-content-$name",
-                "user-content-${name.lowercase()}",
-            )
-            .firstNotNullOfOrNull(anchors::get)
+        anchors[name]?.let {
+            return it
+        }
+        val lower = name.lowercase()
+        if (lower != name) {
+            anchors[lower]?.let {
+                return it
+            }
+        }
+        return anchors["user-content-$name"]
+            ?: if (lower != name) anchors["user-content-$lower"] else null
     }
 }
 
@@ -62,15 +66,38 @@ internal constructor(
     val children: List<HtmlNode>,
     val semantic: HtmlSemantic,
 ) : HtmlNode {
-    fun attr(name: String): String? =
-        attributes[name] ?: attributes.entries.firstOrNull { it.key.equals(name, true) }?.value
+    fun attr(name: String): String? {
+        if (attributes.isEmpty()) return null
+        attributes[name]?.let {
+            return it
+        }
+        for ((key, value) in attributes) {
+            if (key.equals(name, ignoreCase = true)) return value
+        }
+        return null
+    }
 
-    fun hasClass(name: String): Boolean =
-        attr("class")?.splitToSequence(' ', '\t', '\n', '\r', '\u000c')?.any { it == name } == true
+    fun hasClass(name: String): Boolean {
+        val raw = attr("class") ?: return false
+        val targetLen = name.length
+        if (targetLen == 0) return false
+        val len = raw.length
+        var i = 0
+        while (i < len) {
+            while (i < len && raw[i].isHtmlWhitespace()) i++
+            val start = i
+            while (i < len && !raw[i].isHtmlWhitespace()) i++
+            if (i - start == targetLen && raw.regionMatches(start, name, 0, targetLen)) return true
+        }
+        return false
+    }
 
     /** 适用于 code/pre/source；不会按视觉样式折叠空白或插入段落换行。 */
     fun textContent(): String = buildString { appendNodeText(this@HtmlElement) }
 }
+
+private fun Char.isHtmlWhitespace(): Boolean =
+    this == ' ' || this == '\t' || this == '\n' || this == '\r' || this == '\u000c'
 
 private fun StringBuilder.appendNodeText(node: HtmlNode) {
     when (node) {

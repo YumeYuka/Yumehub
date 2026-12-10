@@ -65,7 +65,11 @@ internal fun NotificationFiltersSheet(
     ) { _ ->
         if (repositoryOptions.isEmpty() && reasonOptions.isEmpty()) {
             item {
-                EmptyState(scene = EmptyScene.Search, title = strings.NoMatchingFilters)
+                EmptyState(
+                    scene = EmptyScene.Search,
+                    title = strings.NoMatchingFilters,
+                    modifier = Modifier.fillParentMaxHeight(0.65f),
+                )
             }
         } else {
             if (repositoryOptions.isNotEmpty()) {

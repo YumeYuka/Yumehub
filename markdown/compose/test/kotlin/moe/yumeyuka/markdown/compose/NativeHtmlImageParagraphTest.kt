@@ -141,4 +141,41 @@ class NativeHtmlImageParagraphTest {
         assertEquals("https://example.com/dark.svg 1x", image.picture?.children?.filterIsInstance<HtmlElement>()?.first()?.attr("srcset"))
         assertTrue(image.picture != null)
     }
+
+    @Test
+    fun collectCandidatesFollowsThemeVisibilityAndDocumentOrder() {
+        val document =
+            GithubHtmlParser.parse(
+                """
+                <p><picture>
+                    <source srcset="https://example.com/dark.png" media="(prefers-color-scheme: dark)">
+                    <img src="https://example.com/light.png">
+                </picture></p>
+                <p>
+                    <img src="https://example.com/only-dark.png#gh-dark-mode-only">
+                    <img src="https://example.com/only-light.png#gh-light-mode-only">
+                    <img src="https://example.com/dark.png">
+                </p>
+                """
+            )
+
+        val darkCandidates = collectNativeHtmlImageCandidates(document, dark = true, pixelRatio = 3f, viewportWidthCssPx = 400f)
+        assertEquals(
+            listOf(
+                "https://example.com/dark.png",
+                "https://example.com/only-dark.png#gh-dark-mode-only",
+            ),
+            darkCandidates.map { it.url },
+        )
+
+        val lightCandidates = collectNativeHtmlImageCandidates(document, dark = false, pixelRatio = 3f, viewportWidthCssPx = 400f)
+        assertEquals(
+            listOf(
+                "https://example.com/light.png",
+                "https://example.com/only-light.png#gh-light-mode-only",
+                "https://example.com/dark.png",
+            ),
+            lightCandidates.map { it.url },
+        )
+    }
 }

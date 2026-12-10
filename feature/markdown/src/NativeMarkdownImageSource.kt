@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
 import java.io.IOException
+import java.util.WeakHashMap
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,62 +29,45 @@ internal sealed interface NativeMarkdownImageSource {
 
 internal fun isKnownBitmapImageUrl(url: String): Boolean {
     val path = url.substringBefore('?').substringBefore('#')
-    return BitmapPath.matches(path)
+    val dot = path.lastIndexOf('.')
+    if (dot >= 0 && dot > path.lastIndexOf('/')) {
+        val ext = path.substring(dot + 1).lowercase()
+        if (ext == "svg") return false
+        if (ext in BitmapExtensions) return true
+    }
+    val host = nativeMarkdownHttpsUri(url)?.host?.lowercase() ?: return false
+    return host in KnownBitmapHosts
 }
 
-/** Skips the full download for bitmaps: GET is reserved for URLs that really carry SVG. */
+/**
+ * 已知位图地址直接交给 Sketch 单次下载；无后缀或 .svg 地址直接走单次受限 GET， 避免额外 HEAD 往返以及 S3 签名地址（如 user-attachments）对 HEAD
+ * 返回 403/405。
+ */
 internal suspend fun probeNativeMarkdownImageSource(
     client: OkHttpClient,
     url: String,
 ): NativeMarkdownImageSource {
-    val path = url.substringBefore('?').substringBefore('#')
-    if (SvgPath.matches(path)) {
-        return loadNativeMarkdownImageSource(client, url)
-    }
-    if (BitmapPath.matches(path)) return NativeMarkdownImageSource.Bitmap
-    val contentType = headContentType(client, url)
-    if (contentType == null) {
-        // 许多动态 SVG 接口不支持 HEAD 或返回 405，改为受限 GET 前缀探测。
-        return loadNativeMarkdownImageSource(client, url)
-    }
-    val type = contentType.substringBefore(';').trim()
-    return if (type.equals("image/svg+xml", true) || !type.startsWith("image/", true)) {
-        loadNativeMarkdownImageSource(client, url)
-    } else {
-        NativeMarkdownImageSource.Bitmap
-    }
+    if (isKnownBitmapImageUrl(url)) return NativeMarkdownImageSource.Bitmap
+    return loadNativeMarkdownImageSource(client, url)
 }
 
-private suspend fun headContentType(client: OkHttpClient, url: String): String? =
-    suspendCancellableCoroutine { continuation ->
-        val call =
-            client
-                .newBuilder()
-                .followSslRedirects(false)
-                .build()
-                .newCall(
-                    Request.Builder().url(url).head().build(),
-                )
-        continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(
-            object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resume(null)
-                }
+private val BitmapExtensions =
+    setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "apng")
+private val KnownBitmapHosts =
+    setOf(
+        "avatars.githubusercontent.com",
+        "user-images.githubusercontent.com",
+        "private-user-images.githubusercontent.com",
+    )
 
-                override fun onResponse(call: Call, response: Response) {
-                    val contentType = response.use {
-                        if (it.isSuccessful) it.header("Content-Type") else null
-                    }
-                    if (continuation.isActive) continuation.resume(contentType)
-                }
-            },
-        )
+private val noSslRedirectClients = WeakHashMap<OkHttpClient, OkHttpClient>()
+
+private fun noSslRedirectClient(base: OkHttpClient): OkHttpClient =
+    synchronized(noSslRedirectClients) {
+        noSslRedirectClients.getOrPut(base) {
+            base.newBuilder().followSslRedirects(false).build()
+        }
     }
-
-private val SvgPath = Regex(".*\\.svg", RegexOption.IGNORE_CASE)
-private val BitmapPath =
-    Regex(".*\\.(?:png|jpe?g|gif|webp|bmp|avif|ico|apng)", RegexOption.IGNORE_CASE)
 
 /** The probe owns the same call/body that supplies an SVG; no second SVG request or URL cache. */
 internal suspend fun loadNativeMarkdownImageSource(
@@ -91,12 +75,12 @@ internal suspend fun loadNativeMarkdownImageSource(
     url: String,
 ): NativeMarkdownImageSource {
     val call =
-        client
-            .newBuilder()
-            .followSslRedirects(false)
-            .build()
+        noSslRedirectClient(client)
             .newCall(
-                Request.Builder().url(url).header("Accept", "image/svg+xml, image/*;q=0.8").build(),
+                Request.Builder()
+                    .url(url)
+                    .header("Accept", "image/svg+xml, image/*;q=0.9, */*;q=0.8")
+                    .build(),
             )
     return suspendCancellableCoroutine { continuation ->
         // This remains installed while onResponse reads the bounded body, not just until headers.

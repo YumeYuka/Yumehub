@@ -37,9 +37,9 @@ fun DiscoveryPage(
     val filters by vm.filters.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val filtered = query.isNotBlank() || filters != DiscoveryFilters.Default
-    val languages by vm.languages.collectAsStateWithLifecycle()
     val pages = remember(vm, filters, query) { vm.repositoriesFor(filters, query) }
     val sourceKey = remember(vm, filters, query) { vm.sourceKey(filters, query) }
+    val onRetryRevalidation = remember(vm, sourceKey) { { vm.retryRevalidation(sourceKey) } }
     val strings = LocalAppStrings.current
     val trending = route == DiscoveryRoute.Trending
     val title = if (trending) strings.Explore.Trending else strings.Explore.Featured
@@ -74,11 +74,10 @@ fun DiscoveryPage(
             pages,
             contentKey = Triple(account, sourceKey, query),
             revalidation = remember(vm, sourceKey) { vm.revalidation(sourceKey) },
-            onRetryRevalidation = { vm.retryRevalidation(sourceKey) },
+            onRetryRevalidation = onRetryRevalidation,
         ) { paging ->
             val items = paging.items
-            val slots =
-                rememberPagingSlots(items, route.name, paging.initialLoading) { it.nodeId }
+            val slots = rememberPagingSlots(items, route.name, paging.initialLoading) { it.nodeId }
             AppPage(
                 title = title,
                 listState = paging.listState,
@@ -115,22 +114,45 @@ fun DiscoveryPage(
                 collaborationPagingStatus(
                     slots,
                     title,
-                    emptyMessage = if (filtered) strings.MyRepositories.EmptyFiltered else strings.MyRepositories.Empty,
+                    emptyMessage =
+                        if (filtered) strings.MyRepositories.EmptyFiltered
+                        else strings.MyRepositories.Empty,
                     emptyScene = if (filtered) EmptyScene.Search else EmptyScene.Inbox,
                 )
                 pageSearchClearance(searching)
             }
         }
     }
+    DiscoveryFiltersSheetHost(
+        visible = sheet,
+        trending = trending,
+        filters = filters,
+        viewModel = vm,
+        onDismiss = { sheet = false },
+        onApply = {
+            vm.apply(it)
+            sheet = false
+        },
+    )
+}
+
+@Composable
+private fun DiscoveryFiltersSheetHost(
+    visible: Boolean,
+    trending: Boolean,
+    filters: DiscoveryFilters,
+    viewModel: DiscoveryViewModel,
+    onDismiss: () -> Unit,
+    onApply: (DiscoveryFilters) -> Unit,
+) {
+    val languages by viewModel.languages.collectAsStateWithLifecycle()
     DiscoveryFiltersSheet(
-        sheet,
-        trending,
-        filters,
-        languages,
-        vm::loadLanguages,
-        { sheet = false },
-    ) {
-        vm.apply(it)
-        sheet = false
-    }
+        visible = visible,
+        trending = trending,
+        filters = filters,
+        languages = languages,
+        onRetry = viewModel::loadLanguages,
+        onDismiss = onDismiss,
+        onApply = onApply,
+    )
 }

@@ -49,7 +49,6 @@ fun CommitHistoryPage(owner: String, name: String, ref: String) {
         refreshOnFirstActivation = false,
         onRefresh = viewModel::refresh,
     )
-    val branches by viewModel.branches.uiState.collectAsStateWithLifecycle()
     val host = requireNotNull(LocalAppPageHost.current)
     val open = moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler()
     val branchName = state.ref.removePrefix("refs/heads/")
@@ -109,12 +108,9 @@ fun CommitHistoryPage(owner: String, name: String, ref: String) {
     }
     WorkspaceBranchSheet(
         visible = branchPickerVisible,
-        branches = branches,
+        branches = viewModel.branches,
         selectedBranch = state.ref,
         onDismiss = { branchPickerVisible = false },
-        onRetry = viewModel.branches::retry,
-        onLoadMore = viewModel.branches::loadMore,
-        onQueryChange = viewModel.branches::search,
         onSelect = { branch ->
             if (host.navigationEnabled) viewModel.switchBranch(branch)
             branchPickerVisible = false

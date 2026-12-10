@@ -42,7 +42,7 @@ internal class WorkPropertiesController(
                     current.copy(
                         writes = current.writes + (property to write),
                         editor =
-                            if (!active || editor == null) editor
+                            if (!active) editor
                             else
                                 editor.copy(
                                     original = if (changed) write.confirmed!! else editor.original,

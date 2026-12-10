@@ -247,12 +247,11 @@ class GitHubTwoFactorRepository(
                 throw error
             } catch (error: Exception) {
                 val http = error as? HttpException
-                val isDefiniteHttp =
-                    http != null && http.code() in setOf(400, 401, 403, 404, 409, 422)
+                val isDefiniteHttp = http != null && http.code() in DefiniteHttpCodes
                 if (registration) {
                     val requestId =
                         http?.response()?.headers()?.get("X-GitHub-Request-Id")?.takeIf {
-                            it.matches(Regex("[A-Za-z0-9:-]{1,128}"))
+                            RequestIdPattern.matches(it)
                         }
                     val message =
                         "注册设备密钥失败：" +
@@ -295,6 +294,9 @@ class GitHubTwoFactorRepository(
     }
 
     private companion object {
+        private val RequestIdPattern = Regex("[A-Za-z0-9:-]{1,128}")
+        private val DefiniteHttpCodes = setOf(400, 401, 403, 404, 409, 422)
+
         private fun diagnosticCategory(value: String?): String =
             when (value) {
                 null -> "NONE"

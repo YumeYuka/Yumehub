@@ -93,9 +93,12 @@ class MyRepositoriesRepository(
                 "stars" ->
                     matches.sortedWith(
                         compareByDescending<RepositoryDto> { it.stargazersCount ?: 0 }
-                            .thenBy { it.fullName.orEmpty().lowercase(Locale.ROOT) },
+                            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.fullName.orEmpty() },
                     )
-                "full_name" -> matches.sortedBy { it.fullName.orEmpty().lowercase(Locale.ROOT) }
+                "full_name" ->
+                    matches.sortedWith(
+                        compareBy(String.CASE_INSENSITIVE_ORDER) { it.fullName.orEmpty() },
+                    )
                 else -> matches // all() 保留服务端 updated 降序。
             }
         }
@@ -121,7 +124,7 @@ class MyRepositoriesRepository(
                     var after: String? = null
                     for (pageNumber in 1..1000) {
                         val batch = page(session, account, type, after, force)
-                        addAll(batch.items.filter { ids.add(requireNotNull(it.nodeId)) })
+                        batch.items.filterTo(this) { ids.add(requireNotNull(it.nodeId)) }
                         val next = batch.nextCursor ?: break
                         if (pageNumber == 1000 || !cursors.add(next)) throw GithubPageException()
                         after = next

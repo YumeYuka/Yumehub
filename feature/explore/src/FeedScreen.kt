@@ -1,20 +1,19 @@
 package moe.yumeyuka.yumehub.feature.explore
 
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.core.model.WorkTarget
 import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.ui.component.*
 import moe.yumeyuka.yumehub.ui.component.placeholders.FeedActivityPlaceholder
-import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 
 internal fun LazyListScope.FeedScreen(
     slots: PagingSlots<FeedEventDto>,
-    cards: SnapshotStateMap<String, MutableState<FeedCardState>>,
+    cardState: (String) -> State<FeedCardState?>,
     initialCard: (FeedEventDto) -> FeedCardState?,
+    openUri: (String) -> Unit,
     onRetry: (FeedEventDto) -> Unit,
     onToggle: (FeedEventDto) -> Unit,
     onOpenRepository: (RepositoryDto) -> Unit,
@@ -26,9 +25,10 @@ internal fun LazyListScope.FeedScreen(
         contentType = "feed-activity",
         placeholder = { FeedActivityPlaceholder() },
     ) { event ->
-        val state =
-            cards[event.cardKey()]?.value ?: remember(event, initialCard) { initialCard(event) }
-        val openUri = rememberPageLinkHandler()
+        val cardKey = event.cardKey()
+        val liveState =
+            if (cardKey != null) remember(cardKey, cardState) { cardState(cardKey) }.value else null
+        val state = liveState ?: remember(event, initialCard) { initialCard(event) }
         val repository = state?.repository
         val user = state?.user
         val work = state?.work ?: event.workItem()

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,14 +62,23 @@ internal fun NativeHtmlImage(
         return
     }
     val image = context.slots.image
+    val density = LocalDensity.current.density
     val media =
-        selectNativeHtmlImageSource(
+        remember(
             element,
             picture,
             context.style.palette.isDark,
-            LocalDensity.current.density,
+            density,
             context.viewportWidthCssPx,
-        )
+        ) {
+            selectNativeHtmlImageSource(
+                element,
+                picture,
+                context.style.palette.isDark,
+                density,
+                context.viewportWidthCssPx,
+            )
+        }
     val url = media?.url ?: element.attr("src")
     if (image == null || url.isNullOrBlank()) {
         NativeHtmlFailure(
@@ -79,11 +90,18 @@ internal fun NativeHtmlImage(
         )
         return
     }
+    val peek = context.slots.peekImageIntrinsicSize
+    val prefetched =
+        remember(peek, url, media?.fallbackUrl) {
+            peek
+                ?.let { lookup -> lookup(url) ?: media?.fallbackUrl?.let(lookup) }
+                ?.takeIf { it.width > 0 && it.height > 0 }
+        }
     val decodedSizeState =
         remember(context.layoutCache, element.key, url) {
-            context.layoutCache.imageSizeState("img:${element.key}|$url")
+            context.layoutCache.imageSizeState("img:${element.key}|$url", prefetched)
         }
-    var decodedSize by decodedSizeState
+    val decodedSize = decodedSizeState.value ?: prefetched
     val imageDensity = media?.density ?: 1.0
     val naturalSize = decodedSize?.let {
         IntSize(
@@ -91,8 +109,13 @@ internal fun NativeHtmlImage(
             (it.height / imageDensity).roundToInt().coerceAtLeast(1),
         )
     }
-    LaunchedEffect(naturalSize, onIntrinsicSize) {
-        naturalSize?.let { onIntrinsicSize?.invoke(it.width, it.height) }
+    val latestOnIntrinsicSize by rememberUpdatedState(onIntrinsicSize)
+    var lastReportedNatural by remember(element.key, url) { mutableStateOf<IntSize?>(null) }
+    LaunchedEffect(naturalSize) {
+        if (naturalSize != null && naturalSize != lastReportedNatural) {
+            lastReportedNatural = naturalSize
+            latestOnIntrinsicSize?.invoke(naturalSize.width, naturalSize.height)
+        }
     }
     val requestedWidth = element.cssDimension("width")?.takeIf { it > 0f }
     val requestedHeight = element.cssDimension("height")?.takeIf { it > 0f }
@@ -107,7 +130,18 @@ internal fun NativeHtmlImage(
             inline = inline,
             nodeKey = element.key,
             onIntrinsicSize = { width, height ->
-                if (width > 0 && height > 0) decodedSize = IntSize(width, height)
+                if (width > 0 && height > 0) {
+                    decodedSizeState.value = IntSize(width, height)
+                    val natural =
+                        IntSize(
+                            (width / imageDensity).roundToInt().coerceAtLeast(1),
+                            (height / imageDensity).roundToInt().coerceAtLeast(1),
+                        )
+                    if (lastReportedNatural != natural) {
+                        lastReportedNatural = natural
+                        latestOnIntrinsicSize?.invoke(natural.width, natural.height)
+                    }
+                }
             },
             onError = { message ->
                 context.actions.onError?.invoke(
@@ -170,6 +204,10 @@ internal fun NativeHtmlImage(
                 imageModifier = imageModifier.height(height)
             } else if (naturalRatio != null) {
                 imageModifier = imageModifier.aspectRatio(naturalRatio)
+            } else {
+                // 尺寸未就绪时保留非零占位高度，防止 LazyColumn 将加载中图片折叠成 0px 并提前回收。
+                imageModifier =
+                    imageModifier.defaultMinSize(minWidth = width ?: 16.dp, minHeight = 16.dp)
             }
             image(
                 request.copy(

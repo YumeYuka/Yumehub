@@ -357,4 +357,32 @@ class SvgDocumentParserTest {
         }
         assertEquals(document, sanitizeSvgDocument(document.markup))
     }
+
+    @Test
+    fun acceptsUnboundXlinkPrefixAndEmptyDoctypeSubset() {
+        val source =
+            """<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" []><svg viewBox="0 0 20 20"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>"""
+        val document = assertNotNull(sanitizeSvgDocument(source))
+        assertEquals(SvgViewBox(0f, 0f, 20f, 20f), document.viewBox)
+        assertTrue(document.markup.contains("xlink:href=\"#r\""), document.markup)
+    }
+
+    @Test
+    fun readmeRelativeImagePreservesRefPathSlashes() {
+        val document =
+            GithubHtmlParser.parse(
+                """<p><img src="docs/logo.png" alt="logo"></p>""",
+                HtmlParseOptions(
+                    repositoryRootUrl = "https://github.com/owner/repo",
+                    readme = true,
+                    ref = "refs/heads/main",
+                ),
+            )
+        val paragraph = document.children.single() as HtmlElement
+        val img = paragraph.children.single() as HtmlElement
+        assertEquals(
+            "https://raw.githubusercontent.com/owner/repo/refs/heads/main/docs/logo.png",
+            img.attr("src"),
+        )
+    }
 }

@@ -61,11 +61,13 @@ fun PullRequestDiffPage(route: PullRequestDiffRoute, account: String) {
         remember(viewModel, head) {
             head?.let(viewModel::revalidation) ?: IdlePagingRevalidation
         }
+    val onRetryRevalidation: (() -> Unit)? =
+        remember(viewModel, head) { head?.let { sha -> { viewModel.retryRevalidation(sha) } } }
     PagingContent(
         source,
         contentKey = contentKey,
         revalidation = sync,
-        onRetryRevalidation = head?.let { { viewModel.retryRevalidation(it) } },
+        onRetryRevalidation = onRetryRevalidation,
     ) { paging ->
         val pages = paging.items
         val slots =
@@ -86,10 +88,13 @@ fun PullRequestDiffPage(route: PullRequestDiffRoute, account: String) {
                 ?: (loads.append as? LoadState.Error)?.error
                 ?: (loads.prepend as? LoadState.Error)?.error
         val revisionChanged = pageError is WorkDetailReviewChangedException
-        val restart: () -> Unit = {
-            viewModel.refresh()
-            pages.refresh()
-        }
+        val restart: () -> Unit =
+            remember(viewModel, pages) {
+                {
+                    viewModel.refresh()
+                    pages.refresh()
+                }
+            }
         val currentPage = host.isCurrent
         LaunchedEffect(viewModel, pages, head, revisionChanged, currentPage) {
             if (currentPage && revisionChanged && viewModel.recoverRevision(head)) {

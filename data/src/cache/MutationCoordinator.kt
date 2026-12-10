@@ -129,6 +129,8 @@ internal constructor(
     val sequence: Long,
 )
 
+private val DefiniteRejectionHttpCodes = setOf(400, 401, 403, 404, 409, 422)
+
 /** 服务端明确未执行（本地校验失败或响应证明没有写入）；超时、断线、5xx、解析失败都不是拒绝。 */
 open class MutationRejectedException(message: String? = null, cause: Throwable? = null) :
     Exception(message, cause)
@@ -140,7 +142,7 @@ internal fun Throwable.isDefiniteMutationRejection(): Boolean =
         is WorkDetailCommentChangedException -> true
         is GithubPageException -> definiteRejection
         is moe.yumeyuka.yumehub.data.twofactor.TwoFactorException -> definiteRejection
-        is HttpException -> code() in setOf(400, 401, 403, 404, 409, 422)
+        is HttpException -> code() in DefiniteRejectionHttpCodes
         else -> false
     }
 
@@ -502,29 +504,25 @@ internal constructor(
 
     /** 人工确认：先补失效屏障并同步两个缓存索引，再删除 marker 并同步；失败保留提示。 */
     fun acknowledge(operationId: String): Job = scope.launch {
-        val slot =
+        val snapshot =
             synchronized(lock) {
-                slots.values.firstOrNull { it.operationId == operationId }
-            }
-        val command =
-            synchronized(lock) {
-                commands.values.firstOrNull { it.operationId == operationId }
-            }
-        val marker =
-            synchronized(lock) {
-                recovered.entries.firstOrNull { it.value.operationId == operationId }?.value
-            }
-        if (
-            !isCurrent() ||
-                (marker == null &&
-                    slot?.state?.value?.phase != WritePhase.UNCERTAIN &&
-                    command?.state?.value?.phase != WritePhase.UNCERTAIN)
-        )
-            return@launch
-        val tags =
-            synchronized(lock) {
-                slot?.tags.orEmpty() + command?.tags.orEmpty()
-            }
+                val slot = slots.values.firstOrNull { it.operationId == operationId }
+                val command = commands.values.firstOrNull { it.operationId == operationId }
+                val marker =
+                    recovered.entries.firstOrNull { it.value.operationId == operationId }?.value
+                if (
+                    !isCurrent() ||
+                        (marker == null &&
+                            slot?.state?.value?.phase != WritePhase.UNCERTAIN &&
+                            command?.state?.value?.phase != WritePhase.UNCERTAIN)
+                ) {
+                    null
+                } else {
+                    val tags = slot?.tags.orEmpty() + command?.tags.orEmpty()
+                    AcknowledgeSnapshot(slot, command, marker, tags)
+                }
+            } ?: return@launch
+        val (slot, command, marker, tags) = snapshot
         try {
             if (tags.isNotEmpty()) cache.persistInvalidation(account, tags)
             val markerTags = marker?.tags ?: slot?.markerTags ?: command?.markerTags
@@ -567,29 +565,27 @@ internal constructor(
         }
         synchronized(lock) {
             recovered.entries.removeIf { it.value.operationId == operationId }
-            slots.values
-                .filter { it.operationId == operationId }
-                .forEach { known ->
-                    synchronized(known) {
-                        known.operationId = null
-                        known.pending = null
-                        known.epoch++
-                        known.confirmedKnown = false
-                        known.requiresFreshRead = true
-                        @Suppress("UNCHECKED_CAST") val typed = known as Slot<Any>
-                        typed.state.value = WriteState()
-                    }
+            for (known in slots.values) {
+                if (known.operationId != operationId) continue
+                synchronized(known) {
+                    known.operationId = null
+                    known.pending = null
+                    known.epoch++
+                    known.confirmedKnown = false
+                    known.requiresFreshRead = true
+                    @Suppress("UNCHECKED_CAST") val typed = known as Slot<Any>
+                    typed.state.value = WriteState()
                 }
-            commands.values
-                .filter { it.operationId == operationId }
-                .forEach { known ->
-                    synchronized(known) {
-                        known.operationId = null
-                        known.pending = null
-                        @Suppress("UNCHECKED_CAST")
-                        (known as CommandSlot<Any>).state.value = CommandState()
-                    }
+            }
+            for (known in commands.values) {
+                if (known.operationId != operationId) continue
+                synchronized(known) {
+                    known.operationId = null
+                    known.pending = null
+                    @Suppress("UNCHECKED_CAST")
+                    (known as CommandSlot<Any>).state.value = CommandState()
                 }
+            }
         }
         publishPending()
     }
@@ -687,9 +683,7 @@ internal constructor(
                             }
                         }
                         unconfirmed.forEach { marker ->
-                            val kind =
-                                MutationKind.entries.firstOrNull { it.name == marker.kind }
-                                    ?: return@forEach
+                            val kind = MutationKindByName[marker.kind] ?: return@forEach
                             val id = slotKey(kind, marker.target)
                             synchronized(lock) {
                                 recovered[id] = marker
@@ -1164,49 +1158,54 @@ internal constructor(
 
     private fun publishPending() {
         synchronized(lock) {
-            val live =
-                slots.values.mapNotNull { slot ->
-                    if (slot.state.value.phase != WritePhase.UNCERTAIN) return@mapNotNull null
-                    val operationId = slot.operationId ?: return@mapNotNull null
+            val result = ArrayList<PendingMutationSummary>()
+            for (slot in slots.values) {
+                if (slot.state.value.phase != WritePhase.UNCERTAIN) continue
+                val operationId = slot.operationId ?: continue
+                result.add(
                     PendingMutationSummary(
                         operationId,
                         slot.key.kind,
                         slot.key.target,
                         slot.startedAt,
-                    )
-                }
-            val liveCommands =
-                commands.values.mapNotNull { cmd ->
-                    if (cmd.state.value.phase != WritePhase.UNCERTAIN) return@mapNotNull null
-                    val operationId = cmd.operationId ?: return@mapNotNull null
+                    ),
+                )
+            }
+            for (cmd in commands.values) {
+                if (cmd.state.value.phase != WritePhase.UNCERTAIN) continue
+                val operationId = cmd.operationId ?: continue
+                result.add(
                     PendingMutationSummary(
                         operationId,
                         cmd.key.kind,
                         cmd.key.target,
                         cmd.startedAt,
-                    )
-                }
-            val recoveredOnly =
-                recovered
-                    .filterKeys { it !in slots.keys && it !in commands.keys }
-                    .values
-                    .map { marker ->
-                        val kind =
-                            MutationKind.entries.firstOrNull { entry -> entry.name == marker.kind }
-                                ?: MutationKind.COMMENT
-                        PendingMutationSummary(
-                            marker.operationId,
-                            kind,
-                            marker.target,
-                            marker.startedAt,
-                        )
-                    }
-            mutablePending.value =
-                (live + liveCommands + recoveredOnly).sortedWith(
-                    compareBy({ it.startedAtMillis }, { it.operationId }),
+                    ),
                 )
+            }
+            for ((key, marker) in recovered) {
+                if (key in slots || key in commands) continue
+                val kind = MutationKindByName[marker.kind] ?: MutationKind.COMMENT
+                result.add(
+                    PendingMutationSummary(
+                        marker.operationId,
+                        kind,
+                        marker.target,
+                        marker.startedAt,
+                    ),
+                )
+            }
+            result.sortWith(compareBy({ it.startedAtMillis }, { it.operationId }))
+            mutablePending.value = result
         }
     }
+
+    private data class AcknowledgeSnapshot(
+        val slot: Slot<*>?,
+        val command: CommandSlot<*>?,
+        val marker: MutationMarker?,
+        val tags: Set<CacheTag>,
+    )
 
     private fun <T : Any> slot(key: MutationKey<T>, retain: Boolean = true): Slot<T> =
         synchronized(lock) {
@@ -1266,5 +1265,6 @@ internal constructor(
         const val MutationNotSubmitted = "Not submitted"
         const val MutationLimit = "Review unconfirmed actions first"
         const val MutationRecoveryFailed = "Not submitted: unable to recover unconfirmed actions"
+        private val MutationKindByName = MutationKind.entries.associateBy { it.name }
     }
 }

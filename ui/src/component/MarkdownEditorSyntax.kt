@@ -23,6 +23,7 @@ private val bulletMarker = Regex("^[-+*](?:[ \\t]+|$)")
 private val numberMarker = Regex("^[0-9]+[.)](?:[ \\t]+|$)")
 private val headingMarker = Regex("^#{1,6}(?: +|$)")
 private val quotePrefix = Regex("^(?:> ?)*")
+private val inlineCodeFence = Regex("^(`+)([\\s\\S]*?)\\1$")
 private const val LinkPlaceholder = "https://"
 
 fun findMarkdownCodeFence(source: String, selection: TextRange): MarkdownCodeFence? {
@@ -126,7 +127,7 @@ private fun inlineMarkdown(
     val end = value.selection.max
     val body = source.substring(start, end)
     if (code) {
-        val inside = Regex("^(`+)([\\s\\S]*?)\\1$").matchEntire(body)
+        val inside = inlineCodeFence.matchEntire(body)
         if (
             inside != null &&
                 inside.groupValues[2].isNotEmpty() &&

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,6 +71,8 @@ internal fun ProfileCollectionsCard(
     }
 }
 
+private val CollectionIconShape = RoundedCornerShape(8.dp)
+
 @Composable
 private fun ProfileCollectionRow(
     title: String,
@@ -80,12 +83,14 @@ private fun ProfileCollectionRow(
     showSeparator: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val formattedCount =
+        remember(count) { count?.let { NumberFormat.getIntegerInstance().format(it) } }
     GlasmioListRow(
         title = title,
-        detail = count?.let { NumberFormat.getIntegerInstance().format(it) },
+        detail = formattedCount,
         leading = {
             Box(
-                Modifier.size(28.dp).background(color, RoundedCornerShape(8.dp)),
+                Modifier.size(28.dp).background(color, CollectionIconShape),
                 contentAlignment = Alignment.Center,
             ) {
                 AppIcon(

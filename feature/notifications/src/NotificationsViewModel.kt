@@ -109,16 +109,13 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         // 首次进入由 PageRefreshEffect 统一触发，避免 init 与首次激活各请求一次第一页。
         observeQuery(refresh = false)
         viewModelScope.launch {
-            val coord = coordinator
-            launch {
-                coord.pending.collect { summaries ->
-                    pendingUncertainTargets =
-                        summaries
-                            .filter { it.kind == MutationKind.NOTIFICATION }
-                            .mapTo(mutableSetOf()) { it.target }
-                    pendingUncertainTargets.forEach { ensureThreadObserver(coord, it) }
-                    applySnapshot(resource.state.value)
-                }
+            coordinator.pending.collect { summaries ->
+                pendingUncertainTargets =
+                    summaries
+                        .filter { it.kind == MutationKind.NOTIFICATION }
+                        .mapTo(mutableSetOf()) { it.target }
+                pendingUncertainTargets.forEach { ensureThreadObserver(coordinator, it) }
+                applySnapshot(resource.state.value)
             }
         }
         viewModelScope.launch {

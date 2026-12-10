@@ -154,8 +154,10 @@ internal class CollaborationDetailViewModel(
     private val draftStore: CommentDraftStore,
     private val subscriptions: WorkItemSubscriptionRepository,
     private val workspacesRepository: WorkspacesRepository,
-    private val account: String,
 ) : ViewModel() {
+    private val account: String
+        get() = viewerLogin
+
     private val detail = repository.detail(viewerLogin, owner, repo, kind, number)
     val issueMetadata =
         IssueMetadataEditor(detail, viewModelScope) { error ->

@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -166,14 +165,15 @@ private fun diffInlineChanges(lines: List<StructuredDiffLineDto>): List<DiffInli
 
 /** 每个 hunk 独立分析旧、新侧；未知的 hunk 外词法状态不作推断。 */
 private suspend fun highlightDiffHunk(
-    context: Context,
+    highlighter: TextMateHighlighter,
     lines: List<StructuredDiffLineDto>,
     language: String?,
     isDark: Boolean,
 ): HighlightedDiffHunk {
     val coroutineContext = currentCoroutineContext()
     val mapped = MutableList(lines.size) { emptyList<TextMateSpan>() }
-    for (oldSide in listOf(true, false)) {
+    for (side in 0..1) {
+        val oldSide = side == 0
         val indices =
             lines.indices.filter { index ->
                 val line = lines[index]
@@ -188,14 +188,12 @@ private suspend fun highlightDiffHunk(
         }
         if (source.isEmpty()) continue
         val tokens =
-            highlightTextMate(
-                    context,
-                    source,
-                    language,
-                    isDark,
-                    isActive = { coroutineContext.isActive },
-                )
-                .sortedBy { it.start }
+            highlighter.highlight(
+                source,
+                language,
+                isDark,
+                isActive = { coroutineContext.isActive },
+            )
         var offset = 0
         var tokenIndex = 0
         indices.forEach { row ->
@@ -283,9 +281,10 @@ internal fun DiffViewer(
         try {
             val completed =
                 withContext(Dispatchers.Default) {
+                    val highlighter = TextMateHighlighter(context)
                     hunks.map { lines ->
                         ensureActive()
-                        highlightDiffHunk(context, lines, language, isDark)
+                        highlightDiffHunk(highlighter, lines, language, isDark)
                     }
                 }
             ensureActive()
@@ -298,26 +297,45 @@ internal fun DiffViewer(
             // Syntax highlighting is optional. The original patch remains readable.
         }
     }
-    val colors = remember(isDark) { diffColors(isDark) }
+    val colors = diffColors(isDark)
+    val baseFootnote = GlasmioTheme.textStyles.footnote
     val style =
-        GlasmioTheme.textStyles.footnote.copy(
-            color = colors.foreground,
-            fontFamily = EditorFontFamily,
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-        )
+        remember(baseFootnote, colors.foreground) {
+            baseFootnote.copy(
+                color = colors.foreground,
+                fontFamily = EditorFontFamily,
+                fontSize = 12.sp,
+                lineHeight = 20.sp,
+            )
+        }
+    val contextNumberStyle =
+        remember(style, colors.mutedForeground) {
+            style.copy(color = colors.mutedForeground, textAlign = TextAlign.End)
+        }
+    val changedNumberStyle =
+        remember(style, colors.foreground) {
+            style.copy(color = colors.foreground, textAlign = TextAlign.End)
+        }
+    val markerStyle = remember(style) { style.copy(textAlign = TextAlign.Center) }
     val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     // 行号沿用文件头图标的起始缩进；两侧按实际位数共用列宽，至少预留两位。
     val gutterInset = AppListRowDefaults.horizontalPadding
     val numberWidth =
-        with(LocalDensity.current) {
-            measurer.measure("9".repeat(projection.lineNumberDigits), style).size.width.toDp() +
-                8.dp
+        remember(measurer, density, projection.lineNumberDigits, style) {
+            with(density) {
+                measurer.measure("9".repeat(projection.lineNumberDigits), style).size.width.toDp() +
+                    8.dp
+            }
         }
     val markerWidth =
-        with(LocalDensity.current) { measurer.measure("+", style).size.width.toDp() + 8.dp }
+        remember(measurer, density, style) {
+            with(density) { measurer.measure("+", style).size.width.toDp() + 8.dp }
+        }
     val codeSpaceWidth =
-        with(LocalDensity.current) { measurer.measure("M", style).size.width.toDp() }
+        remember(measurer, density, style) {
+            with(density) { measurer.measure("M", style).size.width.toDp() }
+        }
     Column(modifier.fillMaxWidth().background(colors.background)) {
         if (hunks.isEmpty()) {
             BasicText(strings.DiffNoTextChanges, style = style)
@@ -348,6 +366,9 @@ internal fun DiffViewer(
                                             inlineChange = highlighted?.inlineChanges?.get(row),
                                             colors = colors,
                                             style = style,
+                                            contextNumberStyle = contextNumberStyle,
+                                            changedNumberStyle = changedNumberStyle,
+                                            markerStyle = markerStyle,
                                             numberWidth = numberWidth,
                                             markerWidth = markerWidth,
                                             gutterInset = gutterInset,
@@ -371,6 +392,9 @@ private fun DiffCodeRow(
     inlineChange: DiffInlineRange?,
     colors: DiffColors,
     style: TextStyle,
+    contextNumberStyle: TextStyle,
+    changedNumberStyle: TextStyle,
+    markerStyle: TextStyle,
     numberWidth: Dp,
     markerWidth: Dp,
     gutterInset: Dp,
@@ -414,23 +438,24 @@ private fun DiffCodeRow(
     ) {
         DisableSelection {
             Row(Modifier.background(numberBackground).padding(start = gutterInset)) {
+                val numberStyle =
+                    if (line.type == StructuredDiffLineType.Context) contextNumberStyle
+                    else changedNumberStyle
+                val numberModifier = Modifier.width(numberWidth).padding(end = 8.dp)
                 val oldLine = line.left?.takeIf { line.type != StructuredDiffLineType.Addition }
                 val newLine = line.right?.takeIf { line.type != StructuredDiffLineType.Deletion }
-                for (number in listOf(oldLine, newLine)) {
-                    BasicText(
-                        number?.toString().orEmpty(),
-                        modifier = Modifier.width(numberWidth).padding(end = 8.dp),
-                        style =
-                            style.copy(
-                                color =
-                                    if (line.type == StructuredDiffLineType.Context)
-                                        colors.mutedForeground
-                                    else colors.foreground,
-                                textAlign = TextAlign.End,
-                            ),
-                        softWrap = false,
-                    )
-                }
+                BasicText(
+                    oldLine?.toString().orEmpty(),
+                    modifier = numberModifier,
+                    style = numberStyle,
+                    softWrap = false,
+                )
+                BasicText(
+                    newLine?.toString().orEmpty(),
+                    modifier = numberModifier,
+                    style = numberStyle,
+                    softWrap = false,
+                )
             }
             BasicText(
                 text =
@@ -440,7 +465,7 @@ private fun DiffCodeRow(
                         else -> " "
                     },
                 modifier = Modifier.width(markerWidth).padding(horizontal = 4.dp),
-                style = style.copy(textAlign = TextAlign.Center),
+                style = markerStyle,
                 softWrap = false,
             )
         }

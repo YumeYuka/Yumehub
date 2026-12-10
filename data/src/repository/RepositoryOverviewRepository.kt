@@ -409,24 +409,29 @@ class RepositoryOverviewRepository(
         val ids = nodes.map { it.requiredText("id") }
         if (ids.distinct().size != ids.size) throw RepositoryOverviewException()
         val repositories =
-            nodes
-                .filter { it.requiredText("__typename") == "Repository" }
-                .map { node ->
+            buildList(nodes.size) {
+                for (node in nodes) {
+                    if (node.requiredText("__typename") != "Repository") continue
                     val owner = node.requiredObject("owner")
-                    RepositoryDto(
-                        nodeId = node.requiredText("id"),
-                        id = node["databaseId"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
-                        name = node.requiredText("name"),
-                        fullName = "${owner.requiredText("login")}/${node.requiredText("name")}",
-                        htmlUrl = node.requiredText("url"),
-                        owner =
-                            RepositoryOwnerDto(
-                                owner.text("__typename"),
-                                owner.requiredText("login"),
-                                owner.text("avatarUrl"),
-                            ),
+                    val ownerLogin = owner.requiredText("login")
+                    val repoName = node.requiredText("name")
+                    add(
+                        RepositoryDto(
+                            nodeId = node.requiredText("id"),
+                            id = node["databaseId"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+                            name = repoName,
+                            fullName = "$ownerLogin/$repoName",
+                            htmlUrl = node.requiredText("url"),
+                            owner =
+                                RepositoryOwnerDto(
+                                    owner.text("__typename"),
+                                    ownerLogin,
+                                    owner.text("avatarUrl"),
+                                ),
+                        ),
                     )
                 }
+            }
         return Pins(ids, repositories)
     }
 }
@@ -436,16 +441,19 @@ fun mergeDashboardFavorites(
     original: List<String>,
     selected: List<String>,
 ): List<String> {
-    val removed = original.toSet() - selected.toSet()
-    val added = selected.filterNot { it in original }
+    val originalSet = original.toSet()
+    val selectedSet = selected.toSet()
+    val removed = originalSet - selectedSet
+    val added = selected.filterNot { it in originalSet }
     val merged =
         added.fold(current.filterNot { it in removed }) { ids, id ->
             updatedDashboardPins(ids, id, selected = true)
         }
     if (selected == original.filterNot { it in removed } + added) return merged
     // 只交换草稿中仓库所占的位置，保留其他类型、并发新增和并发移除的项目。
-    val order = selected.filter { it in merged }.iterator()
-    return merged.map { if (it in selected) order.next() else it }
+    val mergedSet = merged.toSet()
+    val order = selected.filter { it in mergedSet }.iterator()
+    return merged.map { if (it in selectedSet) order.next() else it }
 }
 
 fun updatedDashboardPins(

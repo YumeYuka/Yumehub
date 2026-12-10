@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -15,6 +16,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import io.github.yumeyucca.lucide.*
@@ -27,6 +29,7 @@ import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.EmptyState
+import moe.yumeyuka.yumehub.ui.component.LazyGroupedRow
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
 import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
@@ -34,12 +37,14 @@ import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.placeholders.TextLinePlaceholder
 import moe.yumeyuka.yumehub.ui.theme.WorkColors
 
+private val IsoDatePattern = Regex("""\d{4}-\d{2}-\d{2}""")
+
 @Composable
 internal fun IssueMetadataSheet(
     visible: Boolean,
-    state: IssueMetadataState,
     editor: IssueMetadataEditor,
 ) {
+    val state by editor.state.collectAsStateWithLifecycle()
     val panel = state.panel
     val all = LocalAppStrings.current
     val strings = all.WorkDetail
@@ -47,6 +52,15 @@ internal fun IssueMetadataSheet(
     val fields = state.fields
     var query by remember(panel) { mutableStateOf("") }
     var selected by remember(choices) { mutableStateOf(choices?.selected.orEmpty()) }
+    val selectedIds = remember(selected) { selected.mapTo(HashSet(selected.size)) { it.id } }
+    val initialSelectedIds =
+        remember(choices?.selected) {
+            choices?.selected?.mapTo(HashSet(choices.selected.size)) { it.id }.orEmpty()
+        }
+    val matchingChoices =
+        remember(choices?.options, query) {
+            choices?.options?.filter { it.title.matchesIssueQuery(it.subtitle, query) }.orEmpty()
+        }
     var editing by remember(panel) { mutableStateOf<IssueField?>(null) }
     var acknowledgeVisible by remember(panel) { mutableStateOf(false) }
     val field = editing?.takeIf { candidate -> fields?.fields?.any { it == candidate } == true }
@@ -72,7 +86,7 @@ internal fun IssueMetadataSheet(
                 !state.uncertain &&
                 !state.conflict &&
                 choices != null &&
-                selected.toSet() != choices.selected.toSet(),
+                selectedIds != initialSelectedIds,
         loading = state.loading && choices == null && fields == null,
         loadingPlaceholder = {
             GlasmioGroupedList {
@@ -96,8 +110,7 @@ internal fun IssueMetadataSheet(
         }
         if (choices != null) {
             val isType = panel == IssueMetadataPanel.Type
-            val matches = choices.options.filter { it.title.matchesIssueQuery(it.subtitle, query) }
-            if (matches.isEmpty()) {
+            if (matchingChoices.isEmpty()) {
                 item("choices-empty") {
                     EmptyState(
                         scene = if (query.isBlank()) EmptyScene.Inbox else EmptyScene.Search,
@@ -105,45 +118,47 @@ internal fun IssueMetadataSheet(
                     )
                 }
             } else {
-                item("choices") {
-                    GlasmioGroupedList {
-                        matches.forEachIndexed { index, choice ->
-                            val checked = selected.any { it.id == choice.id }
-                            IssueChoiceRow(
-                                choice.title,
-                                choice.subtitle,
-                                checked,
-                                index > 0,
-                                leading = {
-                                    if (isType) {
-                                        AppIcon(
-                                            Lucide.CircleDot,
-                                            contentDescription = null,
-                                            size = 20.dp,
-                                            tint = issueOptionColor(choice.color),
-                                        )
-                                    } else UserAvatar(choice.avatarUrl, choice.title, size = 20.dp)
-                                },
-                                onClick =
-                                    if (
-                                        choices.editable &&
-                                            choice.editable &&
-                                            !state.saving &&
-                                            !state.uncertain &&
-                                            !state.conflict
-                                    ) {
-                                        {
-                                            editor.clearSaveError()
-                                            selected =
-                                                if (isType) {
-                                                    if (checked) emptyList() else listOf(choice)
-                                                } else if (checked)
-                                                    selected.filterNot { it.id == choice.id }
-                                                else selected + choice
-                                        }
-                                    } else null,
-                            )
-                        }
+                itemsIndexed(
+                    matchingChoices,
+                    key = { _, choice -> choice.id },
+                    contentType = { _, _ -> "issue_choice" },
+                ) { index, choice ->
+                    val checked = choice.id in selectedIds
+                    LazyGroupedRow(index = index, count = matchingChoices.size) {
+                        IssueChoiceRow(
+                            choice.title,
+                            choice.subtitle,
+                            checked,
+                            index > 0,
+                            leading = {
+                                if (isType) {
+                                    AppIcon(
+                                        Lucide.CircleDot,
+                                        contentDescription = null,
+                                        size = 20.dp,
+                                        tint = issueOptionColor(choice.color),
+                                    )
+                                } else UserAvatar(choice.avatarUrl, choice.title, size = 20.dp)
+                            },
+                            onClick =
+                                if (
+                                    choices.editable &&
+                                        choice.editable &&
+                                        !state.saving &&
+                                        !state.uncertain &&
+                                        !state.conflict
+                                ) {
+                                    {
+                                        editor.clearSaveError()
+                                        selected =
+                                            if (isType) {
+                                                if (checked) emptyList() else listOf(choice)
+                                            } else if (checked)
+                                                selected.filterNot { it.id == choice.id }
+                                            else selected + choice
+                                    }
+                                } else null,
+                        )
                     }
                 }
             }
@@ -269,7 +284,7 @@ private fun IssueFieldValueSheet(
             IssueFieldKind.Date ->
                 text
                     .trim()
-                    .takeIf { it.isNotEmpty() }
+                    .takeIf { IsoDatePattern.matches(it) }
                     ?.let {
                         try {
                             IssueFieldValue.Date(LocalDate.parse(it).toString())
@@ -337,7 +352,13 @@ private fun IssueFieldValueSheet(
                 IssueMetadataError(state, onReload, onAcknowledge)
             }
             if (editable && isChoice && field.options.isEmpty()) {
-                EmptyState(scene = EmptyScene.Inbox, title = strings.NoPropertyOptions)
+                GlasmioGroupedList {
+                    GlasmioListRow(
+                        title = strings.NoPropertyOptions,
+                        showDisclosure = false,
+                        showTopSeparator = false,
+                    )
+                }
             } else {
                 GlasmioGroupedList {
                     if (!editable) {

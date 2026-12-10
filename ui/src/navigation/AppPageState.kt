@@ -22,41 +22,35 @@ internal data class ListScrollAnchor(val index: Int, val offset: Int)
 class AppPageState {
     val listState = LazyListState()
     val skeletonEntrance = SkeletonEntrance()
-    private val refreshGates = LinkedHashMap<Any, PageRefreshGate>()
+    private val refreshGates = lruMap<Any, PageRefreshGate>()
 
     internal fun forgetPagingFrame(key: String) {
         pagingFrames.remove(key)
     }
 
-    private val pagingFrames = LinkedHashMap<String, List<Any?>>(16, 0.75f, true)
-    private val pagingKeys = LinkedHashMap<String, PagingSlotKeys>()
+    private val pagingFrames = lruMap<String, List<Any?>>()
+    private val pagingKeys = lruMap<String, PagingSlotKeys>()
 
-    internal fun pagingKeys(key: String) =
-        pagingKeys
-            .getOrPut(key) { PagingSlotKeys(key) }
-            .also {
-                if (pagingKeys.size > MaxKeyedListStates) pagingKeys.remove(pagingKeys.keys.first())
-            }
+    internal fun pagingKeys(key: String): PagingSlotKeys =
+        pagingKeys.getOrPut(key) { PagingSlotKeys(key) }
 
     internal fun refreshGate(owner: Any): PageRefreshGate =
-        refreshGates
-            .getOrPut(owner) { PageRefreshGate() }
-            .also {
-                if (refreshGates.size > MaxKeyedListStates)
-                    refreshGates.remove(refreshGates.keys.first())
-            }
+        refreshGates.getOrPut(owner) { PageRefreshGate() }
 
     @Suppress("UNCHECKED_CAST")
     internal fun <T : Any> pagingFrame(key: String): List<T?>? = pagingFrames[key] as? List<T?>
 
     internal fun retainPagingFrame(key: String, items: ItemSnapshotList<*>) {
         pagingFrames[key] = items
-        if (pagingFrames.size > MaxKeyedListStates) pagingFrames.remove(pagingFrames.keys.first())
     }
 
-    private val keyedListStates = LinkedHashMap<String, LazyListState>(16, 0.75f, true)
-    private val keyedTopBarStates = LinkedHashMap<LazyListState, TopAppBarState>(16, 0.75f, true)
-    private val keyedScrollAnchors = LinkedHashMap<String, ListScrollAnchor>(16, 0.75f, true)
+    private val keyedTopBarStates = lruMap<LazyListState, TopAppBarState>()
+    private val keyedScrollAnchors = lruMap<String, ListScrollAnchor>()
+    private val keyedListStates =
+        lruMap<String, LazyListState> { evictedKey, evictedState ->
+            keyedTopBarStates.remove(evictedState)
+            keyedScrollAnchors.remove(evictedKey)
+        }
 
     /** SaveableStateHolder keys must survive recreation; never use the LazyListState instance. */
     internal fun contentStateKey(state: LazyListState): String? =
@@ -64,35 +58,17 @@ class AppPageState {
         else keyedListStates.entries.firstOrNull { it.value === state }?.key
 
     /** 按数据源或页面模式复用状态；超出上限时淘汰最久未访问的 key，默认状态不参与淘汰。 */
-    fun listState(key: String): LazyListState {
-        val state = keyedListStates.getOrPut(key) { LazyListState() }
-        if (keyedListStates.size > MaxKeyedListStates) {
-            val oldest = keyedListStates.entries.iterator()
-            val evicted = oldest.next()
-            oldest.remove()
-            keyedTopBarStates.remove(evicted.value)
-            keyedScrollAnchors.remove(evicted.key)
-        }
-        return state
-    }
+    fun listState(key: String): LazyListState = keyedListStates.getOrPut(key) { LazyListState() }
 
     /** 顶栏折叠状态与列表一一对应，同一列表回到组合时沿用上次的偏移。 */
-    internal fun topBarState(listState: LazyListState): TopAppBarState {
-        val state =
-            keyedTopBarStates.getOrPut(listState) {
-                TopAppBarState(
-                    initialHeightOffsetLimit = -Float.MAX_VALUE,
-                    initialHeightOffset = 0f,
-                    initialContentOffset = 0f,
-                )
-            }
-        if (keyedTopBarStates.size > MaxKeyedListStates) {
-            val oldest = keyedTopBarStates.entries.iterator()
-            oldest.next()
-            oldest.remove()
+    internal fun topBarState(listState: LazyListState): TopAppBarState =
+        keyedTopBarStates.getOrPut(listState) {
+            TopAppBarState(
+                initialHeightOffsetLimit = -Float.MAX_VALUE,
+                initialHeightOffset = 0f,
+                initialContentOffset = 0f,
+            )
         }
-        return state
-    }
 
     /** 页面离开组合时记下位置；首项回到顶部后不再保留旧锚点。 */
     internal fun rememberScrollAnchor(key: String, listState: LazyListState) {
@@ -103,11 +79,6 @@ class AppPageState {
             return
         }
         keyedScrollAnchors[key] = ListScrollAnchor(index, offset)
-        if (keyedScrollAnchors.size > MaxKeyedListStates) {
-            val oldest = keyedScrollAnchors.entries.iterator()
-            oldest.next()
-            oldest.remove()
-        }
     }
 
     internal fun scrollAnchor(key: String): ListScrollAnchor? = keyedScrollAnchors[key]
@@ -117,5 +88,16 @@ class AppPageState {
         if (keyedScrollAnchors[key] === anchor) keyedScrollAnchors.remove(key)
     }
 }
+
+private inline fun <K, V> lruMap(
+    crossinline onEvict: (K, V) -> Unit = { _, _ -> },
+): LinkedHashMap<K, V> =
+    object : LinkedHashMap<K, V>(MaxKeyedListStates, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean {
+            if (size <= MaxKeyedListStates || eldest == null) return false
+            onEvict(eldest.key, eldest.value)
+            return true
+        }
+    }
 
 val LocalAppPageState = staticCompositionLocalOf<AppPageState?> { null }

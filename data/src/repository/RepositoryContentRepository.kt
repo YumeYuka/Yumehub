@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.data.repository
 
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -174,7 +175,6 @@ class RepositoryContentRepository(
     ) {
         require(isRepositoryContentPath(path))
         val file = file(account, owner, name, ref, path)
-        file.invalidate()
         file.update(content)
         if (ref != null) preview(account, owner, name, ref, path).invalidate()
         readme(account, owner, name, ref).invalidate()
@@ -194,12 +194,12 @@ class RepositoryContentRepository(
         // 长度与分隔符由 JSON 编码，ref/path 大小写及 null/空串都保持独立。
         val key =
             Json.encodeToString(
-                ListSerializer(String.serializer().nullable),
+                CacheKeySerializer,
                 listOf(
                     // v2 为 RepositoryTextContent 增加 path，旧快照缺少该字段。
                     "repository-content-v2",
-                    owner.lowercase(),
-                    name.lowercase(),
+                    owner.lowercase(Locale.ROOT),
+                    name.lowercase(Locale.ROOT),
                     kind,
                     ref,
                     path,
@@ -232,6 +232,7 @@ fun isRepositoryContentPath(path: String): Boolean =
     path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 
 private const val MaxReadmeHtmlLength = 4 * 1024 * 1024
+private val CacheKeySerializer = ListSerializer(String.serializer().nullable)
 
 private val RepositoryDetailsQuery =
     """

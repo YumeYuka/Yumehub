@@ -14,8 +14,7 @@ data class CacheTag(val domain: DataDomain, val subject: String? = null) {
         require(subject == null || subject.isNotBlank()) { "A cache tag subject must not be blank" }
     }
 
-    val digest: String
-        get() = tagDigest(domain, subject)
+    val digest: String by lazy(LazyThreadSafetyMode.PUBLICATION) { tagDigest(domain, subject) }
 }
 
 internal fun tagDigest(domain: DataDomain, subject: String?): String {

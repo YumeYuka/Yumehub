@@ -1,9 +1,12 @@
 package moe.yumeyuka.yumehub.ui.component
 
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 import moe.yumeyuka.yumehub.locale.EditorMenuStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
@@ -46,19 +50,33 @@ private val LocalSelectionActions = staticCompositionLocalOf<SelectionActions?> 
 fun TextSelectionHost(content: @Composable () -> Unit) {
     val registry = remember { SelectionActions() }
     val strings = LocalAppStrings.current.EditorMenu
-    CompositionLocalProvider(LocalSelectionActions provides registry) {
+    val accent = GlasmioTheme.colors.accent
+    val selectionColors =
+        remember(accent) {
+            TextSelectionColors(
+                handleColor = accent,
+                backgroundColor = accent.copy(alpha = 0.28f),
+            )
+        }
+    val selectionLabels =
+        remember(strings) {
+            GlasmioTextSelectionLabels(
+                cut = strings.Cut,
+                copy = strings.Copy,
+                paste = strings.Paste,
+                selectAll = strings.SelectAll,
+                autofill = strings.Autofill,
+                more = strings.More,
+                expanded = strings.Expanded,
+                collapsed = strings.Collapsed,
+            )
+        }
+    CompositionLocalProvider(
+        LocalSelectionActions provides registry,
+        LocalTextSelectionColors provides selectionColors,
+    ) {
         GlasmioTextSelectionHost(
-            labels =
-                GlasmioTextSelectionLabels(
-                    cut = strings.Cut,
-                    copy = strings.Copy,
-                    paste = strings.Paste,
-                    selectAll = strings.SelectAll,
-                    autofill = strings.Autofill,
-                    more = strings.More,
-                    expanded = strings.Expanded,
-                    collapsed = strings.Collapsed,
-                ),
+            labels = selectionLabels,
             additionalItems = registry.items,
             content = content,
         )
@@ -78,7 +96,7 @@ fun rememberMarkdownSelectionModifier(
     val ownsActions = registry.owner === owner
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnSourceChange by rememberUpdatedState(onSourceChange)
-    val hasSelection = !state.value.selection.collapsed
+    val hasSelection by remember(state) { derivedStateOf { !state.value.selection.collapsed } }
     val strings = LocalAppStrings.current.EditorMenu
     val items =
         remember(state, enabled, hasSelection, strings) {

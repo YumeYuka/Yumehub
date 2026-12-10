@@ -36,20 +36,31 @@ internal fun parseNativeHtmlColor(raw: String): Color? {
 }
 
 private fun parseHexColor(digits: String): Color? {
-    val expanded =
-        when (digits.length) {
-            3,
-            4 -> digits.flatMap { listOf(it, it) }.joinToString("")
-            6,
-            8 -> digits
-            else -> return null
+    fun nibble(index: Int): Int = digits[index].digitToIntOrNull(16) ?: -1
+    return when (digits.length) {
+        3,
+        4 -> {
+            val r = nibble(0)
+            val g = nibble(1)
+            val b = nibble(2)
+            val a = if (digits.length == 4) nibble(3) else 15
+            if (r < 0 || g < 0 || b < 0 || a < 0) null else Color(r * 17, g * 17, b * 17, a * 17)
         }
-    if (expanded.any { it.digitToIntOrNull(16) == null }) return null
-    val red = expanded.take(2).toInt(16)
-    val green = expanded.substring(2, 4).toInt(16)
-    val blue = expanded.substring(4, 6).toInt(16)
-    val alpha = if (expanded.length == 8) expanded.takeLast(2).toInt(16) else 255
-    return Color(red, green, blue, alpha)
+        6,
+        8 -> {
+            val r0 = nibble(0)
+            val r1 = nibble(1)
+            val g0 = nibble(2)
+            val g1 = nibble(3)
+            val b0 = nibble(4)
+            val b1 = nibble(5)
+            val a0 = if (digits.length == 8) nibble(6) else 15
+            val a1 = if (digits.length == 8) nibble(7) else 15
+            if ((r0 or r1 or g0 or g1 or b0 or b1 or a0 or a1) < 0) null
+            else Color((r0 shl 4) or r1, (g0 shl 4) or g1, (b0 shl 4) or b1, (a0 shl 4) or a1)
+        }
+        else -> null
+    }
 }
 
 private val CssFunctionalColor = Regex("rgba?\\((.*)\\)")

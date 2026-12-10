@@ -21,6 +21,7 @@ internal class PullRequestDiffPagingSource(
 
     private val loads = Mutex()
     private val cursors = mutableMapOf<Int, String?>(1 to null)
+    private val cursorPages = mutableMapOf<String, Int>()
     private val paths = mutableMapOf<String, Int>()
     private val identities = mutableMapOf<String, Int>()
     private var revision: Pair<String, String>? = null
@@ -44,9 +45,7 @@ internal class PullRequestDiffPagingSource(
                 if (
                     next != null &&
                         (pageNumber >= MaxDiffPages ||
-                            cursors.any { (number, cursor) ->
-                                number != pageNumber + 1 && cursor == next
-                            })
+                            cursorPages[next]?.let { it != pageNumber + 1 } == true)
                 )
                     throw GithubDiffException()
                 if (pageNumber + 1 in cursors && cursors[pageNumber + 1] != next) {
@@ -68,7 +67,10 @@ internal class PullRequestDiffPagingSource(
                     paths[file.filename] = pageNumber
                     file.structuredDiff?.id?.let { identities[it] = pageNumber }
                 }
-                if (next != null) cursors[pageNumber + 1] = next
+                if (next != null) {
+                    cursors[pageNumber + 1] = next
+                    cursorPages[next] = pageNumber + 1
+                }
                 LoadResult.Page(
                     data = page.files,
                     prevKey = (pageNumber - 1).takeIf { it >= 1 },

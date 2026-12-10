@@ -48,11 +48,13 @@ data class DownloadTask(
                 status == DownloadStatus.VERIFYING
 }
 
+private val UnsafeDownloadNameChars = Regex("""[/\\\p{Cntrl}]""")
+
 internal fun safeDownloadName(name: String): String =
-    name.replace(Regex("""[/\\\p{Cntrl}]"""), "_").trim().trim('.').take(180).ifBlank { "download" }
+    name.replace(UnsafeDownloadNameChars, "_").trim().trim('.').take(180).ifBlank { "download" }
 
 internal fun MessageDigest.verifiedSha256(expected: String?): String {
-    val actual = digest().joinToString("") { "%02x".format(it) }
+    val actual = digest().toHexString()
     if (expected != null && !expected.removePrefix("sha256:").equals(actual, ignoreCase = true)) {
         throw DownloadFailure(DownloadError.DIGEST)
     }

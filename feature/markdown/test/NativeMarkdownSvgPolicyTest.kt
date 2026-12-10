@@ -57,7 +57,11 @@ class NativeMarkdownSvgPolicyTest {
     @Test fun bitmapExtensionCheckExcludesDynamicSvgEndpoints() {
         assertTrue(isKnownBitmapImageUrl("https://example.com/banner.png?raw=true"))
         assertTrue(isKnownBitmapImageUrl("https://example.com/photo.WEBP#hash"))
+        assertTrue(isKnownBitmapImageUrl("https://avatars.githubusercontent.com/u/12345?v=4"))
+        assertTrue(isKnownBitmapImageUrl("https://user-images.githubusercontent.com/123/456"))
         assertFalse(isKnownBitmapImageUrl("https://example.com/anim.svg"))
+        assertFalse(isKnownBitmapImageUrl("https://avatars.githubusercontent.com/u/12345.svg"))
+        assertFalse(isKnownBitmapImageUrl("https://camo.githubusercontent.com/abc/68747470"))
         assertFalse(isKnownBitmapImageUrl("https://readme-typing-svg.demolab.com?lines=Hi"))
     }
 }

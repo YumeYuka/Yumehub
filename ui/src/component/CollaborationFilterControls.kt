@@ -75,108 +75,6 @@ internal fun WorkListFilterSheet(
     val common = LocalAppStrings.current.Common
     var query by remember(visible) { mutableStateOf("") }
     var draft by remember(visible) { mutableStateOf(filter) }
-    val normalizedQuery = query.trim()
-    val matches: (String) -> Boolean = {
-        normalizedQuery.isEmpty() || it.contains(normalizedQuery, ignoreCase = true)
-    }
-    val stateChoices =
-        WorkListIssueTabs.filter { matches(stateLabel(it, strings)) }
-            .map { state ->
-                WorkListFilterChoice(stateLabel(state, strings), draft.state == state) {
-                    draft = draft.copy(state = state)
-                }
-            }
-    val reviewChoices =
-        if (kind == CollaborationKind.PullRequest) {
-            CollaborationReviewFilter.entries
-                .map { review ->
-                    WorkListFilterChoice(reviewLabel(review, strings), draft.review == review) {
-                        draft = draft.copy(review = review)
-                    }
-                }
-                .filter { matches(it.title) }
-        } else emptyList()
-    val scopeChoices =
-        scopes
-            .filter { matches(scopeLabel(it, strings)) }
-            .map { scope ->
-                WorkListFilterChoice(scopeLabel(scope, strings), draft.scope == scope) {
-                    draft =
-                        draft.copy(
-                            scope = scope,
-                            unassignedOnly =
-                                draft.unassignedOnly &&
-                                    scope != CollaborationScopeFilter.AssignedToMe,
-                        )
-                }
-            }
-    val detailChoices =
-        if (kind == null) {
-            listOf(
-                    WorkListFilterChoice(strings.Unanswered, draft.unansweredOnly) {
-                        draft = draft.copy(unansweredOnly = !draft.unansweredOnly)
-                    },
-                )
-                .filter { matches(it.title) }
-        } else
-            listOfNotNull(
-                    if (kind == CollaborationKind.PullRequest) {
-                        WorkListFilterChoice(strings.DraftOnly, draft.draftOnly) {
-                            draft = draft.copy(draftOnly = !draft.draftOnly)
-                        }
-                    } else null,
-                    WorkListFilterChoice(strings.NoLabels, draft.unlabeledOnly) {
-                        draft = draft.copy(label = null, unlabeledOnly = !draft.unlabeledOnly)
-                    },
-                    WorkListFilterChoice(strings.NoAssignee, draft.unassignedOnly) {
-                        val scope =
-                            if (draft.scope == CollaborationScopeFilter.AssignedToMe) {
-                                CollaborationScopeFilter.All
-                            } else {
-                                draft.scope
-                            }
-                        draft = draft.copy(scope = scope, unassignedOnly = !draft.unassignedOnly)
-                    },
-                )
-                .filter { matches(it.title) }
-    val sortChoices =
-        CollaborationSortOrder.entries
-            .filter { matches(sortLabel(it, strings)) }
-            .map { sort ->
-                WorkListFilterChoice(sortLabel(sort, strings), draft.sort == sort) {
-                    draft = draft.copy(sort = sort)
-                }
-            }
-    val labelChoices =
-        (listOf(null) + labels.map { it.name })
-            .filter { matches(it ?: strings.All) }
-            .map { label ->
-                WorkListFilterChoice(
-                    label ?: strings.All,
-                    draft.label == label && !draft.unlabeledOnly,
-                ) {
-                    draft = draft.copy(label = label, unlabeledOnly = false)
-                }
-            }
-    val milestoneChoices =
-        (listOf(null) + milestones)
-            .filter { matches(it ?: strings.All) }
-            .map { milestone ->
-                WorkListFilterChoice(
-                    milestone ?: strings.All,
-                    draft.milestone == milestone,
-                ) {
-                    draft = draft.copy(milestone = milestone)
-                }
-            }
-    val issueTypeChoices =
-        (listOf(null) + issueTypes.map { it.name })
-            .filter { matches(it ?: strings.All) }
-            .map { type ->
-                WorkListFilterChoice(type ?: strings.All, draft.issueType == type) {
-                    draft = draft.copy(issueType = type)
-                }
-            }
     SearchSelectionSheet(
         visible = visible,
         title = strings.SortAndFilter,
@@ -187,9 +85,13 @@ internal fun WorkListFilterSheet(
         onConfirm = { onApply(draft) },
         enabled = enabled,
     ) { _ ->
-        fun group(title: String, choices: List<WorkListFilterChoice>) {
+        val normalizedQuery = query.trim()
+        fun matches(text: String): Boolean =
+            normalizedQuery.isEmpty() || text.contains(normalizedQuery, ignoreCase = true)
+
+        fun group(key: String, title: String, choices: List<WorkListFilterChoice>) {
             if (choices.isEmpty()) return
-            item {
+            item(key = key, contentType = "filter_section") {
                 ListSection(title) {
                     choices.forEach { choice ->
                         FilterChoiceRow(
@@ -202,26 +104,191 @@ internal fun WorkListFilterSheet(
                 }
             }
         }
-        group(strings.State, stateChoices)
-        group(strings.Scope, scopeChoices)
-        group(strings.ReviewStatus, reviewChoices)
-        group(strings.Filter, detailChoices)
-        if (labels.isNotEmpty()) group(strings.Labels, labelChoices)
-        if (milestones.isNotEmpty()) group(strings.Milestone, milestoneChoices)
-        if (issueTypes.isNotEmpty()) group(strings.IssueType, issueTypeChoices)
-        if (discussionCategories.isNotEmpty()) {
-            group(
-                strings.Category,
-                (listOf(null) + discussionCategories)
-                    .map { category ->
-                        WorkListFilterChoice(category ?: strings.All, draft.category == category) {
-                            draft = draft.copy(category = category)
-                        }
-                    }
-                    .filter { matches(it.title) },
-            )
+
+        val stateChoices = WorkListIssueTabs.mapNotNull { state ->
+            val label = stateLabel(state, strings)
+            if (!matches(label)) null
+            else
+                WorkListFilterChoice(label, draft.state == state) {
+                    draft = draft.copy(state = state)
+                }
         }
-        group(strings.Sort, sortChoices)
+        val scopeChoices = scopes.mapNotNull { scope ->
+            val label = scopeLabel(scope, strings)
+            if (!matches(label)) null
+            else
+                WorkListFilterChoice(label, draft.scope == scope) {
+                    draft =
+                        draft.copy(
+                            scope = scope,
+                            unassignedOnly =
+                                draft.unassignedOnly &&
+                                    scope != CollaborationScopeFilter.AssignedToMe,
+                        )
+                }
+        }
+        val reviewChoices =
+            if (kind == CollaborationKind.PullRequest) {
+                CollaborationReviewFilter.entries.mapNotNull { review ->
+                    val label = reviewLabel(review, strings)
+                    if (!matches(label)) null
+                    else
+                        WorkListFilterChoice(label, draft.review == review) {
+                            draft = draft.copy(review = review)
+                        }
+                }
+            } else emptyList()
+        val detailChoices =
+            if (kind == null) {
+                if (matches(strings.Unanswered)) {
+                    listOf(
+                        WorkListFilterChoice(strings.Unanswered, draft.unansweredOnly) {
+                            draft = draft.copy(unansweredOnly = !draft.unansweredOnly)
+                        },
+                    )
+                } else emptyList()
+            } else {
+                buildList {
+                    if (kind == CollaborationKind.PullRequest && matches(strings.DraftOnly)) {
+                        add(
+                            WorkListFilterChoice(strings.DraftOnly, draft.draftOnly) {
+                                draft = draft.copy(draftOnly = !draft.draftOnly)
+                            },
+                        )
+                    }
+                    if (matches(strings.NoLabels)) {
+                        add(
+                            WorkListFilterChoice(strings.NoLabels, draft.unlabeledOnly) {
+                                draft =
+                                    draft.copy(label = null, unlabeledOnly = !draft.unlabeledOnly)
+                            },
+                        )
+                    }
+                    if (matches(strings.NoAssignee)) {
+                        add(
+                            WorkListFilterChoice(strings.NoAssignee, draft.unassignedOnly) {
+                                val scope =
+                                    if (draft.scope == CollaborationScopeFilter.AssignedToMe) {
+                                        CollaborationScopeFilter.All
+                                    } else {
+                                        draft.scope
+                                    }
+                                draft =
+                                    draft.copy(
+                                        scope = scope,
+                                        unassignedOnly = !draft.unassignedOnly,
+                                    )
+                            },
+                        )
+                    }
+                }
+            }
+        group("state", strings.State, stateChoices)
+        group("scope", strings.Scope, scopeChoices)
+        group("review", strings.ReviewStatus, reviewChoices)
+        group("detail", strings.Filter, detailChoices)
+        if (labels.isNotEmpty()) {
+            val labelChoices = buildList {
+                if (matches(strings.All)) {
+                    add(
+                        WorkListFilterChoice(
+                            strings.All,
+                            draft.label == null && !draft.unlabeledOnly,
+                        ) {
+                            draft = draft.copy(label = null, unlabeledOnly = false)
+                        },
+                    )
+                }
+                for (label in labels) {
+                    val name = label.name
+                    if (matches(name)) {
+                        add(
+                            WorkListFilterChoice(
+                                name,
+                                draft.label == name && !draft.unlabeledOnly,
+                            ) {
+                                draft = draft.copy(label = name, unlabeledOnly = false)
+                            },
+                        )
+                    }
+                }
+            }
+            group("labels", strings.Labels, labelChoices)
+        }
+        if (milestones.isNotEmpty()) {
+            val milestoneChoices = buildList {
+                if (matches(strings.All)) {
+                    add(
+                        WorkListFilterChoice(strings.All, draft.milestone == null) {
+                            draft = draft.copy(milestone = null)
+                        },
+                    )
+                }
+                for (milestone in milestones) {
+                    if (matches(milestone)) {
+                        add(
+                            WorkListFilterChoice(milestone, draft.milestone == milestone) {
+                                draft = draft.copy(milestone = milestone)
+                            },
+                        )
+                    }
+                }
+            }
+            group("milestone", strings.Milestone, milestoneChoices)
+        }
+        if (issueTypes.isNotEmpty()) {
+            val issueTypeChoices = buildList {
+                if (matches(strings.All)) {
+                    add(
+                        WorkListFilterChoice(strings.All, draft.issueType == null) {
+                            draft = draft.copy(issueType = null)
+                        },
+                    )
+                }
+                for (type in issueTypes) {
+                    val name = type.name
+                    if (matches(name)) {
+                        add(
+                            WorkListFilterChoice(name, draft.issueType == name) {
+                                draft = draft.copy(issueType = name)
+                            },
+                        )
+                    }
+                }
+            }
+            group("issue_type", strings.IssueType, issueTypeChoices)
+        }
+        if (discussionCategories.isNotEmpty()) {
+            val categoryChoices = buildList {
+                if (matches(strings.All)) {
+                    add(
+                        WorkListFilterChoice(strings.All, draft.category == null) {
+                            draft = draft.copy(category = null)
+                        },
+                    )
+                }
+                for (category in discussionCategories) {
+                    if (matches(category)) {
+                        add(
+                            WorkListFilterChoice(category, draft.category == category) {
+                                draft = draft.copy(category = category)
+                            },
+                        )
+                    }
+                }
+            }
+            group("category", strings.Category, categoryChoices)
+        }
+        val sortChoices =
+            CollaborationSortOrder.entries.mapNotNull { sort ->
+                val label = sortLabel(sort, strings)
+                if (!matches(label)) null
+                else
+                    WorkListFilterChoice(label, draft.sort == sort) {
+                        draft = draft.copy(sort = sort)
+                    }
+            }
+        group("sort", strings.Sort, sortChoices)
     }
 }
 

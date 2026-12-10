@@ -1,9 +1,8 @@
 package moe.yumeyuka.yumehub.feature.explore
 
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
@@ -63,17 +62,19 @@ internal class FeedViewModel(
     private val cardRequests = Semaphore(2)
     private var visible = emptyMap<String, FeedEventDto>()
     private val automaticReads = mutableMapOf<String, Job>()
-    private val mutableCards = mutableStateMapOf<String, MutableState<FeedCardState>>()
+    private val mutableCards = LinkedHashMap<String, MutableState<FeedCardState?>>()
     private val mutableOptions = MutableStateFlow<FeedOptions?>(null)
     private var settingsWrite: Job? = null
     val settingsFailed = MutableStateFlow(false)
     private val remoteFilters = MutableStateFlow<Set<FeedFilter>?>(null)
     private val filterPhase = MutableStateFlow(WritePhase.IDLE)
     private var applying: FeedOptions? = null
-    val cards: SnapshotStateMap<String, MutableState<FeedCardState>> = mutableCards
     val options = mutableOptions.asStateFlow()
     private val mutableSession = MutableStateFlow<AuthSession?>(null)
     val session = mutableSession.asStateFlow()
+
+    fun cardState(key: String): State<FeedCardState?> =
+        mutableCards.getOrPut(key) { mutableStateOf(null) }
 
     fun eventsFor(login: String?, options: FeedOptions?): Flow<PagingData<FeedEventDto>> =
         if (login == null || options == null || options.filters.isEmpty())
@@ -94,6 +95,7 @@ internal class FeedViewModel(
                 automaticReads.clear()
                 cardObservers.values.forEach(Job::cancel)
                 cardObservers.clear()
+                mutableCards.values.forEach { it.value = null }
                 mutableCards.clear()
                 visible = emptyMap()
                 applying = null
@@ -217,7 +219,9 @@ internal class FeedViewModel(
             if (jobs[key] === read) {
                 jobs.remove(key)
                 read.cancel()
-                mutableCards[key]?.let { it.value = it.value.copy(busy = false) }
+                mutableCards[key]?.let { slot ->
+                    slot.value?.let { slot.value = it.copy(busy = false) }
+                }
             }
         }
         for ((key, event) in next) {
@@ -349,7 +353,10 @@ internal class FeedViewModel(
             )
         if (!accepted) {
             val current = mutableCards[key]?.value ?: state
-            update(key, current.copy(actionError = CurrentAppStrings.current.Common.MutationUncertain))
+            update(
+                key,
+                current.copy(actionError = CurrentAppStrings.current.Common.MutationUncertain),
+            )
         }
     }
 
@@ -437,7 +444,8 @@ internal class FeedViewModel(
         val actionError =
             when (phase) {
                 WritePhase.UNCERTAIN -> CurrentAppStrings.current.Common.MutationUncertain
-                WritePhase.REJECTED -> message ?: CurrentAppStrings.current.Common.MutationNotSubmitted
+                WritePhase.REJECTED ->
+                    message ?: CurrentAppStrings.current.Common.MutationNotSubmitted
                 WritePhase.IDLE,
                 WritePhase.PENDING -> null
             }
@@ -542,7 +550,10 @@ internal class FeedViewModel(
 
     private fun update(key: String, state: FeedCardState) {
         if (key !in mutableCards && mutableCards.size >= 256) {
-            mutableCards.keys.firstOrNull { jobs[it]?.isActive != true }?.let(mutableCards::remove)
+            val victim = mutableCards.keys.firstOrNull { jobs[it]?.isActive != true }
+            if (victim != null) {
+                mutableCards.remove(victim)?.value = null
+            }
         }
         val current = mutableCards[key]
         if (current != null) current.value = state else mutableCards[key] = mutableStateOf(state)

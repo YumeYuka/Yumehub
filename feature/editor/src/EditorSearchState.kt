@@ -7,11 +7,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import moe.yumeyuka.yumehub.ui.component.text.CodeSearchHighlights
 import moe.yumeyuka.yumehub.ui.component.text.CodeSearchResult
@@ -44,7 +46,7 @@ internal class EditorSearchState {
 
     fun highlights(source: String): CodeSearchHighlights? =
         result
-            ?.takeIf { it.source == source && it.query == query.text }
+            ?.takeIf { (it.source === source || it.source == source) && it.query == query.text }
             ?.let { CodeSearchHighlights(it, currentIndex, revealRequest) }
 }
 
@@ -54,17 +56,20 @@ internal fun rememberEditorSearchState(
     visible: Boolean,
 ): EditorSearchState {
     val search = remember(session) { EditorSearchState() }
-    val source = session.source
-    val query = search.query.text
-    LaunchedEffect(session, source, query, visible) {
+    LaunchedEffect(session, visible) {
         if (!visible) return@LaunchedEffect
-        if (query.isNotEmpty()) delay(100)
-        val next =
-            withContext(Dispatchers.Default) {
-                val context = currentCoroutineContext()
-                findCodeMatches(source, query, matchCase = false) { context.ensureActive() }
+        snapshotFlow { session.source to search.query.text }
+            .collectLatest { (source, query) ->
+                if (query.isNotEmpty()) delay(100)
+                val next =
+                    withContext(Dispatchers.Default) {
+                        val context = currentCoroutineContext()
+                        findCodeMatches(source, query, matchCase = false) {
+                            context.ensureActive()
+                        }
+                    }
+                search.accept(next, session.markdownState.value.selection.start)
             }
-        search.accept(next, session.markdownState.value.selection.start)
     }
     return search
 }

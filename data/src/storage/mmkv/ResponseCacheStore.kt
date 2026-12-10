@@ -98,7 +98,7 @@ internal class ResponseCacheStore(
             body?.let(storage::removeValueForKey)
             throw error
         }
-        retired.forEach(storage::removeValueForKey)
+        if (retired.isNotEmpty()) storage.removeValuesForKeys(retired.toTypedArray())
     }
 
     suspend fun touch(
@@ -167,9 +167,8 @@ internal class ResponseCacheStore(
             }
         val kept = entries.values.mapTo(HashSet()) { it.body }
         // Never adopt orphaned bodies (including the old random-namespace format).
-        storage.allKeys()?.forEach {
-            if (it != IndexKey && it !in kept) storage.removeValueForKey(it)
-        }
+        val orphans = storage.allKeys()?.filter { it != IndexKey && it !in kept }
+        if (!orphans.isNullOrEmpty()) storage.removeValuesForKeys(orphans.toTypedArray())
         indexedSession = session
     }
 

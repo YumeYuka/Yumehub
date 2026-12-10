@@ -213,19 +213,32 @@ private class PagingRegistry(val scope: CoroutineScope) {
     fun invalidate(tags: Set<CacheTag>) {
         val affected =
             synchronized(this) {
-                tags
-                    .filter { it.domain == DataDomain.Paging }
-                    .forEach { tag ->
+                for (tag in tags) {
+                    if (tag.domain == DataDomain.Paging) {
                         tag.subject?.takeIf { it !in entries }?.let { states[it]?.rotate() }
                     }
+                }
                 entries.values.filter { it.matches(tags) }
             }
         affected.forEach { it.retire() }
     }
 
     private fun trimIdle(): List<PagingEntry<*>> {
-        val idle = entries.filterValues { it.users == 0 }.keys.toList()
-        return idle.take((idle.size - MaxIdleEntries).coerceAtLeast(0)).mapNotNull(entries::remove)
+        if (entries.size <= MaxIdleEntries) return emptyList()
+        var idleCount = 0
+        for (entry in entries.values) if (entry.users == 0) idleCount++
+        val toEvict = idleCount - MaxIdleEntries
+        if (toEvict <= 0) return emptyList()
+        val evicted = ArrayList<PagingEntry<*>>(toEvict)
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext() && evicted.size < toEvict) {
+            val entry = iterator.next().value
+            if (entry.users == 0) {
+                iterator.remove()
+                evicted.add(entry)
+            }
+        }
+        return evicted
     }
 
     private companion object {

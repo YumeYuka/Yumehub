@@ -126,10 +126,8 @@ fun RepositoryPage(
         overviewViewModel.refresh(force = true)
     }
     val forkViewModel: RepositoryForkViewModel = koinViewModel(key = "repository-fork-$owner-$name")
-    val forkState by forkViewModel.uiState.collectAsStateWithLifecycle()
     val listsViewModel: RepositoryListsViewModel =
         koinViewModel(key = "repository-lists-$owner-$name")
-    val repositoryLists by listsViewModel.uiState.collectAsStateWithLifecycle()
     val latestOpenRepository by rememberUpdatedState(onOpenRepository)
     // 首页收藏概览与仓库详情来自不同缓存键，必须等概览本身到达后再取固定状态。
     val homeOverview = overview.overview
@@ -210,15 +208,18 @@ fun RepositoryPage(
             RepositoryDetailPage.Overview -> "overview"
         }
     // 没有外壳注入时仍分别保留概览和 README 的滚动位置。
-    val fallbackListStates = remember { LinkedHashMap<String, LazyListState>(16, 0.75f, true) }
+    val pageState = LocalAppPageState.current
     val listState =
-        LocalAppPageState.current?.listState(pageKey)
-            ?: fallbackListStates
-                .getOrPut(pageKey) { LazyListState() }
-                .also {
-                    while (fallbackListStates.size > 32) {
-                        fallbackListStates.remove(fallbackListStates.keys.first())
-                    }
+        pageState?.listState(pageKey)
+            ?: remember { LinkedHashMap<String, LazyListState>(16, 0.75f, true) }
+                .let { fallback ->
+                    fallback
+                        .getOrPut(pageKey) { LazyListState() }
+                        .also {
+                            while (fallback.size > 32) {
+                                fallback.remove(fallback.keys.first())
+                            }
+                        }
                 }
     val overviewActions = state.page == RepositoryDetailPage.Overview
     if (!overviewActions) {
@@ -589,37 +590,13 @@ fun RepositoryPage(
         onSave = overviewViewModel::save,
         onRetry = { overview.management?.sheet?.let(openSheet) },
     )
-    if (repositoryLists.failed) {
-        LoadFailureToast(Unit, profileStrings.ListLoadFailed)
-    }
-    RepositoryListsSheet(
-        state = repositoryLists,
-        onDismiss = listsViewModel::dismiss,
+    RepositoryListsSheetHost(
+        viewModel = listsViewModel,
         onRetry = { details?.let(listsViewModel::open) },
-        onAcknowledge = listsViewModel::acknowledge,
-        onToggle = listsViewModel::toggle,
-        onSave = {
-            listsViewModel.save { phase ->
-                val message =
-                    when (phase) {
-                        moe.yumeyuka.yumehub.data.cache.WritePhase.IDLE -> profileStrings.ListsSaved
-                        moe.yumeyuka.yumehub.data.cache.WritePhase.UNCERTAIN ->
-                            common.MutationUncertain
-                        else -> profileStrings.AddToListFailed
-                    }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-            }
-        },
+        profileStrings = profileStrings,
+        common = common,
     )
-    RepositoryForkSheet(
-        state = forkState,
-        onDismiss = forkViewModel::dismiss,
-        onName = forkViewModel::name,
-        onDefaultBranchOnly = forkViewModel::defaultBranchOnly,
-        onCheckName = forkViewModel::checkName,
-        onCreate = forkViewModel::create,
-        onAcknowledgeUncertain = forkViewModel::acknowledgeUncertain,
-    )
+    RepositoryForkSheetHost(forkViewModel)
     RepositoryInfoSheet(
         visible = infoOpen,
         onDismiss = { infoOpen = false },
@@ -638,5 +615,52 @@ fun RepositoryPage(
                 openGithubLink(url)
             }
         },
+    )
+}
+
+@Composable
+private fun RepositoryListsSheetHost(
+    viewModel: RepositoryListsViewModel,
+    onRetry: () -> Unit,
+    profileStrings: moe.yumeyuka.yumehub.locale.ProfileStrings,
+    common: moe.yumeyuka.yumehub.locale.CommonStrings,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    if (state.failed) {
+        LoadFailureToast(Unit, profileStrings.ListLoadFailed)
+    }
+    RepositoryListsSheet(
+        state = state,
+        onDismiss = viewModel::dismiss,
+        onRetry = onRetry,
+        onAcknowledge = viewModel::acknowledge,
+        onToggle = viewModel::toggle,
+        onSave = {
+            viewModel.save { phase ->
+                val message =
+                    when (phase) {
+                        moe.yumeyuka.yumehub.data.cache.WritePhase.IDLE -> profileStrings.ListsSaved
+                        moe.yumeyuka.yumehub.data.cache.WritePhase.UNCERTAIN ->
+                            common.MutationUncertain
+                        else -> profileStrings.AddToListFailed
+                    }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        },
+    )
+}
+
+@Composable
+private fun RepositoryForkSheetHost(viewModel: RepositoryForkViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    RepositoryForkSheet(
+        state = state,
+        onDismiss = viewModel::dismiss,
+        onName = viewModel::name,
+        onDefaultBranchOnly = viewModel::defaultBranchOnly,
+        onCheckName = viewModel::checkName,
+        onCreate = viewModel::create,
+        onAcknowledgeUncertain = viewModel::acknowledgeUncertain,
     )
 }

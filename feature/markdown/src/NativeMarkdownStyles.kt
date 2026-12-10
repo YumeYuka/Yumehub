@@ -48,112 +48,117 @@ internal fun rememberNativeMarkdownStyles(
         }
     }
     val loaded = reference ?: return NativeMarkdownStyleState(null, failed)
-    fun value(name: String) = loaded.color(name)
-    val syntaxColors = loaded.syntaxColors
-    val syntaxBackgrounds = loaded.syntaxBackgrounds
-    val palette =
-        HtmlPalette(
-            textPrimary = value("textPrimary"),
-            textSecondary = value("textSecondary"),
-            background =
-                if (transparentBackground) Color.Transparent else colors.elevatedBackground,
-            link = value("link"),
-            border = value("border"),
-            codeBackground = value("code-background"),
-            isDark = dark,
-            textTertiary = value("textTertiary"),
-            heading = value("textPrimary"),
-            h6 = value("h6-color"),
-            horizontalRule = value("hr-background"),
-            quote = value("blockquote-color"),
-            quoteBorder = value("blockquote-border"),
-            mention = value("mention-color"),
-            mentionViewerForeground = value("user-mention-color-fg"),
-            mentionBackground = value("user-mention-color-bg"),
-            tableAlternateBackground = value("tr-alt-background"),
-            tableBorder = value("thead-border"),
-            kbd = value("kbd-color"),
-            kbdBackground = value("kbd-background"),
-            kbdBorder = value("kbd-border"),
-            deletionBackground = value("diffLineDeletionBackground"),
-            deletionNumberBackground = value("diffLineNumberDeletionBackground"),
-            deletionNumberText = value("diffLineNumberDeletionText"),
-            deletionEmphasisBackground = value("suggestedChangeDeletionBackground"),
-            deletionEmphasisText = value("suggestedChangeDeletionText"),
-            additionBackground = value("diffLineAdditionBackground"),
-            additionNumberBackground = value("diffLineNumberAdditionBackground"),
-            additionNumberText = value("diffLineNumberAdditionText"),
-            additionEmphasisBackground = value("suggestedChangeAdditionBackground"),
-            additionEmphasisText = value("suggestedChangeAdditionText"),
-            changedBackground = requireNotNull(syntaxBackgrounds[".pl-mc"]),
-            changedText = requireNotNull(syntaxColors[".pl-mc"]),
-            taskHeaderBackground = value("tlb-header-bg"),
-            alertColors =
-                mapOf(
-                    "note" to value("color-accent-fg"),
-                    "tip" to value("color-success-fg"),
-                    "important" to value("color-done-fg"),
-                    "warning" to value("color-attention-fg"),
-                    "caution" to value("color-danger-fg"),
+    val bodyFontFamily = GlasmioTheme.typography.bodyLarge.fontFamily ?: FontFamily.Default
+    val surfaceBackground =
+        if (transparentBackground) Color.Transparent else colors.elevatedBackground
+    return remember(
+        loaded,
+        surfaceBackground,
+        dark,
+        bodyFontFamily,
+        compactBodyTypography,
+        strings,
+    ) {
+        fun value(name: String) = loaded.color(name)
+        val syntaxColors = loaded.syntaxColors
+        val syntaxBackgrounds = loaded.syntaxBackgrounds
+        val palette =
+            HtmlPalette(
+                textPrimary = value("textPrimary"),
+                textSecondary = value("textSecondary"),
+                background = surfaceBackground,
+                link = value("link"),
+                border = value("border"),
+                codeBackground = value("code-background"),
+                isDark = dark,
+                textTertiary = value("textTertiary"),
+                heading = value("textPrimary"),
+                h6 = value("h6-color"),
+                horizontalRule = value("hr-background"),
+                quote = value("blockquote-color"),
+                quoteBorder = value("blockquote-border"),
+                mention = value("mention-color"),
+                mentionViewerForeground = value("user-mention-color-fg"),
+                mentionBackground = value("user-mention-color-bg"),
+                tableAlternateBackground = value("tr-alt-background"),
+                tableBorder = value("thead-border"),
+                kbd = value("kbd-color"),
+                kbdBackground = value("kbd-background"),
+                kbdBorder = value("kbd-border"),
+                deletionBackground = value("diffLineDeletionBackground"),
+                deletionNumberBackground = value("diffLineNumberDeletionBackground"),
+                deletionNumberText = value("diffLineNumberDeletionText"),
+                deletionEmphasisBackground = value("suggestedChangeDeletionBackground"),
+                deletionEmphasisText = value("suggestedChangeDeletionText"),
+                additionBackground = value("diffLineAdditionBackground"),
+                additionNumberBackground = value("diffLineNumberAdditionBackground"),
+                additionNumberText = value("diffLineNumberAdditionText"),
+                additionEmphasisBackground = value("suggestedChangeAdditionBackground"),
+                additionEmphasisText = value("suggestedChangeAdditionText"),
+                changedBackground = requireNotNull(syntaxBackgrounds[".pl-mc"]),
+                changedText = requireNotNull(syntaxColors[".pl-mc"]),
+                taskHeaderBackground = value("tlb-header-bg"),
+                alertColors =
+                    mapOf(
+                        "note" to value("color-accent-fg"),
+                        "tip" to value("color-success-fg"),
+                        "important" to value("color-done-fg"),
+                        "warning" to value("color-attention-fg"),
+                        "caution" to value("color-danger-fg"),
+                    ),
+                syntaxColors = syntaxColors,
+                syntaxBackgrounds = syntaxBackgrounds,
+                referenceIconColors =
+                    mapOf(
+                        "octicon-issue-opened" to value("color-issue-open"),
+                        "octicon-issue-closed" to value("color-issue-closed"),
+                        "octicon-git-pull-request" to value("color-pr-open"),
+                        "octicon-git-pull-request-closed" to value("color-pr-closed"),
+                        "octicon-git-merge" to value("color-pr-merged"),
+                        "octicon-git-pull-request-draft" to value("color-pr-draft"),
+                        "octicon-skip" to value("color-skip"),
+                        "color-fg-accent" to value("color-accent-fg"),
+                        "color-fg-attention" to value("color-attention-fg"),
+                        "color-fg-done" to value("color-done-fg"),
+                        "color-text-secondary" to value("textSecondary"),
+                        "color-fg-muted" to value("textSecondary"),
+                    ),
+            )
+        NativeMarkdownStyleState(
+            styles =
+                HtmlStyles(
+                    palette = palette,
+                    typography =
+                        HtmlTypography(
+                            bodyFontFamily = bodyFontFamily,
+                            codeFontFamily = FontFamily.Monospace,
+                            bodyFontSize = if (compactBodyTypography) 14.sp else 16.sp,
+                        ),
+                    strings =
+                        HtmlStrings(
+                            applySuggestion = strings.Markdown.ApplySuggestion,
+                            applyingSuggestion = strings.Markdown.ApplyingSuggestion,
+                            detailsExpand = strings.Markdown.DetailsExpand,
+                            detailsCollapse = strings.Markdown.DetailsCollapse,
+                            renderingFailed = strings.Markdown.RenderingFailed,
+                            unsupportedContent = strings.Markdown.UnsupportedContent,
+                            retry = strings.Common.Retry,
+                            copyCode = strings.Markdown.CopyCode,
+                            copiedCode = strings.Markdown.CopiedCode,
+                        ),
                 ),
-            syntaxColors = syntaxColors,
-            syntaxBackgrounds = syntaxBackgrounds,
-            referenceIconColors =
-                mapOf(
-                    "octicon-issue-opened" to value("color-issue-open"),
-                    "octicon-issue-closed" to value("color-issue-closed"),
-                    "octicon-git-pull-request" to value("color-pr-open"),
-                    "octicon-git-pull-request-closed" to value("color-pr-closed"),
-                    "octicon-git-merge" to value("color-pr-merged"),
-                    "octicon-git-pull-request-draft" to value("color-pr-draft"),
-                    "octicon-skip" to value("color-skip"),
-                    "color-fg-accent" to value("color-accent-fg"),
-                    "color-fg-attention" to value("color-attention-fg"),
-                    "color-fg-done" to value("color-done-fg"),
-                    "color-text-secondary" to value("textSecondary"),
-                    "color-fg-muted" to value("textSecondary"),
-                ),
+            failed = false,
         )
-    return NativeMarkdownStyleState(
-        styles =
-            HtmlStyles(
-                palette = palette,
-                typography =
-                    HtmlTypography(
-                        bodyFontFamily =
-                            GlasmioTheme.typography.bodyLarge.fontFamily ?: FontFamily.Default,
-                        codeFontFamily = FontFamily.Monospace,
-                        bodyFontSize = if (compactBodyTypography) 14.sp else 16.sp,
-                    ),
-                strings =
-                    HtmlStrings(
-                        applySuggestion = strings.Markdown.ApplySuggestion,
-                        applyingSuggestion = strings.Markdown.ApplyingSuggestion,
-                        detailsExpand = strings.Markdown.DetailsExpand,
-                        detailsCollapse = strings.Markdown.DetailsCollapse,
-                        renderingFailed = strings.Markdown.RenderingFailed,
-                        unsupportedContent = strings.Markdown.UnsupportedContent,
-                        retry = strings.Common.Retry,
-                    ),
-            ),
-        failed = false,
-    )
+    }
 }
 
-private data class NativeMarkdownReferenceStyle(
-    val variables: Map<String, String>,
+private class NativeMarkdownReferenceStyle(
+    private val resolvedColors: Map<String, Color>,
     val syntaxColors: Map<String, Color>,
     val syntaxBackgrounds: Map<String, Color>,
 ) {
-    fun color(name: String): Color = parseReferenceColor(resolveVariable(name, emptySet()))
-
-    private fun resolveVariable(name: String, visited: Set<String>): String {
-        check(name !in visited) { "循环引用的 Markdown 样式变量" }
-        val raw = requireNotNull(variables[name]) { "缺少 Markdown 样式变量: $name" }
-        return ReferenceVariable.replace(raw) { match ->
-            resolveVariable(match.groupValues[1], visited + name)
-        }
-    }
+    fun color(name: String): Color =
+        requireNotNull(resolvedColors[name]) { "缺少 Markdown 样式变量: $name" }
 }
 
 /** 只缓存 CSS 资源值，正文随宿主主题取字体。 */
@@ -200,11 +205,23 @@ private object NativeMarkdownStyleAssets {
                     }
                 }
             }
-            NativeMarkdownReferenceStyle(variables, syntaxColors, syntaxBackgrounds).also {
-                reference ->
-                // 在后台先验证所有颜色变量，避免构图期间才发现资产损坏。
-                variables.keys.filter { it != "code-font" }.forEach(reference::color)
-                cache[dark] = reference
+            fun resolveVariable(name: String, visited: Set<String>): String {
+                check(name !in visited) { "循环引用的 Markdown 样式变量" }
+                val raw = requireNotNull(variables[name]) { "缺少 Markdown 样式变量: $name" }
+                return ReferenceVariable.replace(raw) { match ->
+                    resolveVariable(match.groupValues[1], visited + name)
+                }
+            }
+            val resolvedColors =
+                buildMap(variables.size) {
+                    variables.keys.forEach { key ->
+                        if (key != "code-font") {
+                            put(key, parseReferenceColor(resolveVariable(key, emptySet())))
+                        }
+                    }
+                }
+            NativeMarkdownReferenceStyle(resolvedColors, syntaxColors, syntaxBackgrounds).also {
+                cache[dark] = it
             }
         }
 }
@@ -213,19 +230,27 @@ private fun parseReferenceColor(raw: String): Color {
     val value = raw.trim()
     if (value.startsWith('#')) {
         val digits = value.drop(1)
-        val expanded =
-            when (digits.length) {
-                3,
-                4 -> digits.flatMap { listOf(it, it) }.joinToString("")
-                6,
-                8 -> digits
-                else -> error("无效 Markdown 参考颜色")
+        fun nibble(index: Int): Int =
+            digits[index].digitToIntOrNull(16) ?: error("无效 Markdown 参考颜色")
+        return when (digits.length) {
+            3,
+            4 -> {
+                val r = nibble(0) * 17
+                val g = nibble(1) * 17
+                val b = nibble(2) * 17
+                val a = if (digits.length == 4) nibble(3) * 17 else 255
+                Color(r, g, b, a)
             }
-        val red = expanded.take(2).toInt(16) / 255f
-        val green = expanded.substring(2, 4).toInt(16) / 255f
-        val blue = expanded.substring(4, 6).toInt(16) / 255f
-        val alpha = if (expanded.length == 8) expanded.takeLast(2).toInt(16) / 255f else 1f
-        return Color(red, green, blue, alpha)
+            6,
+            8 -> {
+                val r = (nibble(0) shl 4) or nibble(1)
+                val g = (nibble(2) shl 4) or nibble(3)
+                val b = (nibble(4) shl 4) or nibble(5)
+                val a = if (digits.length == 8) (nibble(6) shl 4) or nibble(7) else 255
+                Color(r, g, b, a)
+            }
+            else -> error("无效 Markdown 参考颜色")
+        }
     }
     val match = ReferenceRgb.matchEntire(value) ?: error("不支持的 Markdown 参考颜色")
     val parts = match.groupValues[1].split(',').map { it.trim().toFloat() }

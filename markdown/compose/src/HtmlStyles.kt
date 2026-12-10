@@ -1,5 +1,6 @@
 package moe.yumeyuka.markdown.compose
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
@@ -15,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** 颜色由宿主提供；默认派生色仅继承宿主调色板，不绑定应用主题。 */
+@Immutable
 data class HtmlPalette(
     val textPrimary: Color,
     val textSecondary: Color,
@@ -64,6 +66,7 @@ data class HtmlPalette(
 }
 
 /** em 比例与 assets 的 markdown.css 保持一致，基准字号和字体交给宿主校准。 */
+@Immutable
 data class HtmlTypography(
     val bodyFontFamily: FontFamily = FontFamily.Default,
     val codeFontFamily: FontFamily = FontFamily.Monospace,
@@ -155,16 +158,13 @@ data class HtmlTypography(
             fontSize = fontSize,
             fontWeight = fontWeight,
             lineHeight = lineHeight,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-            lineHeightStyle =
-                LineHeightStyle(
-                    alignment = LineHeightStyle.Alignment.Center,
-                    trim = LineHeightStyle.Trim.None,
-                ),
+            platformStyle = DefaultHtmlPlatformTextStyle,
+            lineHeightStyle = DefaultHtmlLineHeightStyle,
         )
 }
 
 /** px 型间距以 dp 表示；随字号变化的 CSS em 单独保留，供布局按实际字体尺寸换算。 */
+@Immutable
 data class HtmlSpacing(
     val blockGap: Dp = 16.dp,
     val headingTop: Dp = 24.dp,
@@ -181,7 +181,9 @@ data class HtmlSpacing(
     val tableCellHorizontal: Dp = 13.dp,
     val tableCellVertical: Dp = 6.dp,
     val codePadding: Dp = 16.dp,
-    val codeRadius: Dp = 6.dp,
+    val codeRadius: Dp = 12.dp,
+    val inlineCodeRadius: Dp = 5.dp,
+    val kbdRadius: Dp = 4.dp,
     val alertHorizontalPadding: Dp = 16.dp,
     val alertVerticalPadding: Dp = 8.dp,
     val alertBorderWidthEm: Float = 0.25f,
@@ -195,6 +197,7 @@ data class HtmlSpacing(
 )
 
 /** 空文案表示宿主未提供相应操作，渲染器应隐藏可选按钮。 */
+@Immutable
 data class HtmlStrings(
     val applySuggestion: String = "",
     val applyingSuggestion: String = "",
@@ -203,14 +206,22 @@ data class HtmlStrings(
     val renderingFailed: String = "",
     val unsupportedContent: String = "",
     val retry: String = "",
+    val copyCode: String = "",
+    val copiedCode: String = "",
 )
 
+@Immutable
 data class HtmlStyles(
     val palette: HtmlPalette,
     val typography: HtmlTypography = HtmlTypography(),
     val spacing: HtmlSpacing = HtmlSpacing(),
     val strings: HtmlStrings = HtmlStrings(),
 ) {
+    private val compiledSyntaxColors: Map<String, List<CompiledSelectorRule>> =
+        compileSelectorRules(palette.syntaxColors)
+    private val compiledSyntaxBackgrounds: Map<String, List<CompiledSelectorRule>> =
+        compileSelectorRules(palette.syntaxBackgrounds)
+
     fun bodyStyle(): TextStyle = typography.bodyStyle(palette.textPrimary)
 
     fun headingStyle(level: Int): TextStyle =
@@ -232,141 +243,168 @@ data class HtmlStyles(
         classes: Set<String>,
         ancestorClasses: List<Set<String>> = emptyList(),
     ): SpanStyle {
-        var style = SpanStyle()
-        if (classes.any { it in MutedClasses }) {
-            style = style.merge(SpanStyle(palette.textSecondary))
-        }
-        if (classes.any { it in MentionClasses }) {
-            style =
-                style.merge(SpanStyle(color = palette.mention, fontWeight = FontWeight.SemiBold))
-        }
-        if ("issue-link" in classes) {
-            style =
-                style.merge(SpanStyle(color = palette.mention, fontWeight = FontWeight.SemiBold))
+        if (classes.isEmpty()) return EmptySpanStyle
+        var color = Color.Unspecified
+        var background = Color.Unspecified
+        var fontWeight: FontWeight? = null
+        var fontStyle: FontStyle? = null
+        var textDecoration: TextDecoration? = null
+        if (classes.any { it in MutedClasses }) color = palette.textSecondary
+        if (classes.any { it in MentionClasses } || "issue-link" in classes) {
+            color = palette.mention
+            fontWeight = FontWeight.SemiBold
         }
         if ("issue-shorthand" in classes) {
-            style =
-                style.merge(SpanStyle(color = palette.textTertiary, fontWeight = FontWeight.Normal))
+            color = palette.textTertiary
+            fontWeight = FontWeight.Normal
         }
         if ("octicon" in classes || classes.any { it.startsWith("octicon-") }) {
             palette.referenceIconColors.entries
                 .lastOrNull { it.key in classes }
                 ?.value
-                ?.let { style = style.merge(SpanStyle(color = it)) }
+                ?.let { color = it }
         }
         if ("user-mention-viewer" in classes) {
-            style =
-                style.merge(
-                    SpanStyle(
-                        color = palette.mentionViewerForeground,
-                        background = palette.mentionBackground,
-                    ),
-                )
+            color = palette.mentionViewerForeground
+            background = palette.mentionBackground
         }
-        if (classes.any { it in BoldSyntaxClasses }) {
-            style = style.merge(SpanStyle(fontWeight = FontWeight.Bold))
-        }
-        if ("pl-mi" in classes) style = style.merge(SpanStyle(fontStyle = FontStyle.Italic))
-        if ("pl-corl" in classes) {
-            style = style.merge(SpanStyle(textDecoration = TextDecoration.Underline))
-        }
+        if (classes.any { it in BoldSyntaxClasses }) fontWeight = FontWeight.Bold
+        if ("pl-mi" in classes) fontStyle = FontStyle.Italic
+        if ("pl-corl" in classes) textDecoration = TextDecoration.Underline
         when {
-            "pl-md" in classes ->
-                style =
-                    style.merge(
-                        SpanStyle(
-                            color = palette.deletionText,
-                            background = palette.deletionBackground,
-                        ),
-                    )
-            "pl-mi1" in classes ->
-                style =
-                    style.merge(
-                        SpanStyle(
-                            color = palette.additionText,
-                            background = palette.additionBackground,
-                        ),
-                    )
-            "pl-mc" in classes ->
-                style =
-                    style.merge(
-                        SpanStyle(
-                            color = palette.changedText,
-                            background = palette.changedBackground,
-                        ),
-                    )
+            "pl-md" in classes -> {
+                color = palette.deletionText
+                background = palette.deletionBackground
+            }
+            "pl-mi1" in classes -> {
+                color = palette.additionText
+                background = palette.additionBackground
+            }
+            "pl-mc" in classes -> {
+                color = palette.changedText
+                background = palette.changedBackground
+            }
         }
-        matchingColor(palette.syntaxColors, classes, ancestorClasses)?.let {
-            style = style.merge(SpanStyle(color = it))
-        }
-        matchingColor(palette.syntaxBackgrounds, classes, ancestorClasses)?.let {
-            style = style.merge(SpanStyle(background = it))
-        }
+        matchingColor(compiledSyntaxColors, classes, ancestorClasses)?.let { color = it }
+        matchingColor(compiledSyntaxBackgrounds, classes, ancestorClasses)?.let { background = it }
         if ("x" in classes) {
-            val addition =
-                ancestorClasses.asReversed().firstNotNullOfOrNull { ancestor ->
-                    when {
-                        "blob-code-addition" in ancestor -> true
-                        "blob-code-deletion" in ancestor -> false
-                        else -> null
-                    }
+            for (i in ancestorClasses.lastIndex downTo 0) {
+                val ancestor = ancestorClasses[i]
+                if ("blob-code-addition" in ancestor) {
+                    color = palette.additionEmphasisText
+                    background = palette.additionEmphasisBackground
+                    break
+                } else if ("blob-code-deletion" in ancestor) {
+                    color = palette.deletionEmphasisText
+                    background = palette.deletionEmphasisBackground
+                    break
                 }
-            if (addition != null) {
-                style =
-                    style.merge(
-                        SpanStyle(
-                            color =
-                                if (addition) palette.additionEmphasisText
-                                else palette.deletionEmphasisText,
-                            background =
-                                if (addition) palette.additionEmphasisBackground
-                                else palette.deletionEmphasisBackground,
-                        ),
-                    )
             }
         }
         if ("pl-cce" in classes && ancestorClasses.any { "pl-sr" in it }) {
-            style = style.merge(SpanStyle(fontWeight = FontWeight.Bold))
+            fontWeight = FontWeight.Bold
         }
-        return style
+        if (
+            color == Color.Unspecified &&
+                background == Color.Unspecified &&
+                fontWeight == null &&
+                fontStyle == null &&
+                textDecoration == null
+        ) {
+            return EmptySpanStyle
+        }
+        return SpanStyle(
+            color = color,
+            fontWeight = fontWeight,
+            fontStyle = fontStyle,
+            background = background,
+            textDecoration = textDecoration,
+        )
     }
 
     private fun matchingColor(
-        rules: Map<String, Color>,
+        index: Map<String, List<CompiledSelectorRule>>,
         classes: Set<String>,
         ancestors: List<Set<String>>,
     ): Color? {
+        if (index.isEmpty()) return null
         var matched: Color? = null
-        var specificity = -1
-        for ((selector, color) in rules) {
-            val parts = selector.trim().split(Whitespace).filter(String::isNotEmpty)
-            if (parts.isEmpty() || !parts.last().matchesClasses(classes)) continue
-            var before = ancestors.size
-            var matches = true
-            for (part in parts.dropLast(1).asReversed()) {
-                val index = (before - 1 downTo 0).firstOrNull { part.matchesClasses(ancestors[it]) }
-                if (index == null) {
-                    matches = false
-                    break
-                }
-                before = index
-            }
-            // 宿主按原 CSS 顺序提供规则，同等选择器强度由后出现的规则覆盖。
-            if (matches && parts.size >= specificity) {
-                matched = color
-                specificity = parts.size
+        var bestSpecificity = -1
+        var bestOrder = -1
+        for (cls in classes) {
+            val rules = index[cls] ?: continue
+            for (rule in rules) {
+                if (rule.specificity < bestSpecificity) continue
+                if (rule.specificity == bestSpecificity && rule.order < bestOrder) continue
+                if (!rule.matches(classes, ancestors)) continue
+                matched = rule.color
+                bestSpecificity = rule.specificity
+                bestOrder = rule.order
             }
         }
         return matched
     }
 }
 
+private class CompiledSelectorRule(
+    val leafClasses: List<String>,
+    val ancestorParts: List<List<String>>,
+    val color: Color,
+    val specificity: Int,
+    val order: Int,
+) {
+    fun matches(classes: Set<String>, ancestors: List<Set<String>>): Boolean {
+        if (leafClasses.size > 1 && !classes.containsAll(leafClasses)) return false
+        var before = ancestors.size
+        for (i in ancestorParts.lastIndex downTo 0) {
+            val required = ancestorParts[i]
+            var found = -1
+            for (j in before - 1 downTo 0) {
+                if (ancestors[j].containsAll(required)) {
+                    found = j
+                    break
+                }
+            }
+            if (found < 0) return false
+            before = found
+        }
+        return true
+    }
+}
+
+private fun compileSelectorRules(
+    rules: Map<String, Color>,
+): Map<String, List<CompiledSelectorRule>> {
+    if (rules.isEmpty()) return emptyMap()
+    val grouped = HashMap<String, MutableList<CompiledSelectorRule>>(rules.size)
+    var order = 0
+    for ((selector, color) in rules) {
+        val parts =
+            selector.trim().split(Whitespace).mapNotNull { part ->
+                part.removePrefix(".").split('.').filter(String::isNotEmpty).takeIf {
+                    it.isNotEmpty()
+                }
+            }
+        if (parts.isEmpty()) continue
+        val leaf = parts.last()
+        val rule =
+            CompiledSelectorRule(
+                leafClasses = leaf,
+                ancestorParts = if (parts.size > 1) parts.dropLast(1) else emptyList(),
+                color = color,
+                specificity = parts.size,
+                order = order++,
+            )
+        grouped.getOrPut(leaf.first()) { ArrayList(2) }.add(rule)
+    }
+    return grouped
+}
+
+private val DefaultHtmlPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
+private val DefaultHtmlLineHeightStyle =
+    LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.None)
+private val EmptySpanStyle = SpanStyle()
 private val MutedClasses = setOf("color-text-secondary", "color-fg-muted", "text-gray")
 private val MentionClasses = setOf("team-mention", "user-mention")
 private val BoldSyntaxClasses = setOf("pl-mh", "pl-ms", "pl-mb", "pl-mdr")
 private val Whitespace = Regex("\\s+")
-
-private fun String.matchesClasses(classes: Set<String>): Boolean {
-    val required = removePrefix(".").split('.').filter(String::isNotEmpty)
-    return required.isNotEmpty() && classes.containsAll(required)
-}

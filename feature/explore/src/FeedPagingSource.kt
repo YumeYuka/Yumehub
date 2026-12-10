@@ -90,12 +90,10 @@ private class FeedPagingSource(
                 cursors[initial.page] = initial.requestCursor
                 initial.nextCursor?.let { cursors[initial.page + 1] = it }
             }
+            val local = HashSet<String>(result.items.size)
             val items =
-                synchronized(seen) {
-                    val local = mutableSetOf<String>()
-                    result.items.filter {
-                        local.add(it.id) && seen.getOrPut(it.id) { result.page } == result.page
-                    }
+                result.items.filter {
+                    local.add(it.id) && seen.getOrPut(it.id) { result.page } == result.page
                 }
             LoadResult.Page(items, result.prevKey, result.nextKey)
         } catch (error: CancellationException) {

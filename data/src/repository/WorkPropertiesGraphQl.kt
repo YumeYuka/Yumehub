@@ -63,19 +63,21 @@ internal class WorkPropertiesGraphQl(
         var after: String? = null
         val arguments =
             if (field == "closedByPullRequestsReferences") ", includeClosedPrs: true" else ""
+        val query =
+            """
+            query WorkPropertyConnection(${'$'}id: ID!, ${'$'}after: String) {
+                node(id: ${'$'}id) { ... on $type {
+                    $field(first: 100, after: ${'$'}after$arguments) {
+                        pageInfo { hasNextPage endCursor } nodes { $fields }
+                    }
+                } }
+            }
+            """
+                .trimIndent()
         do {
             val data =
                 execute(
-                        """
-                query WorkPropertyConnection(${'$'}id: ID!, ${'$'}after: String) {
-                    node(id: ${'$'}id) { ... on $type {
-                        $field(first: 100, after: ${'$'}after$arguments) {
-                            pageInfo { hasNextPage endCursor } nodes { $fields }
-                        }
-                    } }
-                }
-            """
-                            .trimIndent(),
+                        query,
                         buildJsonObject {
                             put("id", id)
                             put("after", after?.let(::JsonPrimitive) ?: JsonNull)
@@ -96,8 +98,7 @@ internal class WorkPropertiesGraphQl(
             if (it.graphRequiredText("__typename") != type) throw WorkDetailTypeMismatchException()
         }
 
-    private fun JsonObject.canEdit() =
-        graphText("viewerPermission") in setOf("TRIAGE", "WRITE", "MAINTAIN", "ADMIN")
+    private fun JsonObject.canEdit() = graphText("viewerPermission") in WorkEditPermissions
 
     private fun JsonObject.canLabel() =
         (get("viewerCanLabel") as? JsonPrimitive)?.booleanOrNull == true
@@ -507,19 +508,21 @@ internal class WorkPropertiesGraphQl(
         val result = mutableListOf<WorkPropertyOption>()
         val cursors = mutableSetOf<String>()
         var after: String? = null
+        val query =
+            """
+            query WorkPropertyOptions(${'$'}owner: String!, ${'$'}name: String!, ${'$'}after: String) {
+                repository(owner: ${'$'}owner, name: ${'$'}name) {
+                    $field(first: 100, after: ${'$'}after) {
+                        pageInfo { hasNextPage endCursor } nodes { id $title $extra }
+                    }
+                }
+            }
+            """
+                .trimIndent()
         do {
             val data =
                 execute(
-                        """
-                query WorkPropertyOptions(${'$'}owner: String!, ${'$'}name: String!, ${'$'}after: String) {
-                    repository(owner: ${'$'}owner, name: ${'$'}name) {
-                        $field(first: 100, after: ${'$'}after) {
-                            pageInfo { hasNextPage endCursor } nodes { id $title $extra }
-                        }
-                    }
-                }
-            """
-                            .trimIndent(),
+                        query,
                         buildJsonObject {
                             put("owner", owner)
                             put("name", repository)
@@ -574,28 +577,22 @@ internal class WorkPropertiesGraphQl(
         if (expectedIssueId != null && id != expectedIssueId)
             throw WorkDetailReviewChangedException()
         val actual = currentValues(target, property)
+        val actualIds = actual.mapTo(HashSet(actual.size)) { it.id }
+        val selectedIds = selected.mapTo(HashSet(selected.size)) { it.id }
         if (property == WorkProperty.Assignees) {
-            val desired = selected.mapTo(hashSetOf()) { it.id }
-            if (actual.any { !it.editable && it.id !in desired }) throw GithubPageException()
-            if (actual.mapTo(hashSetOf()) { it.id } == desired) return
+            if (actual.any { !it.editable && it.id !in selectedIds }) throw GithubPageException()
+            if (actualIds == selectedIds) return
         }
         // 比较目标属性而不是整份详情，避免其他人的评论让无关属性保存失效。
-        if (actual.map { it.id }.toSet() != original.map { it.id }.toSet())
+        if (actualIds != original.mapTo(HashSet(original.size)) { it.id })
             throw WorkDetailReviewChangedException()
         if (property == WorkProperty.LinkedItems) {
             // 官方操作只提供 linkingIds；已有链接保持选中，避免把取消勾选伪装为删除。
-            require(actual.all { existing -> selected.any { it.id == existing.id } })
-            val additions = selected.filter { candidate -> actual.none { it.id == candidate.id } }
+            require(actualIds.all { it in selectedIds })
+            val additions = selected.filter { it.id !in actualIds }
             if (additions.isEmpty()) return
             execute(
-                    """
-                    mutation LinkWorkItems(${'$'}id: ID!, ${'$'}links: [ID!]!) {
-                        linkIssueOrPullRequest(input: {baseIssueOrPullRequestId: ${'$'}id, linkingIds: ${'$'}links}) {
-                            linkedIssuesOrPullRequests { __typename }
-                        }
-                    }
-                    """
-                        .trimIndent(),
+                    LinkWorkItemsMutation,
                     buildJsonObject {
                         put("id", id)
                         put("links", JsonArray(additions.map { JsonPrimitive(it.id) }))
@@ -608,21 +605,13 @@ internal class WorkPropertiesGraphQl(
         if (property == WorkProperty.SubIssues) {
             if (kind != CollaborationKind.Issue) throw WorkDetailReviewChangedException()
             val publish = checkNotNull(onStep)
-            val desired = selected.mapTo(hashSetOf()) { it.id }
-            val existing = actual.mapTo(linkedSetOf()) { it.id }
+            val existing = actual.mapTo(LinkedHashSet(actual.size)) { it.id }
             actual
-                .filter { it.id !in desired }
+                .filter { it.id !in selectedIds }
                 .forEach { subIssueId ->
                     val removed =
                         execute(
-                                """
-                                mutation RemoveSubIssue(${'$'}issueId: ID!, ${'$'}subIssueId: ID!) {
-                                    removeSubIssue(input: {issueId: ${'$'}issueId, subIssueId: ${'$'}subIssueId}) {
-                                        subIssue { id }
-                                    }
-                                }
-                                """
-                                    .trimIndent(),
+                                RemoveSubIssueMutation,
                                 buildJsonObject {
                                     put("issueId", id)
                                     put("subIssueId", subIssueId.id)
@@ -641,14 +630,7 @@ internal class WorkPropertiesGraphQl(
                 .forEach { subIssue ->
                     val added =
                         execute(
-                                """
-                                mutation AddSubIssue(${'$'}issueId: ID!, ${'$'}subIssueId: ID!) {
-                                    addSubIssue(input: {issueId: ${'$'}issueId, subIssueId: ${'$'}subIssueId}) {
-                                        subIssue { id }
-                                    }
-                                }
-                                """
-                                    .trimIndent(),
+                                AddSubIssueMutation,
                                 buildJsonObject {
                                     put("issueId", id)
                                     put("subIssueId", subIssue.id)
@@ -670,17 +652,13 @@ internal class WorkPropertiesGraphQl(
             ) {
                 throw WorkDetailReviewChangedException()
             }
-            val actualIds = actual.map(WorkPropertyOption::id).toSet()
-            val selectedIds = selected.map(WorkPropertyOption::id).toSet()
             val removed = actual.filterNot { it.id in selectedIds }
             val added = selected.filterNot { it.id in actualIds }
             if (removed.isEmpty() && added.isEmpty()) return
             if (removed.any { it.kind != "User" } || added.any { it.kind != "User" })
                 throw GithubPageException()
             val union = removed.isEmpty()
-            if (
-                !union && actual.any { it.kind !in setOf("User", "Team", "EnterpriseTeam", "Bot") }
-            ) {
+            if (!union && actual.any { it.kind !in AllowedReviewerKinds }) {
                 throw GithubPageException()
             }
             // 只新增时保留现有请求；替换时显式保留不可编辑的已有团队与机器人。
@@ -690,14 +668,7 @@ internal class WorkPropertiesGraphQl(
                 else actual.filter { it.kind == "Team" || it.kind == "EnterpriseTeam" }
             val bots = if (union) emptyList() else actual.filter { it.kind == "Bot" }
             execute(
-                    """
-                    mutation RequestReviewers(${'$'}id: ID!, ${'$'}users: [ID!]!, ${'$'}teams: [ID!]!, ${'$'}bots: [ID!]!, ${'$'}union: Boolean!) {
-                        requestReviews(input: {pullRequestId: ${'$'}id, userIds: ${'$'}users, teamIds: ${'$'}teams, botIds: ${'$'}bots, union: ${'$'}union}) {
-                            pullRequest { id }
-                        }
-                    }
-                    """
-                        .trimIndent(),
+                    RequestReviewersMutation,
                     buildJsonObject {
                         put("id", id)
                         put("users", JsonArray(users.map { JsonPrimitive(it.id) }))
@@ -714,24 +685,18 @@ internal class WorkPropertiesGraphQl(
         }
         if (property == WorkProperty.Projects) {
             val publish = checkNotNull(onStep)
-            val desired = selected.mapTo(hashSetOf()) { it.id }
-            val existing = actual.mapTo(linkedSetOf()) { it.id }
+            val existing = actual.mapTo(LinkedHashSet(actual.size)) { it.id }
             if (
-                actual.any { it.id !in desired && (!it.editable || it.itemId == null) } ||
+                actual.any { it.id !in selectedIds && (!it.editable || it.itemId == null) } ||
                     selected.any { it.id !in existing && !it.editable }
             )
                 throw WorkDetailReviewChangedException()
             actual
-                .filter { it.id !in desired }
+                .filter { it.id !in selectedIds }
                 .forEach { project ->
                     val removed =
                         execute(
-                                """
-                                mutation RemoveWorkProject(${'$'}project: ID!, ${'$'}item: ID!) {
-                                    deleteProjectV2Item(input: {projectId: ${'$'}project, itemId: ${'$'}item}) { deletedItemId }
-                                }
-                                """
-                                    .trimIndent(),
+                                RemoveWorkProjectMutation,
                                 buildJsonObject {
                                     put("project", project.id)
                                     put("item", requireNotNull(project.itemId))
@@ -749,14 +714,7 @@ internal class WorkPropertiesGraphQl(
                 .forEach { project ->
                     val added =
                         execute(
-                                """
-                                mutation AddWorkProject(${'$'}project: ID!, ${'$'}id: ID!) {
-                                    addProjectV2ItemById(input: {projectId: ${'$'}project, contentId: ${'$'}id}) {
-                                        item { project { id } content { ... on Issue { id } ... on PullRequest { id } } }
-                                    }
-                                }
-                                """
-                                    .trimIndent(),
+                                AddWorkProjectMutation,
                                 buildJsonObject {
                                     put("project", project.id)
                                     put("id", id)
@@ -818,4 +776,67 @@ internal class WorkPropertiesGraphQl(
             node.graphRequiredText(title),
             avatarUrl = node.graphText("avatarUrl"),
         )
+
+    private companion object {
+        val WorkEditPermissions = setOf("TRIAGE", "WRITE", "MAINTAIN", "ADMIN")
+        val AllowedReviewerKinds = setOf("User", "Team", "EnterpriseTeam", "Bot")
+
+        val LinkWorkItemsMutation =
+            """
+            mutation LinkWorkItems(${'$'}id: ID!, ${'$'}links: [ID!]!) {
+                linkIssueOrPullRequest(input: {baseIssueOrPullRequestId: ${'$'}id, linkingIds: ${'$'}links}) {
+                    linkedIssuesOrPullRequests { __typename }
+                }
+            }
+            """
+                .trimIndent()
+
+        val RemoveSubIssueMutation =
+            """
+            mutation RemoveSubIssue(${'$'}issueId: ID!, ${'$'}subIssueId: ID!) {
+                removeSubIssue(input: {issueId: ${'$'}issueId, subIssueId: ${'$'}subIssueId}) {
+                    subIssue { id }
+                }
+            }
+            """
+                .trimIndent()
+
+        val AddSubIssueMutation =
+            """
+            mutation AddSubIssue(${'$'}issueId: ID!, ${'$'}subIssueId: ID!) {
+                addSubIssue(input: {issueId: ${'$'}issueId, subIssueId: ${'$'}subIssueId}) {
+                    subIssue { id }
+                }
+            }
+            """
+                .trimIndent()
+
+        val RequestReviewersMutation =
+            """
+            mutation RequestReviewers(${'$'}id: ID!, ${'$'}users: [ID!]!, ${'$'}teams: [ID!]!, ${'$'}bots: [ID!]!, ${'$'}union: Boolean!) {
+                requestReviews(input: {pullRequestId: ${'$'}id, userIds: ${'$'}users, teamIds: ${'$'}teams, botIds: ${'$'}bots, union: ${'$'}union}) {
+                    pullRequest { id }
+                }
+            }
+            """
+                .trimIndent()
+
+        val RemoveWorkProjectMutation =
+            """
+            mutation RemoveWorkProject(${'$'}project: ID!, ${'$'}item: ID!) {
+                deleteProjectV2Item(input: {projectId: ${'$'}project, itemId: ${'$'}item}) { deletedItemId }
+            }
+            """
+                .trimIndent()
+
+        val AddWorkProjectMutation =
+            """
+            mutation AddWorkProject(${'$'}project: ID!, ${'$'}id: ID!) {
+                addProjectV2ItemById(input: {projectId: ${'$'}project, contentId: ${'$'}id}) {
+                    item { project { id } content { ... on Issue { id } ... on PullRequest { id } } }
+                }
+            }
+            """
+                .trimIndent()
+    }
 }

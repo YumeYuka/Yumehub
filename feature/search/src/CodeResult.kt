@@ -27,10 +27,10 @@ import kotlinx.coroutines.withContext
 import moe.yumeyuka.yumehub.data.repository.SearchCodeFile
 import moe.yumeyuka.yumehub.data.repository.SearchCodeLine
 import moe.yumeyuka.yumehub.data.repository.previewLines
-import moe.yumeyuka.yumehub.ui.component.UserAvatar
+import moe.yumeyuka.yumehub.ui.component.AnnotatedCode
 import moe.yumeyuka.yumehub.ui.component.DiffCardFrame
 import moe.yumeyuka.yumehub.ui.component.TextMateSpan
-import moe.yumeyuka.yumehub.ui.component.AnnotatedCode
+import moe.yumeyuka.yumehub.ui.component.UserAvatar
 import moe.yumeyuka.yumehub.ui.component.codeLanguageForFilename
 import moe.yumeyuka.yumehub.ui.component.diffColors
 import moe.yumeyuka.yumehub.ui.component.highlightTextMate
@@ -108,18 +108,30 @@ private fun CodeResultBody(file: SearchCodeFile?, onOpenFile: (SearchCodeFile, I
             }
         }
         Column(Modifier.fillMaxWidth().background(diffColors.background).padding(bottom = 12.dp)) {
+            val density = LocalDensity.current
             val codeStyle =
-                styles.footnote.copy(
-                    color = diffColors.foreground,
-                    fontFamily = EditorFontFamily,
-                    fontSize = 12.sp,
-                    lineHeight = 20.sp,
-                )
+                remember(styles.footnote, diffColors.foreground) {
+                    styles.footnote.copy(
+                        color = diffColors.foreground,
+                        fontFamily = EditorFontFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 20.sp,
+                    )
+                }
+            val gutterStyle =
+                remember(codeStyle, diffColors.mutedForeground) {
+                    codeStyle.copy(
+                        color = diffColors.mutedForeground,
+                        textAlign = TextAlign.End,
+                    )
+                }
             val digits = (lines.lastOrNull()?.key ?: 99).toString().length.coerceAtLeast(2)
             val measurer = rememberTextMeasurer()
             val gutter =
-                with(LocalDensity.current) {
-                    measurer.measure("9".repeat(digits), codeStyle).size.width.toDp() + 8.dp
+                remember(measurer, density, digits, codeStyle) {
+                    with(density) {
+                        measurer.measure("9".repeat(digits), codeStyle).size.width.toDp() + 8.dp
+                    }
                 }
             if (file == null) {
                 DiffCodePlaceholder(
@@ -130,9 +142,33 @@ private fun CodeResultBody(file: SearchCodeFile?, onOpenFile: (SearchCodeFile, I
                 )
                 return@Column
             }
-            val language = codeLanguageForFilename(file.path) ?: file.language?.lowercase()
+            val language =
+                remember(file.path, file.language) {
+                    codeLanguageForFilename(file.path) ?: file.language?.lowercase()
+                }
+            val context = LocalContext.current.applicationContext
+            val dark = colors.isDark
+            var lineTokens by
+                remember(lines, language, dark) {
+                    mutableStateOf<List<List<TextMateSpan>>>(emptyList())
+                }
+            LaunchedEffect(lines, language, dark) {
+                if (lines.isEmpty()) return@LaunchedEffect
+                lineTokens =
+                    withContext(Dispatchers.Default) {
+                        lines.map { (_, line) ->
+                            highlightTextMate(context, line.text, language, dark) { isActive }
+                        }
+                    }
+            }
+            val mark =
+                remember(colors.accent, dark) {
+                    colors.accent.copy(alpha = if (dark) 0.38f else 0.24f)
+                }
             val rowHeight =
-                with(LocalDensity.current) { codeStyle.lineHeight.toDp().coerceAtLeast(20.dp) }
+                remember(density, codeStyle.lineHeight) {
+                    with(density) { codeStyle.lineHeight.toDp().coerceAtLeast(20.dp) }
+                }
             BoxWithConstraints(
                 Modifier.fillMaxWidth().heightIn(min = rowHeight * PreviewLineCount),
             ) {
@@ -141,7 +177,8 @@ private fun CodeResultBody(file: SearchCodeFile?, onOpenFile: (SearchCodeFile, I
                         .widthIn(min = maxWidth)
                         .width(IntrinsicSize.Max),
                 ) {
-                    lines.forEach { (number, line) ->
+                    lines.forEachIndexed { index, (number, line) ->
+                        val tokens = lineTokens.getOrElse(index) { emptyList() }
                         Row(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = rowHeight)
@@ -152,15 +189,11 @@ private fun CodeResultBody(file: SearchCodeFile?, onOpenFile: (SearchCodeFile, I
                             BasicText(
                                 number.toString(),
                                 Modifier.width(gutter).padding(end = 8.dp),
-                                style =
-                                    codeStyle.copy(
-                                        color = diffColors.mutedForeground,
-                                        textAlign = TextAlign.End,
-                                    ),
+                                style = gutterStyle,
                                 softWrap = false,
                             )
                             BasicText(
-                                annotatedMatchLine(line, language),
+                                annotatedMatchLine(line, tokens, mark),
                                 style = codeStyle,
                                 softWrap = false,
                             )
@@ -173,26 +206,20 @@ private fun CodeResultBody(file: SearchCodeFile?, onOpenFile: (SearchCodeFile, I
 }
 
 @Composable
-private fun annotatedMatchLine(line: SearchCodeLine, language: String?): AnnotatedString {
-    val text = line.text
-    val context = LocalContext.current.applicationContext
-    val colors = GlasmioTheme.colors
-    val dark = colors.isDark
-    var tokens by remember(text, language, dark) { mutableStateOf(emptyList<TextMateSpan>()) }
-    LaunchedEffect(text, language, dark) {
-        tokens =
-            withContext(Dispatchers.Default) {
-                highlightTextMate(context, text, language, dark) { isActive }
-            }
-    }
-    val source = AnnotatedCode(text, tokens)
-    val mark = colors.accent.copy(alpha = if (dark) 0.38f else 0.24f)
+private fun annotatedMatchLine(
+    line: SearchCodeLine,
+    tokens: List<TextMateSpan>,
+    mark: androidx.compose.ui.graphics.Color,
+): AnnotatedString {
+    val source = AnnotatedCode(line.text, tokens)
     return remember(source, line.matches, mark) {
-        buildAnnotatedString {
-            append(source)
-            for (match in line.matches) {
-                addStyle(SpanStyle(background = mark), match.start, match.end)
+        if (line.matches.isEmpty()) source
+        else
+            buildAnnotatedString {
+                append(source)
+                for (match in line.matches) {
+                    addStyle(SpanStyle(background = mark), match.start, match.end)
+                }
             }
-        }
     }
 }

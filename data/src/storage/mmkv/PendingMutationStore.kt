@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.data.storage.mmkv
 
 import java.security.MessageDigest
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,13 +67,11 @@ internal class PendingMutationStore(provider: MMKVProvider, private val json: Js
             mutex.withLock {
                 val key = accountKey(account)
                 val current = cache[key] ?: load(key)
-                check(current.any { it.operationId == operationId }) { "Missing prepared mutation" }
-                write(
-                    key,
-                    current.map {
-                        if (it.operationId == operationId) it.copy(phase = phase) else it
-                    },
-                )
+                val index = current.indexOfFirst { it.operationId == operationId }
+                check(index >= 0) { "Missing prepared mutation" }
+                val next = current.toMutableList()
+                next[index] = next[index].copy(phase = phase)
+                write(key, next)
             }
         }
 
@@ -81,8 +80,11 @@ internal class PendingMutationStore(provider: MMKVProvider, private val json: Js
             mutex.withLock {
                 val key = accountKey(account)
                 val current = cache[key] ?: load(key)
-                if (current.none { it.operationId == operationId }) return@withLock
-                write(key, current.filterNot { it.operationId == operationId })
+                val index = current.indexOfFirst { it.operationId == operationId }
+                if (index < 0) return@withLock
+                val next = current.toMutableList()
+                next.removeAt(index)
+                write(key, next)
             }
         }
 
@@ -113,7 +115,7 @@ internal class PendingMutationStore(provider: MMKVProvider, private val json: Js
 
     private fun accountKey(account: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.update(account.trim().lowercase().toByteArray(Charsets.UTF_8))
+        digest.update(account.trim().lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
         return "pending:${digest.digest().toHexString()}"
     }
 

@@ -37,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import io.github.yumeyucca.lucide.*
@@ -53,6 +52,7 @@ import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.GithubBrandIcon
+import moe.yumeyuka.yumehub.ui.component.LazyGroupedRow
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
 import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
@@ -140,58 +140,11 @@ internal fun WorkInfoSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item?.let { work ->
-                val titleField = rememberTextFieldState(work.title)
-                LaunchedEffect(work.title) {
-                    if (titleField.text.toString() != work.title) {
-                        titleField.setTextAndPlaceCursorAtEnd(work.title)
-                    }
-                }
-                val trimmedTitle = titleField.text.toString().trim()
-                val titleChanged = trimmedTitle.isNotEmpty() && trimmedTitle != work.title
-                val submitTitleChange = {
-                    if (titleEditable && !state.submitting && titleChanged) {
-                        onSubmitTitle(trimmedTitle)
-                    }
-                }
-                SectionHeader(strings.EditTitle)
-                GlasmioGroupedList {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        BasicTextField(
-                            state = titleField,
-                            modifier = Modifier.weight(1f),
-                            enabled = titleEditable && !state.submitting,
-                            textStyle =
-                                GlasmioTheme.textStyles.body.copy(
-                                    color = GlasmioTheme.colors.content,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            cursorBrush = SolidColor(GlasmioTheme.colors.accent),
-                            lineLimits =
-                                TextFieldLineLimits.MultiLine(
-                                    minHeightInLines = 1,
-                                    maxHeightInLines = 3,
-                                ),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            onKeyboardAction = { submitTitleChange() },
-                        )
-                        if (titleChanged) {
-                            GlasmioIconButton(
-                                onClick = submitTitleChange,
-                                enabled = titleEditable && !state.submitting,
-                            ) {
-                                AppIcon(
-                                    Lucide.Check,
-                                    contentDescription = strings.SaveChanges,
-                                    size = 18.dp,
-                                )
-                            }
-                        }
-                    }
-                }
+                WorkTitleEditorSection(
+                    title = work.title,
+                    editable = titleEditable && !state.submitting,
+                    onSubmitTitle = onSubmitTitle,
+                )
             }
             WorkInfoSections(
                 state,
@@ -206,6 +159,67 @@ internal fun WorkInfoSheet(
         }
     }
     if (visible) WorkPropertySelectionSheet(state, viewModel, onDismiss = {})
+}
+
+@Composable
+private fun WorkTitleEditorSection(
+    title: String,
+    editable: Boolean,
+    onSubmitTitle: (String) -> Unit,
+) {
+    val strings = LocalAppStrings.current.WorkDetail
+    val titleField = rememberTextFieldState(title)
+    LaunchedEffect(title) {
+        if (titleField.text.toString() != title) {
+            titleField.setTextAndPlaceCursorAtEnd(title)
+        }
+    }
+    val trimmedTitle = titleField.text.toString().trim()
+    val titleChanged = trimmedTitle.isNotEmpty() && trimmedTitle != title
+    val submitTitleChange = {
+        if (editable && titleChanged) {
+            onSubmitTitle(trimmedTitle)
+        }
+    }
+    SectionHeader(strings.EditTitle)
+    GlasmioGroupedList {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BasicTextField(
+                state = titleField,
+                modifier = Modifier.weight(1f),
+                enabled = editable,
+                textStyle =
+                    GlasmioTheme.textStyles.body.copy(
+                        color = GlasmioTheme.colors.content,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                cursorBrush = SolidColor(GlasmioTheme.colors.accent),
+                lineLimits =
+                    TextFieldLineLimits.MultiLine(
+                        minHeightInLines = 1,
+                        maxHeightInLines = 3,
+                    ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                onKeyboardAction = { submitTitleChange() },
+            )
+            if (titleChanged) {
+                GlasmioIconButton(
+                    onClick = submitTitleChange,
+                    enabled = editable,
+                ) {
+                    AppIcon(
+                        Lucide.Check,
+                        contentDescription = strings.SaveChanges,
+                        size = 18.dp,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -289,9 +303,10 @@ private fun WorkInfoSections(
             ) {
                 if (fields != null) {
                     if (fields.isEmpty()) {
-                        EmptyState(
-                            scene = EmptyScene.Inbox,
+                        GlasmioListRow(
                             title = strings.NoIssueFieldValue,
+                            showDisclosure = false,
+                            showTopSeparator = false,
                         )
                     } else {
                         fields.forEachIndexed { index, field ->
@@ -387,23 +402,19 @@ private fun WorkInfoStatusSection(
     val all = LocalAppStrings.current
     val strings = all.WorkDetail
     val total = item.requiredStatusCheckCount ?: 0
-    val checks = item.requiredStatusChecks
-    val passed = checks.count { it.state == "SUCCESS" }
-    val failed = checks.any { it.state == "FAILURE" || it.state == "ERROR" }
-    val pending = checks.any {
-        it.state == "PENDING" || it.state == "EXPECTED" || it.state == "IN_PROGRESS"
-    }
+    val summary = summarizeStatusChecks(item.requiredStatusChecks)
+    val passed = summary.passed
     val checksColor =
         when {
             item.allStatusChecksPassed -> WorkColors.open
-            failed -> WorkColors.closed
-            pending -> WorkColors.draft
+            summary.hasFailed -> WorkColors.closed
+            summary.hasPending -> WorkColors.draft
             else -> GlasmioTheme.colors.secondaryContent
         }
     val checksIcon =
         when {
             item.allStatusChecksPassed -> Lucide.CircleCheck
-            failed -> Lucide.CircleSlash
+            summary.hasFailed -> Lucide.CircleSlash
             else -> Lucide.CircleDot
         }
     val reviewColor =
@@ -679,7 +690,7 @@ internal fun WorkInfoRowPlaceholder(
 @Composable
 private fun WorkPropertySelectionSheet(
     state: WorkPropertiesState,
-    viewModel: WorkInfoViewModel?,
+    viewModel: WorkInfoViewModel,
     onDismiss: () -> Unit,
     saveImmediately: Boolean = false,
     requestedProperty: WorkProperty? = null,
@@ -691,7 +702,30 @@ private fun WorkPropertySelectionSheet(
     SideEffect { if (live != null) retained = live }
     val editor = live ?: retained
     val strings = LocalAppStrings.current.WorkDetail
-    if (state.saveFailed) LoadFailureToast(Unit, strings.PropertySaveFailed)
+    val query = editor?.query?.trim().orEmpty()
+    val visibleOptions =
+        remember(editor?.property, editor?.original, editor?.options, editor?.selected, query) {
+            if (editor == null) emptyList()
+            else {
+                val options =
+                    (editor.original + editor.options + editor.selected).distinctBy { it.id }
+                if (
+                    editor.property == WorkProperty.LinkedItems ||
+                        editor.property == WorkProperty.SubIssues ||
+                        query.isEmpty()
+                )
+                    options
+                else
+                    options.filter { option ->
+                        option.title.contains(query, ignoreCase = true) ||
+                            option.subtitle?.contains(query, ignoreCase = true) == true
+                    }
+            }
+        }
+    val selectedIds =
+        remember(editor?.selected) {
+            editor?.selected?.mapTo(HashSet(editor.selected.size)) { it.id }.orEmpty()
+        }
     SearchSelectionSheet(
         // visible 保持 true 直到收起动画结束：动画完成后 onDismissRequest 才触发，
         // 由那里清空 retained 与调用方状态，收起期间内容用快照渲染。
@@ -699,13 +733,13 @@ private fun WorkPropertySelectionSheet(
         title = (editor?.property ?: requestedProperty)?.selectionTitle(strings).orEmpty(),
         placeholder = strings.PropertySearch,
         queryKey = editor?.query.orEmpty(),
-        onQueryChange = { viewModel?.search(it) },
+        onQueryChange = viewModel::search,
         onDismiss = {
-            viewModel?.closeEditor()
+            viewModel.closeEditor()
             retained = null
             onDismiss()
         },
-        onConfirm = { viewModel?.applyEditor(saveImmediately) },
+        onConfirm = { viewModel.applyEditor(saveImmediately) },
         showConfirm = editor?.editable == true,
         confirmEnabled =
             live != null &&
@@ -728,7 +762,7 @@ private fun WorkPropertySelectionSheet(
                     ReadFailureState(
                         offline = false,
                         message = strings.PropertyLoadFailed,
-                        retry = { viewModel?.retry() },
+                        retry = viewModel::retry,
                         modifier = Modifier.fillParentMaxHeight(0.65f),
                     )
                 }
@@ -748,7 +782,7 @@ private fun WorkPropertySelectionSheet(
                                 editor.needsReconcile -> strings.PropertySaveFailed
                                 else -> strings.PropertyLoadFailed
                             },
-                        onClick = { viewModel?.retryEditor() },
+                        onClick = viewModel::retryEditor,
                     )
                     if (state.uncertain) {
                         GlasmioListRow(
@@ -764,109 +798,50 @@ private fun WorkPropertySelectionSheet(
                         onDismiss = { acknowledgeVisible = false },
                         onAcknowledge = {
                             acknowledgeVisible = false
-                            viewModel?.acknowledgeUncertain()
+                            viewModel.acknowledgeUncertain()
                         },
                     )
                 }
             }
             return@SearchSelectionSheet
         }
-        when {
-            editor.loading -> Unit
-            else -> {
-                val query = editor.query.trim()
-                val options =
-                    (editor.original + editor.options + editor.selected).distinctBy { it.id }
-                val visible =
-                    if (
-                        editor.property == WorkProperty.LinkedItems ||
-                            editor.property == WorkProperty.SubIssues ||
-                            query.isEmpty()
-                    )
-                        options
-                    else
-                        options.filter { option ->
-                            option.title.contains(query, ignoreCase = true) ||
-                                option.subtitle?.contains(query, ignoreCase = true) == true
-                        }
-                val hasMore =
-                    (editor.property == WorkProperty.LinkedItems ||
-                        editor.property == WorkProperty.SubIssues) && editor.nextCursor != null
-                val rows: List<WorkPropertyOption?> =
-                    visible +
-                        if (hasMore) {
-                            listOf(null)
+        if (editor.loading) return@SearchSelectionSheet
+        val hasMore =
+            (editor.property == WorkProperty.LinkedItems ||
+                editor.property == WorkProperty.SubIssues) && editor.nextCursor != null
+        val rows: List<WorkPropertyOption?> = if (hasMore) visibleOptions + null else visibleOptions
+        if (rows.isEmpty()) {
+            item(key = "work-property-empty") {
+                EmptyState(
+                    scene = if (editor.query.isBlank()) EmptyScene.Inbox else EmptyScene.Search,
+                    title = strings.NoPropertyOptions,
+                )
+            }
+        } else {
+            itemsIndexed(
+                rows,
+                key = { _, row -> row?.id ?: "work-property-more" },
+                contentType = { _, row -> if (row == null) "more" else "option" },
+            ) { index, option ->
+                LazyGroupedRow(index = index, count = rows.size) {
+                    if (option == null) {
+                        if (editor.moreFailed) {
+                            WorkSheetRetry(viewModel::more)
                         } else {
-                            emptyList()
+                            LaunchedEffect(editor.query, editor.nextCursor) { viewModel.more() }
+                            WorkInfoRowPlaceholder(showTopSeparator = index > 0)
                         }
-                if (rows.isEmpty()) {
-                    item(key = "work-property-empty") {
-                        EmptyState(
-                            scene =
-                                if (editor.query.isBlank()) EmptyScene.Inbox
-                                else EmptyScene.Search,
-                            title = strings.NoPropertyOptions,
+                    } else {
+                        WorkPropertyOptionRow(
+                            editor.property,
+                            option,
+                            checked = option.id in selectedIds,
+                            showTopSeparator = index > 0,
+                            onSelect =
+                                if (editor.editable && !state.submitting) {
+                                    { viewModel.select(option) }
+                                } else null,
                         )
-                    }
-                } else if (editor.property == WorkProperty.Labels) {
-                    item(key = "work-property-labels") {
-                        GlasmioGroupedList {
-                            visible.forEachIndexed { index, option ->
-                                key(option.id) {
-                                    WorkPropertyOptionRow(
-                                        editor.property,
-                                        option,
-                                        checked = editor.selected.any { it.id == option.id },
-                                        showTopSeparator = index > 0,
-                                        onSelect =
-                                            if (editor.editable && !state.submitting) {
-                                                viewModel?.let { vm -> { vm.select(option) } }
-                                            } else null,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    itemsIndexed(
-                        rows,
-                        key = { _, row -> row?.id ?: "work-property-more" },
-                    ) { index, option ->
-                        // 单张连续卡片：每行自己绘制与首尾对应的圆角，滚动时仍是一整块。
-                        GlasmioGroupedList(
-                            framed = false,
-                            modifier =
-                                Modifier.glasmioGroupedListBackground(
-                                    ContinuousRoundedRectangle(
-                                        topStart = if (index == 0) 26.dp else 0.dp,
-                                        topEnd = if (index == 0) 26.dp else 0.dp,
-                                        bottomStart = if (index == rows.lastIndex) 26.dp else 0.dp,
-                                        bottomEnd = if (index == rows.lastIndex) 26.dp else 0.dp,
-                                    ),
-                                ),
-                        ) {
-                            if (option == null) {
-                                if (editor.moreFailed) {
-                                    WorkSheetRetry { viewModel?.more() }
-                                } else {
-                                    LaunchedEffect(editor.query, editor.nextCursor) {
-                                        viewModel?.more()
-                                    }
-                                    WorkInfoRowPlaceholder(showTopSeparator = index > 0)
-                                }
-                            } else {
-                                WorkPropertyOptionRow(
-                                    editor.property,
-                                    option,
-                                    checked = editor.selected.any { it.id == option.id },
-                                    showTopSeparator = index > 0,
-                                    onSelect =
-                                        if (editor.editable && !state.submitting) {
-                                            viewModel?.let { vm -> { vm.select(option) } }
-                                        } else null,
-                                )
-                            }
-                        }
                     }
                 }
             }

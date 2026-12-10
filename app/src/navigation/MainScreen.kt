@@ -67,13 +67,7 @@ internal fun MainScreen(navigator: AppNavigator) {
     val mainPagerState = rememberMainPagerState(pagerState)
     LaunchedEffect(currentTab) { mainPagerState.animateToPage(currentTab.ordinal) }
     LaunchedEffect(pagerState, mainPagerState, component) {
-        snapshotFlow {
-            Triple(
-                pagerState.currentPage,
-                pagerState.isScrollInProgress,
-                mainPagerState.isNavigating,
-            )
-        }
+        snapshotFlow { pagerState.currentPage to mainPagerState.isNavigating }
             .collect {
                 mainPagerState.syncPage()
                 if (!mainPagerState.isNavigating) {
@@ -93,6 +87,7 @@ internal fun MainScreen(navigator: AppNavigator) {
             listState = component.state.mainListStates[currentTab] ?: fallbackListState,
             enabled = !topTabs && !args.keepBottomBarExpanded,
         )
+    val onExpand = remember(navigationScrollState) { navigationScrollState::expand }
     val expandedProgress = remember { mutableFloatStateOf(0f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -123,7 +118,7 @@ internal fun MainScreen(navigator: AppNavigator) {
                     scrollHintProgress =
                         if (args.keepBottomBarExpanded) expandedProgress
                         else navigationScrollState.scrollHintProgress,
-                    onExpand = navigationScrollState::expand,
+                    onExpand = onExpand,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }

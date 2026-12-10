@@ -36,22 +36,23 @@ data class NativeHtmlBlockSlice(
 )
 
 private val PureFlowContainerTags = setOf("div", "article", "section", "main", "center")
+private val NonUnwrappableFlowClasses =
+    setOf(
+        "rounded",
+        "tlb",
+        "tlb-border",
+        "tlb-rounded-header",
+        "tlb-text",
+        "d-flex",
+        "highlight",
+        "markdown-heading",
+        "my-2",
+    )
 
 private fun HtmlElement.isUnwrappableFlowContainer(dark: Boolean): Boolean {
     if (semantic.kind != HtmlSemanticKind.GENERIC) return false
     if (tag !in PureFlowContainerTags) return false
-    if (
-        hasClass("rounded") ||
-            hasClass("tlb") ||
-            hasClass("tlb-border") ||
-            hasClass("tlb-rounded-header") ||
-            hasClass("tlb-text") ||
-            hasClass("d-flex") ||
-            hasClass("highlight") ||
-            hasClass("markdown-heading") ||
-            hasClass("my-2") ||
-            cssProperty("display") == "flex"
-    ) {
+    if (classes().any { it in NonUnwrappableFlowClasses } || cssProperty("display") == "flex") {
         return false
     }
     return children.any { it !is HtmlElement || !it.isHidden(dark) }
@@ -109,7 +110,7 @@ fun nativeHtmlBlockSlices(document: HtmlDocument, dark: Boolean): List<NativeHtm
                         "ltr" -> TextDirection.Ltr
                         else -> direction
                     }
-                val nextClasses = classes + listOf(element.classes())
+                val nextClasses = classes.plusElement(element.classes())
                 emit(element.children, nextAlign, nextDirection, nextClasses)
             } else {
                 val keys = linkedSetOf<String>()
@@ -243,12 +244,13 @@ private fun NativeHtmlBlockSlice.sliceMargins(context: NativeHtmlRenderContext):
     return element?.takeIf(HtmlElement::isNativeBlock)?.nativeMargins(context) ?: (0.dp to 0.dp)
 }
 
-/** 渲染单个顶层块切片，自带独立 SelectionContainer，避免整篇文档落入单个超大 LazyColumn 条目。 */
+/** 渲染单个顶层块切片；外层已托管 SelectionContainer 时直接参与跨块连续划选。 */
 @Composable
 fun NativeHtmlBlockItem(
     state: NativeHtmlBlocksState,
     index: Int,
     modifier: Modifier = Modifier,
+    hostedSelection: Boolean = false,
 ) {
     val slice = state.slices.getOrNull(index) ?: return
     val baseContext = state.baseContext
@@ -261,7 +263,7 @@ fun NativeHtmlBlockItem(
                     ctx.withInlineStyle(
                         state.style.inlineStyleForClasses(classSet, accumulatedAncestors),
                     )
-                accumulatedAncestors = accumulatedAncestors + listOf(classSet)
+                accumulatedAncestors = accumulatedAncestors.plusElement(classSet)
             }
             ctx.copy(
                 textStyle =
@@ -279,12 +281,13 @@ fun NativeHtmlBlockItem(
             val currentTop = slice.sliceMargins(sliceContext).first
             maxOf(previousBottom, currentTop)
         }
-    SelectionContainer(modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth()) {
+    val blockContent: @Composable (Modifier) -> Unit = { columnModifier ->
+        Column(columnModifier.fillMaxWidth()) {
             if (topGap > 0.dp) Spacer(Modifier.height(topGap))
             if (slice.floatGroup) {
+                val floatGroups = remember(slice.nodes) { htmlFlowGroups(slice.nodes) }
                 NativeHtmlFloatFlow(
-                    groups = htmlFlowGroups(slice.nodes),
+                    groups = floatGroups,
                     context = sliceContext,
                     modifier = Modifier.fillMaxWidth(),
                     trimEdges = true,
@@ -298,5 +301,10 @@ fun NativeHtmlBlockItem(
                 }
             }
         }
+    }
+    if (hostedSelection) {
+        blockContent(modifier)
+    } else {
+        SelectionContainer(modifier = modifier.fillMaxWidth()) { blockContent(Modifier) }
     }
 }

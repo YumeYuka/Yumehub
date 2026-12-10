@@ -143,13 +143,7 @@ internal fun NativeHtmlTable(
                                     fontWeight =
                                         if (cell.element.tag == "th") FontWeight.SemiBold
                                         else FontWeight.Normal,
-                                    textAlign =
-                                        tableTextAlign(
-                                            cell.element,
-                                            grid.rows[cell.row].element,
-                                            grid.columns.getOrNull(cell.column),
-                                            element,
-                                        ),
+                                    textAlign = cell.textAlign,
                                 )
                             Box(
                                 elementModifier(cell.element)
@@ -191,29 +185,28 @@ internal fun NativeHtmlTable(
                         max(1, viewportWidth / max(1, grid.columnCount)),
                         120.dp.roundToPx(),
                     )
+                fun fallbackCellWidth(index: Int): Int {
+                    val cell = grid.cells[index]
+                    val issue = "table_intrinsics_unavailable:${cell.element.key}"
+                    if (reportedIssues.add(issue)) latestOnIssue.value(issue)
+                    return fallbackWidth * cell.columnSpan
+                }
                 fun intrinsic(index: Int, minimum: Boolean): Int {
                     val measurable = measurables[index]
                     return try {
                         val result =
                             if (minimum) measurable.minIntrinsicWidth(Constraints.Infinity)
                             else measurable.maxIntrinsicWidth(Constraints.Infinity)
-                        if (result == Constraints.Infinity) {
-                            throw IllegalStateException("Unbounded table-cell intrinsic width")
-                        }
-                        result.coerceAtLeast(0)
+                        if (result == Constraints.Infinity) fallbackCellWidth(index)
+                        else result.coerceAtLeast(0)
                     } catch (_: IllegalStateException) {
-                        val issue = "table_intrinsics_unavailable:${grid.cells[index].element.key}"
-                        if (reportedIssues.add(issue)) latestOnIssue.value(issue)
-                        fallbackWidth * grid.cells[index].columnSpan
+                        fallbackCellWidth(index)
                     } catch (_: IllegalArgumentException) {
-                        val issue = "table_intrinsics_unavailable:${grid.cells[index].element.key}"
-                        if (reportedIssues.add(issue)) latestOnIssue.value(issue)
-                        fallbackWidth * grid.cells[index].columnSpan
+                        fallbackCellWidth(index)
                     }
                 }
                 // 先确定单列需求，再补齐跨列单元格，避免 DOM 顺序改变相同表格的列宽。
-                val cellOrder = grid.cells.indices.sortedBy { grid.cells[it].columnSpan }
-                cellOrder.forEach { index ->
+                grid.columnSpanOrder.forEach { index ->
                     val cell = grid.cells[index]
                     val requested = tableRequestedWidth(cell.element, viewportWidth, density)
                     val minimum = intrinsic(index, minimum = true)
@@ -238,17 +231,15 @@ internal fun NativeHtmlTable(
                 grid.rows.forEachIndexed { index, row ->
                     rowHeights[index] = tableRequestedHeight(row.element, density)
                 }
-                grid.cells.indices
-                    .sortedBy { grid.cells[it].rowSpan }
-                    .forEach { index ->
-                        val cell = grid.cells[index]
-                        val height =
-                            max(
-                                placeables[index].height,
-                                tableRequestedHeight(cell.element, density),
-                            )
-                        growTableSpan(rowHeights, cell.row, cell.rowSpan, height)
-                    }
+                grid.rowSpanOrder.forEach { index ->
+                    val cell = grid.cells[index]
+                    val height =
+                        max(
+                            placeables[index].height,
+                            tableRequestedHeight(cell.element, density),
+                        )
+                    growTableSpan(rowHeights, cell.row, cell.rowSpan, height)
+                }
                 val rowOffsets = tableOffsets(rowHeights)
                 val width = columnOffsets.last()
                 val height = rowOffsets.last()
@@ -305,6 +296,7 @@ private data class HtmlTableCell(
     val column: Int,
     val rowSpan: Int,
     val columnSpan: Int,
+    val textAlign: TextAlign,
 )
 
 private data class HtmlTableGrid(
@@ -312,6 +304,8 @@ private data class HtmlTableGrid(
     val cells: List<HtmlTableCell>,
     val columnCount: Int,
     val columns: List<HtmlElement>,
+    val columnSpanOrder: IntArray,
+    val rowSpanOrder: IntArray,
 )
 
 private fun htmlTableGrid(table: HtmlElement): HtmlTableGrid {
@@ -348,19 +342,21 @@ private fun htmlTableGrid(table: HtmlElement): HtmlTableGrid {
     }
     flushDirectRows()
     val rows = mutableListOf<HtmlTableRow>()
+    val rowCellsList = mutableListOf<List<HtmlElement>>()
     groups
         .sortedBy { (tag, _) -> if (tag == "thead") 0 else if (tag == "tfoot") 2 else 1 }
         .forEach { (_, group) ->
             val end = rows.size + group.size
             group.forEachIndexed { index, row ->
-                val cells =
+                val rowCells =
                     row.children.filterIsInstance<HtmlElement>().filter { it.tag in CellTags }
+                rowCellsList += rowCells
                 rows +=
                     HtmlTableRow(
                         row,
                         end,
                         alternate = index % 2 == 1,
-                        header = cells.isNotEmpty() && cells.all { it.tag == "th" },
+                        header = rowCells.isNotEmpty() && rowCells.all { it.tag == "th" },
                     )
             }
         }
@@ -369,29 +365,34 @@ private fun htmlTableGrid(table: HtmlElement): HtmlTableGrid {
     var columns = 0
     rows.forEachIndexed { rowIndex, row ->
         var column = 0
-        row.element.children
-            .filterIsInstance<HtmlElement>()
-            .filter { it.tag in CellTags }
-            .forEach { element ->
-                // HTML 的 colSpan 上限是 1000；rowSpan=0 延伸至当前行组末尾。
-                val columnSpan = element.attr("colspan")?.toIntOrNull()?.coerceIn(1, 1000) ?: 1
-                val remainingRows = row.groupEnd - rowIndex
-                val requestedRows = element.attr("rowspan")?.toIntOrNull() ?: 1
-                val rowSpan =
-                    if (requestedRows == 0) remainingRows
-                    else requestedRows.coerceIn(1, remainingRows)
-                while (
-                    (column until column + columnSpan).any { (occupiedUntil[it] ?: 0) > rowIndex }
-                ) {
-                    column++
-                }
-                cells += HtmlTableCell(element, rowIndex, column, rowSpan, columnSpan)
-                repeat(columnSpan) { occupiedUntil[column + it] = rowIndex + rowSpan }
-                column += columnSpan
-                columns = max(columns, column)
+        rowCellsList[rowIndex].forEach { element ->
+            // HTML 的 colSpan 上限是 1000；rowSpan=0 延伸至当前行组末尾。
+            val columnSpan = element.attr("colspan")?.toIntOrNull()?.coerceIn(1, 1000) ?: 1
+            val remainingRows = row.groupEnd - rowIndex
+            val requestedRows = element.attr("rowspan")?.toIntOrNull() ?: 1
+            val rowSpan =
+                if (requestedRows == 0) remainingRows else requestedRows.coerceIn(1, remainingRows)
+            while ((column until column + columnSpan).any { (occupiedUntil[it] ?: 0) > rowIndex }) {
+                column++
             }
+            val align =
+                tableTextAlign(element, row.element, declaredColumns.getOrNull(column), table)
+            cells += HtmlTableCell(element, rowIndex, column, rowSpan, columnSpan, align)
+            repeat(columnSpan) { occupiedUntil[column + it] = rowIndex + rowSpan }
+            column += columnSpan
+            columns = max(columns, column)
+        }
     }
-    return HtmlTableGrid(rows, cells, max(columns, declaredColumns.size), declaredColumns)
+    val columnSpanOrder = cells.indices.sortedBy { cells[it].columnSpan }.toIntArray()
+    val rowSpanOrder = cells.indices.sortedBy { cells[it].rowSpan }.toIntArray()
+    return HtmlTableGrid(
+        rows,
+        cells,
+        max(columns, declaredColumns.size),
+        declaredColumns,
+        columnSpanOrder,
+        rowSpanOrder,
+    )
 }
 
 /** 在最小宽度和 max-content 之间分配空间，只有最小需求已超出视口时才横向溢出。 */
@@ -447,7 +448,7 @@ private fun tableOffsets(sizes: IntArray): IntArray {
 }
 
 private fun tableRequestedWidth(element: HtmlElement, viewport: Int, density: Float): Int {
-    val value = tableCssProperty(element, "width") ?: element.attr("width") ?: return 0
+    val value = (element.cssProperty("width") ?: element.attr("width"))?.lowercase() ?: return 0
     val pixels =
         if (value.endsWith('%')) value.dropLast(1).toFloatOrNull()?.times(viewport / 100f)
         else value.removeSuffix("px").toFloatOrNull()?.times(density)
@@ -455,7 +456,7 @@ private fun tableRequestedWidth(element: HtmlElement, viewport: Int, density: Fl
 }
 
 private fun tableRequestedHeight(element: HtmlElement, density: Float): Int {
-    val value = tableCssProperty(element, "height") ?: element.attr("height") ?: return 0
+    val value = (element.cssProperty("height") ?: element.attr("height"))?.lowercase() ?: return 0
     return value
         .removeSuffix("px")
         .toFloatOrNull()
@@ -464,30 +465,17 @@ private fun tableRequestedHeight(element: HtmlElement, density: Float): Int {
         ?.roundToInt() ?: 0
 }
 
-private fun tableCssProperty(element: HtmlElement, property: String): String? =
-    element
-        .attr("style")
-        ?.split(';')
-        ?.mapNotNull { declaration ->
-            val parts = declaration.split(':', limit = 2)
-            parts
-                .takeIf { it.size == 2 && it[0].trim().equals(property, ignoreCase = true) }
-                ?.get(1)
-                ?.trim()
-                ?.lowercase()
-        }
-        ?.lastOrNull()
-
 private fun tableTextAlign(
     element: HtmlElement,
     row: HtmlElement,
     column: HtmlElement?,
     table: HtmlElement,
-): TextAlign =
-    when (
-        listOfNotNull(element, row, column, table)
-            .firstNotNullOfOrNull { tableCssProperty(it, "text-align") ?: it.attr("align") }
-            ?.lowercase()
+): TextAlign {
+    fun alignOf(node: HtmlElement?): String? = node?.let {
+        it.cssProperty("text-align") ?: it.attr("align")
+    }
+    return when (
+        (alignOf(element) ?: alignOf(row) ?: alignOf(column) ?: alignOf(table))?.lowercase()
     ) {
         "left" -> TextAlign.Left
         "right" -> TextAlign.Right
@@ -497,9 +485,10 @@ private fun tableTextAlign(
         "start" -> TextAlign.Start
         else -> if (element.tag == "th") TextAlign.Center else TextAlign.Start
     }
+}
 
 private fun tableVerticalAlign(element: HtmlElement): String? =
-    (tableCssProperty(element, "vertical-align") ?: element.attr("valign"))?.lowercase()
+    (element.cssProperty("vertical-align") ?: element.attr("valign"))?.lowercase()
 
 private data class HtmlTableEdge(
     val horizontal: Boolean,

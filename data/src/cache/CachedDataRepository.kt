@@ -257,9 +257,9 @@ class CachedDataRepository(
         if (tags.isEmpty()) return
         val listeners = locked {
             val normalized = normalizeAccount(account)
-            resources.entries.toList().forEach { (key, reference) ->
-                if (key.account != normalized) return@forEach
-                val resource = reference.get() ?: return@forEach
+            for ((key, reference) in resources) {
+                if (key.account != normalized) continue
+                val resource = reference.get() ?: continue
                 if (resource.matches(tags)) resource.invalidate()
             }
             if (notifyListeners) invalidationListeners.toList() else emptyList()
@@ -305,8 +305,9 @@ class CachedDataRepository(
     internal suspend fun stale(account: String, diskTags: List<String>, checkedAt: Long): Boolean =
         invalidationStore.stale(account, diskTags, checkedAt)
 
-    internal fun persistenceEnabled(account: String, generation: Long): Boolean =
-        isCurrent(account, generation) && locked { session.persistenceEnabled }
+    internal fun persistenceEnabled(account: String, generation: Long): Boolean = locked {
+        isCurrent(account, generation) && session.persistenceEnabled
+    }
 
     internal fun sessionGeneration(): Long = locked { session.generation }
 

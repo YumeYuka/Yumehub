@@ -145,8 +145,13 @@ internal class HomeFavoritesViewModel(
 
     fun dismissEditor() {
         closeOnAccept = false
-        if (edit.value.accepted) edit.value = edit.value.copy(accepted = false)
-        resetEditor()
+        val current = edit.value
+        if (current.saving) {
+            if (current.accepted) edit.value = current.copy(accepted = false)
+            return
+        }
+        loadDraftJob?.cancel()
+        edit.value = HomeFavoritesEditState()
     }
 
     fun loadDraft() {

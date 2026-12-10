@@ -39,10 +39,16 @@ internal fun StarredListSelectionSheet(
     val strings = LocalAppStrings.current
     val profile = strings.Profile
     var draftId by remember(visible) { mutableStateOf(selectedListId) }
-    val filteredLists = lists.filter {
-        it.name.contains(query.trim(), ignoreCase = true) ||
-            it.description.orEmpty().contains(query.trim(), ignoreCase = true)
-    }
+    val filteredLists =
+        remember(lists, query) {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) lists
+            else
+                lists.filter {
+                    it.name.contains(trimmed, ignoreCase = true) ||
+                        it.description.orEmpty().contains(trimmed, ignoreCase = true)
+                }
+        }
     SearchSelectionSheet(
         visible = visible,
         title = profile.Lists,
@@ -99,9 +105,25 @@ internal fun StarredListSelectionSheet(
                     )
                 }
             lists.isEmpty() ->
-                item { EmptyState(scene = EmptyScene.Inbox, title = profile.EmptyLists) }
+                item {
+                    GlasmioGroupedList(modifier = Modifier.padding(top = 12.dp)) {
+                        GlasmioListRow(
+                            title = profile.EmptyLists,
+                            showDisclosure = false,
+                            showTopSeparator = false,
+                        )
+                    }
+                }
             filteredLists.isEmpty() ->
-                item { EmptyState(scene = EmptyScene.Search, title = profile.NoMatchingLists) }
+                item {
+                    GlasmioGroupedList(modifier = Modifier.padding(top = 12.dp)) {
+                        GlasmioListRow(
+                            title = profile.NoMatchingLists,
+                            showDisclosure = false,
+                            showTopSeparator = false,
+                        )
+                    }
+                }
             else ->
                 item {
                     GlasmioGroupedList(modifier = Modifier.padding(top = 12.dp)) {

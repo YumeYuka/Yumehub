@@ -87,12 +87,15 @@ fun CommitDetailPage(route: CommitDetailRoute, account: String) {
         listState = listState,
         itemSpacing = if (information) 12.dp else 8.dp,
         contentHeader = {
-            GlasmioSegmentedControl(
-                items =
+            val sectionItems =
+                remember(strings) {
                     listOf(
                         CommitSection.Files to strings.WorkDetail.Changes,
                         CommitSection.Details to strings.Activity.Details,
-                    ),
+                    )
+                }
+            GlasmioSegmentedControl(
+                items = sectionItems,
                 selected = section,
                 onSelected = { if (host.navigationEnabled) section = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -123,9 +126,13 @@ fun CommitDetailPage(route: CommitDetailRoute, account: String) {
                             placeholder = { ThreadContentPlaceholder() },
                         ) {
                             val detail = readyDetail ?: return@SkeletonSwap
+                            val committedTime =
+                                remember(detail.committedDate) {
+                                    formatActivityTime(detail.committedDate)
+                                }
                             GlasmioListRow(
                                 title = detail.author ?: strings.Workspaces.UnknownAuthor,
-                                subtitle = formatActivityTime(detail.committedDate),
+                                subtitle = committedTime,
                                 leading = {
                                     UserAvatar(detail.avatarUrl, detail.author, size = 32.dp)
                                 },
@@ -216,7 +223,7 @@ fun CommitDetailPage(route: CommitDetailRoute, account: String) {
                 !state.failed,
                 strings,
                 host.navigationEnabled,
-                open = { open(it) },
+                open = open,
             )
             commitLinks(
                 "pull-requests",
@@ -225,7 +232,7 @@ fun CommitDetailPage(route: CommitDetailRoute, account: String) {
                 !state.failed,
                 strings,
                 host.navigationEnabled,
-                open = { open(it) },
+                open = open,
             )
         }
     }
@@ -264,11 +271,13 @@ private fun LazyListScope.commitLinks(
             if (entry != null) {
                 val value = entry
                 if (key == "parents") {
+                    val parentTime =
+                        remember(value.timestamp) { value.timestamp?.let(::formatActivityTime) }
                     CommitSummary(
                         message = value.title,
                         author = value.login ?: strings.Workspaces.UnknownAuthor,
                         avatarUrl = value.avatarUrl,
-                        time = value.timestamp?.let(::formatActivityTime),
+                        time = parentTime,
                         onClick = value.url?.takeIf { enabled }?.let { url -> { open(url) } },
                     )
                 } else {
@@ -292,37 +301,31 @@ private fun LazyListScope.commitLinks(
                                     color = GlasmioTheme.colors.secondaryContent,
                                     maxLines = 1,
                                 )
-                                val status =
+                                val statusIcon =
                                     when (value.state) {
-                                        "MERGED" ->
-                                            Triple(
-                                                Lucide.GitMerge,
-                                                WorkColors.merged,
-                                                strings.Explore.Merged,
-                                            )
-                                        "CLOSED" ->
-                                            Triple(
-                                                Lucide.GitPullRequestClosed,
-                                                WorkColors.closed,
-                                                strings.Explore.Closed,
-                                            )
-                                        "DRAFT" ->
-                                            Triple(
-                                                Lucide.GitPullRequestDraft,
-                                                WorkColors.draft,
-                                                strings.Explore.Draft,
-                                            )
-                                        else ->
-                                            Triple(
-                                                Lucide.GitPullRequest,
-                                                WorkColors.open,
-                                                strings.Explore.Open,
-                                            )
+                                        "MERGED" -> Lucide.GitMerge
+                                        "CLOSED" -> Lucide.GitPullRequestClosed
+                                        "DRAFT" -> Lucide.GitPullRequestDraft
+                                        else -> Lucide.GitPullRequest
+                                    }
+                                val statusColor =
+                                    when (value.state) {
+                                        "MERGED" -> WorkColors.merged
+                                        "CLOSED" -> WorkColors.closed
+                                        "DRAFT" -> WorkColors.draft
+                                        else -> WorkColors.open
+                                    }
+                                val statusDescription =
+                                    when (value.state) {
+                                        "MERGED" -> strings.Explore.Merged
+                                        "CLOSED" -> strings.Explore.Closed
+                                        "DRAFT" -> strings.Explore.Draft
+                                        else -> strings.Explore.Open
                                     }
                                 AppIcon(
-                                    status.first,
-                                    contentDescription = status.third,
-                                    tint = status.second,
+                                    statusIcon,
+                                    contentDescription = statusDescription,
+                                    tint = statusColor,
                                     size = 18.dp,
                                 )
                             }
@@ -364,7 +367,7 @@ private fun <T : Any> CommitSource<T>.collectRows(id: (T) -> String): CommitRows
                 (sync as? RevalidationState.Failed)?.error?.invalidatesCachedContent() == true,
             itemKey = id,
         )
-    return CommitRows(this, items, slots, sync)
+    return remember(this, items, slots, sync) { CommitRows(this, items, slots, sync) }
 }
 
 private fun LazyListScope.commitPageStatus(

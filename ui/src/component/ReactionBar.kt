@@ -45,6 +45,11 @@ import moe.yumeyuka.yumehub.locale.ActivityStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 
 private const val ReactionFadeMillis = 110
+private val ReactionFadeIn = fadeIn(tween(ReactionFadeMillis))
+private val ReactionFadeOut = fadeOut(tween(ReactionFadeMillis))
+private val ReactionCrossfadeSpec = tween<Float>(ReactionFadeMillis)
+private val DefaultReactionBarPadding =
+    PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 12.dp)
 
 @Composable
 fun ReactionBar(
@@ -53,8 +58,7 @@ fun ReactionBar(
     canReact: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues =
-        PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 12.dp),
+    contentPadding: PaddingValues = DefaultReactionBarPadding,
     updates: GithubReactionUpdates,
     onToggle: (GithubReactionContent, Boolean) -> Unit,
 ) {
@@ -107,8 +111,8 @@ fun ReactionBar(
                         }
                         AnimatedVisibility(
                             visibleState = visible,
-                            enter = fadeIn(tween(ReactionFadeMillis)),
-                            exit = fadeOut(tween(ReactionFadeMillis)),
+                            enter = ReactionFadeIn,
+                            exit = ReactionFadeOut,
                         ) {
                             (reaction ?: displayed)?.let { current ->
                                 ReactionButton(
@@ -124,7 +128,7 @@ fun ReactionBar(
                                     Text(content.emoji, maxLines = 1)
                                     Crossfade(
                                         targetState = current.count,
-                                        animationSpec = tween(ReactionFadeMillis),
+                                        animationSpec = ReactionCrossfadeSpec,
                                         label = "Reaction count",
                                     ) {
                                         Text(it.toString(), maxLines = 1)

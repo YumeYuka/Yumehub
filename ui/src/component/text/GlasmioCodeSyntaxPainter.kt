@@ -106,6 +106,10 @@ public class GlasmioCodeSyntaxPainter(
         }
 
         val validSyntax = syntax?.takeIf { it.source == source }
+        val search = searchHighlights?.takeIf { it.result.source == source }
+        val searchRadius =
+            if (search != null) CornerRadius(with(scope) { 3.dp.toPx() }) else CornerRadius.Zero
+        val searchStroke = if (search != null) Stroke(width = scope.density) else null
         val layoutTop = viewportTop - textOrigin.y
         val layoutBottom = viewportBottom - textOrigin.y
         val firstLine = layout.getLineForVerticalPosition(layoutTop.coerceAtLeast(0f))
@@ -162,9 +166,12 @@ public class GlasmioCodeSyntaxPainter(
                             retainedStyles.resolve(
                                 lineText,
                                 validSyntax?.let { current ->
-                                    visibleCodeSpans(current.spans, start, end).map {
-                                        it.copy(start = it.start - start, end = it.end - start)
-                                    }
+                                    visibleCodeSpans(
+                                        current.spans,
+                                        start,
+                                        end,
+                                        rebaseToStart = true,
+                                    )
                                 },
                             )
                         measureLine(lineText, localSpans, direction, underline).also {
@@ -180,7 +187,6 @@ public class GlasmioCodeSyntaxPainter(
                     layout.getCursorRect(start).left + textOrigin.x - localLayout.getLineLeft(0)
                 }
             // 使用原生文字布局的范围路径，横滚、软换行、字号与 Unicode 共用同一套坐标。
-            val search = searchHighlights?.takeIf { it.result.source == source }
             if (search != null) {
                 val matches = search.result.matches
                 for (index in visibleCodeSearchMatches(matches, start, end)) {
@@ -191,12 +197,11 @@ public class GlasmioCodeSyntaxPainter(
                     with(scope) {
                         translate(textOrigin.x, textOrigin.y) {
                             val bounds = path.getBounds()
-                            val radius = CornerRadius(3.dp.toPx())
                             drawRoundRect(
                                 searchColor.copy(alpha = if (current) 0.32f else 0.16f),
                                 topLeft = bounds.topLeft,
                                 size = bounds.size,
-                                cornerRadius = radius,
+                                cornerRadius = searchRadius,
                             )
                             drawRoundRect(
                                 (if (current) searchBorderColor else searchColor).copy(
@@ -204,8 +209,8 @@ public class GlasmioCodeSyntaxPainter(
                                 ),
                                 topLeft = bounds.topLeft,
                                 size = bounds.size,
-                                cornerRadius = radius,
-                                style = Stroke(width = density),
+                                cornerRadius = searchRadius,
+                                style = searchStroke!!,
                             )
                         }
                     }
@@ -319,6 +324,7 @@ internal fun visibleCodeSpans(
     spans: List<TextMateSpan>?,
     start: Int,
     end: Int,
+    rebaseToStart: Boolean = false,
 ): List<TextMateSpan> {
     if (spans.isNullOrEmpty() || start >= end) return emptyList()
     var low = 0
@@ -329,12 +335,17 @@ internal fun visibleCodeSpans(
     }
     var index = (low - 1).coerceAtLeast(0)
     while (index > 0 && spans[index - 1].end > start) index--
+    val offset = if (rebaseToStart) start else 0
     val result = ArrayList<TextMateSpan>()
     while (index < spans.size) {
         val span = spans[index]
         if (span.start >= end) break
         if (span.end > start && span.start < end) {
-            result += span.copy(start = maxOf(span.start, start), end = minOf(span.end, end))
+            result +=
+                span.copy(
+                    start = maxOf(span.start, start) - offset,
+                    end = minOf(span.end, end) - offset,
+                )
         }
         index++
     }

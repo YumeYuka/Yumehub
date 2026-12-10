@@ -19,6 +19,21 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 
 val LocalEditorFocusReady = staticCompositionLocalOf { true }
 
+private val CollapsedMarkdownEditActions =
+    listOf(
+        MarkdownEditAction.CodeBlock,
+        MarkdownEditAction.Quote,
+        MarkdownEditAction.BulletedList,
+        MarkdownEditAction.NumberedList,
+        MarkdownEditAction.TaskList,
+        MarkdownEditAction.Heading,
+        MarkdownEditAction.Bold,
+        MarkdownEditAction.Italic,
+        MarkdownEditAction.Strike,
+        MarkdownEditAction.InlineCode,
+        MarkdownEditAction.Link,
+    )
+
 @Composable
 fun MarkdownEditorToolbar(
     hasSelection: Boolean,
@@ -28,22 +43,7 @@ fun MarkdownEditorToolbar(
     actionSize: Dp = EditorDockActionSize,
 ) {
     val strings = LocalAppStrings.current.EditorMenu
-    val actions =
-        if (hasSelection) MarkdownEditAction.entries
-        else
-            listOf(
-                MarkdownEditAction.CodeBlock,
-                MarkdownEditAction.Quote,
-                MarkdownEditAction.BulletedList,
-                MarkdownEditAction.NumberedList,
-                MarkdownEditAction.TaskList,
-                MarkdownEditAction.Heading,
-                MarkdownEditAction.Bold,
-                MarkdownEditAction.Italic,
-                MarkdownEditAction.Strike,
-                MarkdownEditAction.InlineCode,
-                MarkdownEditAction.Link,
-            )
+    val actions = if (hasSelection) MarkdownEditAction.entries else CollapsedMarkdownEditActions
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

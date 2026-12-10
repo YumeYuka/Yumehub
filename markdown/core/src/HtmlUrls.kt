@@ -23,7 +23,9 @@ internal class HtmlUrlResolver(private val options: HtmlParseOptions) {
             val parts = repository?.path.orEmpty().trim('/').split('/')
             if (parts.size == 2 && parts.all(String::isNotBlank)) {
                 val ref = options.ref?.takeIf(String::isNotBlank) ?: "HEAD"
-                URI("https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/${segment(ref)}/")
+                URI(
+                    "https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/${encodedRefPath(ref)}/",
+                )
             } else linkBase
         } else linkBase
 
@@ -121,9 +123,10 @@ internal class HtmlUrlResolver(private val options: HtmlParseOptions) {
     }
 
     private fun unescapeRawImage(value: String): String {
+        // 仅修复被转义进路径的查询串，保留 ref 和文件名中有意义的转义斜杠。
+        if (!value.contains("%3f", ignoreCase = true)) return value
         val original = parseHttps(value) ?: return value
         if (!original.host.equals("raw.githubusercontent.com", true)) return value
-        // 仅修复被转义进路径的查询串，保留 ref 和文件名中有意义的转义斜杠。
         if (!original.rawPath.contains("%3f", ignoreCase = true)) return value
         val path = decodeHtmlAnchor(original.rawPath)
         if (path.startsWith("//") || '\\' in path) return value
@@ -150,7 +153,7 @@ fun isSafeHtmlMailto(value: String): Boolean = runCatching {
         uri.rawFragment == null &&
         address.contains('@') &&
         !address.startsWith("//") &&
-        !value.contains(Regex("%(?:0[0-9a-f]|1[0-9a-f]|7f)", RegexOption.IGNORE_CASE))
+        !MailtoControlEscapePattern.containsMatchIn(value)
 }
     .getOrDefault(false)
 
@@ -201,18 +204,25 @@ private fun directoryBase(uri: URI): URI =
 private fun segment(value: String): String =
     URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
 
+private fun encodedRefPath(ref: String): String =
+    ref.split('/').filter(String::isNotEmpty).joinToString("/") { segment(it) }.ifEmpty { "HEAD" }
+
 private fun escapedSpaces(value: String): String = value.replace(" ", "%20")
 
 /** srcset 只把 ASCII 空白当分隔符；URI 构造器拒绝的其他空白必须作为 URL 内容编码。 */
-private fun escapedSrcsetWhitespace(value: String): String = buildString {
-    value.forEach { character ->
-        if (character.code > 0x7f && character.isWhitespace()) {
-            append(URLEncoder.encode(character.toString(), StandardCharsets.UTF_8))
-        } else append(character)
+private fun escapedSrcsetWhitespace(value: String): String {
+    if (value.none { it.code > 0x7f && it.isWhitespace() }) return value
+    return buildString(value.length + 8) {
+        value.forEach { character ->
+            if (character.code > 0x7f && character.isWhitespace()) {
+                append(URLEncoder.encode(character.toString(), StandardCharsets.UTF_8))
+            } else append(character)
+        }
     }
 }
 
-private fun Char.isSrcsetSpace(): Boolean = this in " \t\n\r\u000c"
+private fun Char.isSrcsetSpace(): Boolean =
+    this == ' ' || this == '\t' || this == '\n' || this == '\r' || this == '\u000c'
 
 private fun parseImageDescriptor(descriptors: List<String>): HtmlMediaDescriptor? {
     if (descriptors.isEmpty()) return HtmlMediaDescriptor.Density(1.0)
@@ -231,5 +241,7 @@ private fun parseImageDescriptor(descriptors: List<String>): HtmlMediaDescriptor
     }
 }
 
+private val MailtoControlEscapePattern =
+    Regex("%(?:0[0-9a-f]|1[0-9a-f]|7f)", RegexOption.IGNORE_CASE)
 private val SrcsetWidth = Regex("[0-9]+")
 private val SrcsetDensity = Regex("-?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")

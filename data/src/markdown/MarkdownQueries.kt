@@ -29,17 +29,56 @@ private const val MobileBodyHtml =
     )
 """
 
+private val ReadmeQuery =
+    """
+    query RepositoryReadme(${'$'}owner: String!, ${'$'}name: String!, ${'$'}ref: String) {
+        repository(owner: ${'$'}owner, name: ${'$'}name) {
+            readme(refName: ${'$'}ref) { contentHTML path }
+        }
+    }
+    """
+        .trimIndent()
+
+private val NodeBodyQuery =
+    """
+    query MarkdownNodeBody(${'$'}id: ID!) {
+        node(id: ${'$'}id) {
+            __typename
+            ... on Comment { $CommentHtml }
+            ... on Issue { $MobileBodyHtml }
+            ... on PullRequest { $MobileBodyHtml }
+        }
+    }
+    """
+        .trimIndent()
+
+private val PullRequestBodyQuery =
+    """
+    query MarkdownRepositoryBody(
+        ${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!
+    ) {
+        repository(owner: ${'$'}owner, name: ${'$'}name) {
+            work: pullRequest(number: ${'$'}number) { $MobileBodyHtml }
+        }
+    }
+    """
+        .trimIndent()
+
+private val IssueBodyQuery =
+    """
+    query MarkdownRepositoryBody(
+        ${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!
+    ) {
+        repository(owner: ${'$'}owner, name: ${'$'}name) {
+            work: issue(number: ${'$'}number) { $MobileBodyHtml }
+        }
+    }
+    """
+        .trimIndent()
+
 internal fun readmeRequest(repository: MarkdownRepositoryUrl, ref: String?): GraphQlRequest =
     GraphQlRequest(
-        query =
-            """
-            query RepositoryReadme(${'$'}owner: String!, ${'$'}name: String!, ${'$'}ref: String) {
-                repository(owner: ${'$'}owner, name: ${'$'}name) {
-                    readme(refName: ${'$'}ref) { contentHTML path }
-                }
-            }
-            """
-                .trimIndent(),
+        query = ReadmeQuery,
         variables =
             buildJsonObject {
                 put("owner", repository.owner)
@@ -49,36 +88,11 @@ internal fun readmeRequest(repository: MarkdownRepositoryUrl, ref: String?): Gra
     )
 
 internal fun nodeBodyRequest(nodeId: String): GraphQlRequest =
-    GraphQlRequest(
-        query =
-            """
-        query MarkdownNodeBody(${'$'}id: ID!) {
-            node(id: ${'$'}id) {
-                __typename
-                ... on Comment { $CommentHtml }
-                ... on Issue { $MobileBodyHtml }
-                ... on PullRequest { $MobileBodyHtml }
-            }
-        }
-    """
-                .trimIndent(),
-        variables = buildJsonObject { put("id", nodeId) },
-    )
+    GraphQlRequest(query = NodeBodyQuery, variables = buildJsonObject { put("id", nodeId) })
 
-internal fun repositoryBodyRequest(repository: MarkdownRepositoryUrl): GraphQlRequest {
-    val field = if (repository.workType == "pull") "pullRequest" else "issue"
-    return GraphQlRequest(
-        query =
-            """
-            query MarkdownRepositoryBody(
-                ${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!
-            ) {
-                repository(owner: ${'$'}owner, name: ${'$'}name) {
-                    work: $field(number: ${'$'}number) { $MobileBodyHtml }
-                }
-            }
-        """
-                .trimIndent(),
+internal fun repositoryBodyRequest(repository: MarkdownRepositoryUrl): GraphQlRequest =
+    GraphQlRequest(
+        query = if (repository.workType == "pull") PullRequestBodyQuery else IssueBodyQuery,
         variables =
             buildJsonObject {
                 put("owner", repository.owner)
@@ -86,4 +100,3 @@ internal fun repositoryBodyRequest(repository: MarkdownRepositoryUrl): GraphQlRe
                 put("number", requireNotNull(repository.workNumber))
             },
     )
-}

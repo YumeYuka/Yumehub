@@ -74,17 +74,21 @@ class DashboardFeedRepository(
                             ?: throw DashboardFeedException(response.errors)
                     } else null
                 // 部分响应中可用节点仍展示；空数据伴随错误不能伪装成加载成功。
-                val events =
-                    nodes
-                        .filterIsInstance<JsonObject>()
-                        .flatMap { node ->
-                            listOf(node) +
-                                (node["relatedItems"] as? JsonArray)
-                                    .orEmpty()
-                                    .filterIsInstance<JsonObject>()
+                val events = buildList {
+                    val seen = HashSet<String>(nodes.size)
+                    fun addNode(node: JsonObject) {
+                        val event = dashboardFeedEvent(node) ?: return
+                        if (seen.add(event.id)) add(event)
+                    }
+                    for (raw in nodes) {
+                        val node = raw as? JsonObject ?: continue
+                        addNode(node)
+                        val related = node["relatedItems"] as? JsonArray ?: continue
+                        for (rel in related) {
+                            if (rel is JsonObject) addNode(rel)
                         }
-                        .mapNotNull(::dashboardFeedEvent)
-                        .distinctBy { it.id }
+                    }
+                }
                 if (events.isEmpty() && response.errors.isNotEmpty()) {
                     throw DashboardFeedException(response.errors)
                 }
@@ -132,7 +136,8 @@ class DashboardFeedRepository(
             }
         val login = event.payload.target?.login
         val userCard =
-            login != null && event.type in setOf("FollowEvent", "FollowRecommendationEvent")
+            login != null &&
+                (event.type == "FollowEvent" || event.type == "FollowRecommendationEvent")
         val request =
             if (userCard) {
                 GraphQlRequest(
@@ -189,7 +194,7 @@ class DashboardFeedRepository(
         val id = resolved.subjectId ?: throw DashboardFeedException()
         val user =
             resolved.payload.target?.takeIf {
-                resolved.type in setOf("FollowEvent", "FollowRecommendationEvent")
+                resolved.type == "FollowEvent" || resolved.type == "FollowRecommendationEvent"
             }
         val field: String
         val input: String

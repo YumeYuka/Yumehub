@@ -13,15 +13,22 @@ internal class HtmlCssTypography(
 ) {
     val textZoom: Float = density.fontScale.takeIf { it.isFinite() && it > 0f } ?: 1f
 
-    fun bodyStyle(): TextStyle = resolve(styles.bodyStyle())
+    private val cachedBodyStyle: TextStyle = resolve(styles.bodyStyle())
+    private val cachedCodeStyle: TextStyle = resolve(styles.codeStyle())
+    private val cachedKbdStyle: TextStyle = resolve(styles.kbdStyle())
+    private val cachedSuggestionStyle: TextStyle = resolve(styles.suggestionStyle())
+    private val cachedHeadingStyles: Array<TextStyle> =
+        Array(6) { index -> resolve(styles.headingStyle(index + 1)) }
 
-    fun headingStyle(level: Int): TextStyle = resolve(styles.headingStyle(level))
+    fun bodyStyle(): TextStyle = cachedBodyStyle
 
-    fun codeStyle(): TextStyle = resolve(styles.codeStyle())
+    fun headingStyle(level: Int): TextStyle = cachedHeadingStyles[level.coerceIn(1, 6) - 1]
 
-    fun kbdStyle(): TextStyle = resolve(styles.kbdStyle())
+    fun codeStyle(): TextStyle = cachedCodeStyle
 
-    fun suggestionStyle(): TextStyle = resolve(styles.suggestionStyle())
+    fun kbdStyle(): TextStyle = cachedKbdStyle
+
+    fun suggestionStyle(): TextStyle = cachedSuggestionStyle
 
     fun resolve(source: TextStyle): TextStyle {
         val cssFontSize = source.fontSize.cssFontValue()

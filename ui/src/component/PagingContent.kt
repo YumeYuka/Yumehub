@@ -52,10 +52,19 @@ private val LocalPrimaryPagingItems = staticCompositionLocalOf<LazyPagingItems<*
 private val LocalPagingValidation =
     staticCompositionLocalOf<RevalidationState> { RevalidationState.Idle }
 
+private fun LoadState.denialError(): Throwable? =
+    (this as? LoadState.Error)?.error?.takeIf { it.invalidatesCachedContent() }
+
 private fun CombinedLoadStates.denialError(): Throwable? =
-    listOf(refresh, append, prepend).firstNotNullOfOrNull { state ->
-        (state as? LoadState.Error)?.error?.takeIf { it.invalidatesCachedContent() }
-    }
+    refresh.denialError() ?: append.denialError() ?: prepend.denialError()
+
+private val DefaultPagingRefreshDomains =
+    setOf(
+        DataDomain.Repositories,
+        DataDomain.Relationships,
+        DataDomain.Work,
+        DataDomain.Content,
+    )
 
 val IdlePagingRevalidation: StateFlow<RevalidationState> =
     MutableStateFlow<RevalidationState>(RevalidationState.Idle).asStateFlow()
@@ -78,9 +87,9 @@ fun <T : Any> PagingContent(
 ) {
     val pageState = LocalAppPageState.current
     val stateKey = "paging:$contentKey"
-    val savedListState =
-        rememberSaveable(contentKey, saver = LazyListState.Saver) { LazyListState() }
-    val listState = pageState?.listState(stateKey) ?: savedListState
+    val listState =
+        pageState?.listState(stateKey)
+            ?: rememberSaveable(contentKey, saver = LazyListState.Saver) { LazyListState() }
     val retained = remember(pageState, stateKey) { pageState?.pagingFrame<T>(stateKey) != null }
     val anchor =
         remember(pageState, stateKey) {
@@ -199,13 +208,7 @@ fun <T : Any> rememberPagingSlots(
     contentReady: Boolean = true,
     autoRefresh: Boolean = true,
     pollWhileVisible: Boolean = false,
-    refreshDomains: Set<DataDomain> =
-        setOf(
-            DataDomain.Repositories,
-            DataDomain.Relationships,
-            DataDomain.Work,
-            DataDomain.Content,
-        ),
+    refreshDomains: Set<DataDomain> = DefaultPagingRefreshDomains,
     accessDenied: Boolean = false,
     itemKey: (T) -> String?,
 ): PagingSlots<T> {

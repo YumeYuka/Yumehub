@@ -119,10 +119,12 @@ fun DiscussionDetailPage(
         },
     ) {
         val detail = state.detail
+        val answerId =
+            if (detail != null) (state.answer ?: NullableValue(detail.answerId)).value else null
         val phases =
             listOf(state.answerPhase, state.upvotePhase, state.pollPhase, state.commentPhase)
         if (phases.any { it != WritePhase.IDLE })
-            item {
+            item(key = "discussion-write-phase") {
                 val uncertain = WritePhase.UNCERTAIN in phases
                 GlasmioListRow(
                     title =
@@ -173,14 +175,12 @@ fun DiscussionDetailPage(
                 ) {
                     if (detail == null) return@LoadingContent
                     val parent = detail.parent
-                    if (parent != null)
+                    if (parent != null) {
+                        val parentIsAnswer = parent.id == answerId
                         DiscussionCommentCard(
                             comment =
-                                parent.copy(
-                                    isAnswer =
-                                        parent.id ==
-                                            (state.answer ?: NullableValue(detail.answerId)).value,
-                                ),
+                                if (parent.isAnswer == parentIsAnswer) parent
+                                else parent.copy(isAnswer = parentIsAnswer),
                             pageUrl = detail.url,
                             onOpenReplies = null,
                             enabled = host.navigationEnabled,
@@ -193,7 +193,7 @@ fun DiscussionDetailPage(
                                     viewModel.toggleReaction(id, content, reacted)
                             },
                         )
-                    else {
+                    } else {
                         DiscussionPostCard(
                             detail = detail,
                             enabled = host.navigationEnabled,
@@ -253,13 +253,11 @@ fun DiscussionDetailPage(
                 comments::load,
                 placeholder = { ReadingGroup { ThreadContentPlaceholder() } },
             ) { comment, _ ->
+                val isAnswer = comment.id == answerId
                 DiscussionCommentCard(
                     comment =
-                        comment.copy(
-                            isAnswer =
-                                comment.id ==
-                                    (state.answer ?: NullableValue(detail.answerId)).value,
-                        ),
+                        if (comment.isAnswer == isAnswer) comment
+                        else comment.copy(isAnswer = isAnswer),
                     pageUrl = detail.url,
                     onOpenReplies = openReplies,
                     enabled = host.navigationEnabled,
@@ -297,11 +295,13 @@ private fun DiscussionPostCard(
     val colors = GlasmioTheme.colors
     val copy = rememberCopyText()
     val metadata =
-        listOfNotNull(
-                formatRelativeTime(detail.createdAt, strings.Notifications),
-                detail.labels.firstOrNull() ?: detail.category.takeIf(String::isNotBlank),
-            )
-            .joinToString(" · ")
+        remember(detail.createdAt, detail.labels, detail.category, strings.Notifications) {
+            listOfNotNull(
+                    formatRelativeTime(detail.createdAt, strings.Notifications),
+                    detail.labels.firstOrNull() ?: detail.category.takeIf(String::isNotBlank),
+                )
+                .joinToString(" · ")
+        }
     ReadingGroup(documentKey = detail.bodyHtml.takeIf(String::isNotBlank)) {
         CommentAuthorHeader(
             author = detail.author,

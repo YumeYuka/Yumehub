@@ -1,5 +1,6 @@
 package moe.yumeyuka.yumehub.ui.component
 
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,6 +20,7 @@ enum class MarkdownEditAction {
     CodeBlock,
 }
 
+@Stable
 class MarkdownEditorState(initialText: String) {
     private var currentValue by mutableStateOf(TextFieldValue(initialText))
     private var undoAvailable by mutableStateOf(false)

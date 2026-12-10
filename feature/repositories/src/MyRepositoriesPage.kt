@@ -21,17 +21,17 @@ import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.FilterChoiceRow
+import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
 import moe.yumeyuka.yumehub.ui.component.PageSearchLayout
 import moe.yumeyuka.yumehub.ui.component.PagingContent
 import moe.yumeyuka.yumehub.ui.component.SearchSelectionSheet
-import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.pageSearchClearance
 import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
-import moe.yumeyuka.yumehub.ui.navigation.PageRefreshEffect
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
+import moe.yumeyuka.yumehub.ui.navigation.PageRefreshEffect
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -159,47 +159,6 @@ private fun RepositoryFiltersSheet(
     val common = LocalAppStrings.current.Common
     var query by remember(visible) { mutableStateOf("") }
     var draft by remember(visible) { mutableStateOf(filters) }
-    val normalizedQuery = query.trim()
-    val matches: (String) -> Boolean = {
-        normalizedQuery.isEmpty() || it.contains(normalizedQuery, ignoreCase = true)
-    }
-    val sortOptions =
-        listOf(
-                "updated" to strings.Updated,
-                "stars" to strings.Starred,
-                "full_name" to strings.Name,
-            )
-            .filter { matches(it.second) }
-            .map { (value, label) ->
-                RepositoryFilterChoice(label, draft.sort == value) {
-                    draft = draft.copy(sort = value)
-                }
-            }
-    val typeOptions =
-        listOf(
-                "all" to strings.All,
-                "owner" to strings.Owner,
-                "member" to strings.Member,
-                "public" to strings.Public,
-                "private" to strings.Private,
-            )
-            .filter { matches(it.second) }
-            .map { (value, label) ->
-                RepositoryFilterChoice(label, draft.type == value) {
-                    draft = draft.copy(type = value)
-                }
-            }
-    val languageValues =
-        (languages as? RepositoryLanguages.Loaded)?.values.orEmpty() +
-            listOfNotNull(filters.language)
-    val languageOptions =
-        (listOf<String?>(null) + languageValues.distinct())
-            .filter { matches(it ?: strings.All) }
-            .map { value ->
-                RepositoryFilterChoice(value ?: strings.All, draft.language == value) {
-                    draft = draft.copy(language = value)
-                }
-            }
     SearchSelectionSheet(
         visible = visible,
         title = strings.Filter,
@@ -209,9 +168,13 @@ private fun RepositoryFiltersSheet(
         onDismiss = onDismiss,
         onConfirm = { onApply(draft) },
     ) { _ ->
-        fun group(title: String, choices: List<RepositoryFilterChoice>) {
+        val normalizedQuery = query.trim()
+        fun matches(text: String): Boolean =
+            normalizedQuery.isEmpty() || text.contains(normalizedQuery, ignoreCase = true)
+
+        fun group(key: String, title: String, choices: List<RepositoryFilterChoice>) {
             if (choices.isEmpty()) return
-            item {
+            item(key = key, contentType = "filter_section") {
                 ListSection(title) {
                     choices.forEach { choice ->
                         FilterChoiceRow(
@@ -223,8 +186,48 @@ private fun RepositoryFiltersSheet(
                 }
             }
         }
-        group(strings.Sort, sortOptions)
-        group(strings.Type, typeOptions)
-        group(strings.Language, languageOptions)
+        val sortOptions =
+            listOf(
+                    "updated" to strings.Updated,
+                    "stars" to strings.Starred,
+                    "full_name" to strings.Name,
+                )
+                .mapNotNull { (value, label) ->
+                    if (!matches(label)) null
+                    else
+                        RepositoryFilterChoice(label, draft.sort == value) {
+                            draft = draft.copy(sort = value)
+                        }
+                }
+        val typeOptions =
+            listOf(
+                    "all" to strings.All,
+                    "owner" to strings.Owner,
+                    "member" to strings.Member,
+                    "public" to strings.Public,
+                    "private" to strings.Private,
+                )
+                .mapNotNull { (value, label) ->
+                    if (!matches(label)) null
+                    else
+                        RepositoryFilterChoice(label, draft.type == value) {
+                            draft = draft.copy(type = value)
+                        }
+                }
+        val languageValues =
+            (languages as? RepositoryLanguages.Loaded)?.values.orEmpty() +
+                listOfNotNull(filters.language)
+        val languageOptions =
+            (listOf<String?>(null) + languageValues.distinct()).mapNotNull { value ->
+                val label = value ?: strings.All
+                if (!matches(label)) null
+                else
+                    RepositoryFilterChoice(label, draft.language == value) {
+                        draft = draft.copy(language = value)
+                    }
+            }
+        group("sort", strings.Sort, sortOptions)
+        group("type", strings.Type, typeOptions)
+        group("language", strings.Language, languageOptions)
     }
 }

@@ -297,8 +297,7 @@ private data class TextMateCacheKey(
 private object TextMateCache {
     private const val MaxEntries = 8
     private const val MaxEstimatedBytes = 8L * 1024 * 1024
-    private val entries =
-        LinkedHashMap<TextMateCacheKey, List<TextMateSpan>>(8, 0.75f, true)
+    private val entries = LinkedHashMap<TextMateCacheKey, List<TextMateSpan>>(8, 0.75f, true)
     private var estimatedBytes = 0L
 
     // 包括文本、span、颜色和集合引用的保守估算，不等同于精确 JVM retained size。
@@ -332,15 +331,25 @@ private class TextMateAssets(context: Context) {
         NativeOnigConfig.setSearchInBatch(false)
     }
 
+    @Volatile private var darkTheme: IRawTheme? = null
+    @Volatile private var lightTheme: IRawTheme? = null
+
     fun grammar(path: String): IGrammarSource =
         IGrammarSource.fromInputStream(archive.open(assets, path), path, null)
 
     fun theme(isDark: Boolean): IRawTheme {
-        val name = if (isDark) "cursor-dark" else "cursor-light-colorblind"
-        val path = "textmate/$name.json"
-        return RawThemeReader.readTheme(
-            IThemeSource.fromInputStream(archive.open(assets, path), path, null),
-        )
+        val existing = if (isDark) darkTheme else lightTheme
+        if (existing != null) return existing
+        return synchronized(this) {
+            val cached = if (isDark) darkTheme else lightTheme
+            if (cached != null) return@synchronized cached
+            val name = if (isDark) "cursor-dark" else "cursor-light-colorblind"
+            val path = "textmate/$name.json"
+            RawThemeReader.readTheme(
+                    IThemeSource.fromInputStream(archive.open(assets, path), path, null),
+                )
+                .also { if (isDark) darkTheme = it else lightTheme = it }
+        }
     }
 
     companion object {
@@ -349,8 +358,7 @@ private class TextMateAssets(context: Context) {
         fun get(context: Context): TextMateAssets =
             instance
                 ?: synchronized(this) {
-                    instance
-                        ?: TextMateAssets(context.applicationContext).also { instance = it }
+                    instance ?: TextMateAssets(context.applicationContext).also { instance = it }
                 }
     }
 }

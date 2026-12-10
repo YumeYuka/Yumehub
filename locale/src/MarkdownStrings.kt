@@ -17,6 +17,8 @@ public data class MarkdownStrings(
     val MediaProgress: String,
     val ImageLoadFailed: String,
     val Retry: String,
+    val CopyCode: String,
+    val CopiedCode: String,
 )
 
 internal val ZhHansMarkdownStrings: MarkdownStrings =
@@ -37,6 +39,8 @@ internal val ZhHansMarkdownStrings: MarkdownStrings =
         MediaProgress = "播放进度",
         ImageLoadFailed = "图片加载失败",
         Retry = "重试",
+        CopyCode = "复制代码",
+        CopiedCode = "已复制",
     )
 
 internal val EnMarkdownStrings: MarkdownStrings =
@@ -57,4 +61,6 @@ internal val EnMarkdownStrings: MarkdownStrings =
         MediaProgress = "Playback progress",
         ImageLoadFailed = "Unable to load image",
         Retry = "Retry",
+        CopyCode = "Copy code",
+        CopiedCode = "Copied",
     )

@@ -11,11 +11,6 @@ abstract class MMKVPreference
 internal constructor(
     @PublishedApi internal val mmkv: KeyValueStorage,
 ) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-
     protected open fun persistPreference(key: String, write: () -> Unit) = write()
 
     protected fun boolFlow(default: Boolean = false) =
@@ -63,12 +58,13 @@ internal constructor(
             default = default,
             getter = { key, defaultValue ->
                 runCatching {
-                        mmkv.decodeString(key)?.let { json.decodeFromString<List<String>>(it) }
-                            ?: defaultValue
+                        mmkv.decodeString(key)?.let {
+                            PreferenceJson.decodeFromString<List<String>>(it)
+                        } ?: defaultValue
                     }
                     .getOrDefault(defaultValue)
             },
-            setter = { key, value -> mmkv.encode(key, json.encodeToString(value)) },
+            setter = { key, value -> mmkv.encode(key, PreferenceJson.encodeToString(value)) },
             skipEqualityCheck = true,
         )
 
@@ -105,6 +101,13 @@ internal constructor(
                         )
                         .also { cached = it }
                 }
+    }
+
+    private companion object {
+        val PreferenceJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }
 

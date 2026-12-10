@@ -284,7 +284,7 @@ internal class RepositoryForkViewModel(
                             else -> null
                         },
                 )
-            if (navigate && result != null) created.tryEmit(result)
+            if (navigate) created.tryEmit(result)
         }
     }
 

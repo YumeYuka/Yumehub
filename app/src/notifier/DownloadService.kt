@@ -102,7 +102,8 @@ class DownloadService : Service() {
                         }
             }
         render()
-        if (foreground == null && intent?.action in listOf(START, RESUME)) {
+        val action = intent?.action
+        if (foreground == null && (action == START || action == RESUME)) {
             // 一个已失效的前台启动请求仍须及时回应系统。
             startForeground(ID, notification(null))
             stopForeground(STOP_FOREGROUND_REMOVE)

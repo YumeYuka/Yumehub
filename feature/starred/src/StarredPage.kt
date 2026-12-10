@@ -146,7 +146,7 @@ fun StarredPage(login: String, onOpenRepository: (RepositoryDto) -> Unit) {
                 },
             ) {
                 additions.forEach { repo ->
-                    item(key = "star-change:${repo.fullName}") {
+                    item(key = "star-change:${repo.fullName}", contentType = "repository") {
                         moe.yumeyuka.yumehub.ui.component.RepositoryLoadingCard(
                             repo,
                             onClick = { onOpenRepository(repo) },

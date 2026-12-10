@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -36,8 +37,7 @@ import moe.yumeyuka.yumehub.ui.navigation.readingItem
 import moe.yumeyuka.yumehub.ui.navigation.readingItems
 import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 
-internal val ReadingGroupShape: Shape
-    @Composable get() = ContinuousRoundedRectangle(26.dp)
+internal val ReadingGroupShape: Shape = ContinuousRoundedRectangle(26.dp)
 
 /** A receipt belongs to a mounted renderer, not just to data in a cache. */
 internal class ReadingReceipt {
@@ -223,20 +223,15 @@ private fun ReadingCardSlice(
     background: Color = GlasmioTheme.colors.elevatedBackground,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val top = if (topRounded) 26.dp else 0.dp
-    val bottom = if (bottomRounded) 26.dp else 0.dp
     val sliceModifier =
         if (topRounded || bottomRounded) {
-            modifier
-                .clip(
-                    ContinuousRoundedRectangle(
-                        topStart = top,
-                        topEnd = top,
-                        bottomStart = bottom,
-                        bottomEnd = bottom,
-                    ),
-                )
-                .background(background)
+            val shape =
+                when {
+                    topRounded && bottomRounded -> GroupedRowSingleShape
+                    topRounded -> GroupedRowTopShape
+                    else -> GroupedRowBottomShape
+                }
+            modifier.clip(shape).background(background)
         } else {
             modifier.background(background, RectangleShape)
         }
@@ -291,32 +286,34 @@ fun LazyListScope.markdownReadingGroup(
     }
     if (header != null) {
         readingItem(key = "$keyPrefix:header", contentType = "markdown-card-header") {
-            val colors = GlasmioTheme.colors
-            val presses =
-                if (onHeaderClick != null) remember { MutableInteractionSource() } else null
-            val background =
-                if (presses?.collectIsPressedAsState()?.value == true) {
-                    colors.content.copy(alpha = 0.08f).compositeOver(colors.elevatedBackground)
-                } else colors.elevatedBackground
-            ReadingCardSlice(
-                topRounded = true,
-                bottomRounded = false,
-                modifier = spacingModifier.fillMaxWidth(),
-                background = background,
-            ) {
-                if (onHeaderClick != null) {
-                    Box(
-                        Modifier.clickable(
-                            interactionSource = presses,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = onHeaderClick,
-                        ),
-                    ) {
+            DisableSelection {
+                val colors = GlasmioTheme.colors
+                val presses =
+                    if (onHeaderClick != null) remember { MutableInteractionSource() } else null
+                val background =
+                    if (presses?.collectIsPressedAsState()?.value == true) {
+                        colors.content.copy(alpha = 0.08f).compositeOver(colors.elevatedBackground)
+                    } else colors.elevatedBackground
+                ReadingCardSlice(
+                    topRounded = true,
+                    bottomRounded = false,
+                    modifier = spacingModifier.fillMaxWidth(),
+                    background = background,
+                ) {
+                    if (onHeaderClick != null) {
+                        Box(
+                            Modifier.clickable(
+                                interactionSource = presses,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onHeaderClick,
+                            ),
+                        ) {
+                            header()
+                        }
+                    } else {
                         header()
                     }
-                } else {
-                    header()
                 }
             }
         }
@@ -349,12 +346,14 @@ fun LazyListScope.markdownReadingGroup(
     }
     if (footer != null) {
         readingItem(key = "$keyPrefix:footer", contentType = "markdown-card-footer") {
-            ReadingCardSlice(
-                topRounded = false,
-                bottomRounded = true,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                footer()
+            DisableSelection {
+                ReadingCardSlice(
+                    topRounded = false,
+                    bottomRounded = true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    footer()
+                }
             }
         }
     }
@@ -384,6 +383,10 @@ fun MarkdownPreview(
             "MarkdownPreview 必须由 app 注册官方 HTML 渲染模块"
         }
     val openLink = rememberPageLinkHandler()
+    val handleLink: (String) -> Unit =
+        remember(onOpenLink, openLink) {
+            { url -> if (onOpenLink?.invoke(url) != true) openLink(url) }
+        }
     renderer.Preview(
         content =
             MarkdownContent(
@@ -398,9 +401,6 @@ fun MarkdownPreview(
         visible = visible,
         contentPadding = contentPadding,
         modifier = modifier,
-        actions =
-            MarkdownActions(
-                onOpenLink = { url -> if (onOpenLink?.invoke(url) != true) openLink(url) },
-            ),
+        actions = MarkdownActions(onOpenLink = handleLink),
     )
 }

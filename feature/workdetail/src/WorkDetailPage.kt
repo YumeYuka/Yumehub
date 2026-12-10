@@ -97,7 +97,6 @@ fun WorkDetailPage(
         if (entryReady && host.navigationEnabled) state.redirectKind?.let(onResolveKind)
     }
     val issueEditor = viewModel.issueMetadata
-    val issueMetadata by issueEditor.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(viewModel, lifecycle, currentPage) {
         if (currentPage)
@@ -230,16 +229,16 @@ fun WorkDetailPage(
             onStatus = { if (host.navigationEnabled) viewModel.showStatusPanel(it) },
         )
     }
+    val item = state.item ?: return
     val canChangeBase =
         kind == CollaborationKind.PullRequest &&
-            state.item?.viewerCanChangeBase == true &&
-            state.item?.state == "open" &&
+            item.viewerCanChangeBase &&
+            item.state == "open" &&
             !state.submitting &&
             !state.unknownField("base") &&
             state.mergePhase != WritePhase.PENDING &&
             state.mergePhase != WritePhase.UNCERTAIN &&
             host.navigationEnabled
-    if (state.item == null) return
     WorkInfoSheet(
         visible = currentPage && infoVisible,
         owner = owner,
@@ -247,10 +246,10 @@ fun WorkDetailPage(
         kind = kind,
         number = number,
         login = login,
-        item = state.item,
+        item = item,
         titleEditable =
             host.navigationEnabled &&
-                state.item?.viewerCanEdit == true &&
+                item.viewerCanEdit &&
                 !state.submitting &&
                 !state.unknownField("title"),
         onSubmitTitle = viewModel::submitTitle,
@@ -274,7 +273,7 @@ fun WorkDetailPage(
         },
     )
     if (kind == CollaborationKind.Issue) {
-        IssueMetadataSheet(currentPage, issueMetadata, issueEditor)
+        IssueMetadataSheet(currentPage, issueEditor)
     }
     if (currentPage && infoVisible && baseBranchVisible) {
         WorkBaseBranchSheet(
@@ -294,38 +293,40 @@ fun WorkDetailPage(
         property = propertySheet,
         onDismiss = { propertySheet = null },
     )
-    WorkReviewSheet(
-        visible = currentPage && state.statusPanel == WorkStatusPanel.Reviews,
-        state = state,
-        onDismiss = { if (host.isCurrent) viewModel.showStatusPanel(null) },
-        onReviewEvent = viewModel::selectReviewEvent,
-        onBodyChange = viewModel::changeReviewDraft,
-        onSubmit = viewModel::submitReview,
-    )
-    WorkChecksSheet(
-        visible = currentPage && state.statusPanel == WorkStatusPanel.Checks,
-        item = state.item,
-        onDismiss = { if (host.isCurrent) viewModel.showStatusPanel(null) },
-        checks = {
-            val open = rememberPageLinkHandler()
-            WorkCheckGroups(state.item?.head?.sha, viewModel) { url ->
-                if (host.navigationEnabled && state.statusPanel == WorkStatusPanel.Checks) {
-                    viewModel.showStatusPanel(null)
-                    open(url)
+    if (kind == CollaborationKind.PullRequest) {
+        WorkReviewSheet(
+            visible = currentPage && state.statusPanel == WorkStatusPanel.Reviews,
+            state = state,
+            onDismiss = { if (host.isCurrent) viewModel.showStatusPanel(null) },
+            onReviewEvent = viewModel::selectReviewEvent,
+            onBodyChange = viewModel::changeReviewDraft,
+            onSubmit = viewModel::submitReview,
+        )
+        WorkChecksSheet(
+            visible = currentPage && state.statusPanel == WorkStatusPanel.Checks,
+            item = item,
+            onDismiss = { if (host.isCurrent) viewModel.showStatusPanel(null) },
+            checks = {
+                val open = rememberPageLinkHandler()
+                WorkCheckGroups(item.head?.sha, viewModel) { url ->
+                    if (host.navigationEnabled && state.statusPanel == WorkStatusPanel.Checks) {
+                        viewModel.showStatusPanel(null)
+                        open(url)
+                    }
                 }
-            }
-        },
-    )
-    WorkMergeSheet(
-        visible = currentPage && mergeVisible,
-        state = state,
-        onDismiss = { mergeVisible = false },
-        loadMessage = viewModel::mergeMessage,
-        onMerge = { item, method, message ->
-            if (host.navigationEnabled && viewModel.mergePullRequest(item, method, message))
-                mergeVisible = false
-        },
-    )
+            },
+        )
+        WorkMergeSheet(
+            visible = currentPage && mergeVisible,
+            state = state,
+            onDismiss = { mergeVisible = false },
+            loadMessage = viewModel::mergeMessage,
+            onMerge = { target, method, message ->
+                if (host.navigationEnabled && viewModel.mergePullRequest(target, method, message))
+                    mergeVisible = false
+            },
+        )
+    }
     WorkSubscriptionSheet(
         visible = currentPage && subscriptionVisible,
         state = state,

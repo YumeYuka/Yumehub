@@ -31,33 +31,35 @@ internal fun AppNavigationComponent.openLink(url: String): Boolean {
                 ),
             )
         is GithubLinkTarget.Collection ->
-            if (
-                target.kind in
-                    setOf(
-                        GithubLinkTarget.Collection.Kind.Following,
-                        GithubLinkTarget.Collection.Kind.Followers,
+            when (target.kind) {
+                GithubLinkTarget.Collection.Kind.Following ->
+                    navigator.push(FollowingRoute(target.login, initialFollowing = true))
+                GithubLinkTarget.Collection.Kind.Followers ->
+                    navigator.push(FollowingRoute(target.login, initialFollowing = false))
+                GithubLinkTarget.Collection.Kind.Repositories ->
+                    navigator.push(
+                        ProfileCollectionsRoute(
+                            target.login,
+                            ProfileCollectionsRoute.Kind.Repositories,
+                            target.organization,
+                        ),
                     )
-            ) {
-                navigator.push(
-                    FollowingRoute(
-                        target.login,
-                        initialFollowing =
-                            target.kind == GithubLinkTarget.Collection.Kind.Following,
-                    ),
-                )
-            } else {
-                val kind =
-                    when (target.kind) {
-                        GithubLinkTarget.Collection.Kind.Repositories ->
-                            ProfileCollectionsRoute.Kind.Repositories
-                        GithubLinkTarget.Collection.Kind.Starred ->
-                            ProfileCollectionsRoute.Kind.Starred
-                        GithubLinkTarget.Collection.Kind.Organizations ->
-                            ProfileCollectionsRoute.Kind.Organizations
-                        GithubLinkTarget.Collection.Kind.Followers,
-                        GithubLinkTarget.Collection.Kind.Following -> error("Handled above")
-                    }
-                navigator.push(ProfileCollectionsRoute(target.login, kind, target.organization))
+                GithubLinkTarget.Collection.Kind.Starred ->
+                    navigator.push(
+                        ProfileCollectionsRoute(
+                            target.login,
+                            ProfileCollectionsRoute.Kind.Starred,
+                            target.organization,
+                        ),
+                    )
+                GithubLinkTarget.Collection.Kind.Organizations ->
+                    navigator.push(
+                        ProfileCollectionsRoute(
+                            target.login,
+                            ProfileCollectionsRoute.Kind.Organizations,
+                            target.organization,
+                        ),
+                    )
             }
         is GithubLinkTarget.Repository -> {
             val location = target.location

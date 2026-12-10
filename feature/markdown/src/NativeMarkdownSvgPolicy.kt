@@ -17,19 +17,23 @@ internal fun svgPixelSize(cssWidth: Float, cssHeight: Float, density: Float): Sv
 
 internal fun svgBoundarySize(cssPixels: Float): Int = max(1, cssPixels.roundToInt())
 
-internal fun svgCacheKey(markup: String, pixels: SvgPixelSize): String {
+internal fun svgContentHash(markup: String): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(markup.toByteArray(Charsets.UTF_8))
     val alphabet = "0123456789abcdef"
-    val hash =
-        buildString(64) {
-            digest.forEach { byte ->
-                val value = byte.toInt() and 255
-                append(alphabet[value ushr 4])
-                append(alphabet[value and 15])
-            }
+    return buildString(64) {
+        digest.forEach { byte ->
+            val value = byte.toInt() and 255
+            append(alphabet[value ushr 4])
+            append(alphabet[value and 15])
         }
-    return "$hash:${pixels.width}x${pixels.height}"
+    }
 }
+
+internal fun svgCacheKey(markup: String, pixels: SvgPixelSize): String =
+    "${svgContentHash(markup)}:${pixels.width}x${pixels.height}"
+
+internal fun svgCacheKeyFromHash(hash: String, pixels: SvgPixelSize): String =
+    "$hash:${pixels.width}x${pixels.height}"
 
 /**
  * Keep the original SVG's CSS coordinate viewport fixed, then fit that entire viewport. Resizing
@@ -65,7 +69,9 @@ private val StyleElementPattern =
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 
-private fun restoreCssChildCombinatorsInStyle(markup: String): String =
-    StyleElementPattern.replace(markup) { match ->
+private fun restoreCssChildCombinatorsInStyle(markup: String): String {
+    if (!markup.contains("&gt;") || !markup.contains("<style", ignoreCase = true)) return markup
+    return StyleElementPattern.replace(markup) { match ->
         match.groupValues[1] + match.groupValues[2].replace("&gt;", ">") + match.groupValues[3]
     }
+}

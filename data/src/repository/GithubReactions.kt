@@ -57,14 +57,19 @@ class GithubReactionUpdates {
 
     fun set(subjectId: String, update: GithubReactionUpdate?) {
         updates.update { current ->
-            val next = current - subjectId
-            if (update == null) return@update next
-            val updated = next + (subjectId to update)
-            val oldestConfirmed =
-                if (updated.size > RetainedReactionUpdates) {
-                    updated.entries.firstOrNull { !it.value.pending }
-                } else null
-            if (oldestConfirmed == null) updated else updated - oldestConfirmed.key
+            if (update == null) {
+                if (subjectId !in current) return@update current
+                return@update LinkedHashMap(current).apply { remove(subjectId) }
+            }
+            val next = LinkedHashMap<String, GithubReactionUpdate>(current.size + 1)
+            next.putAll(current)
+            next.remove(subjectId)
+            next[subjectId] = update
+            if (next.size > RetainedReactionUpdates) {
+                val oldestConfirmed = next.entries.firstOrNull { !it.value.pending }
+                if (oldestConfirmed != null) next.remove(oldestConfirmed.key)
+            }
+            next
         }
     }
 }
@@ -115,9 +120,7 @@ internal fun JsonObject.reactionGroups(): List<GithubReactionGroup> =
             } ?: throw GithubPageException()
         if (count == 0) return@mapNotNull null
         val name = group.graphRequiredText("content")
-        val content =
-            GithubReactionContent.entries.firstOrNull { it.name == name }
-                ?: throw GithubPageException()
+        val content = ReactionContentByName[name] ?: throw GithubPageException()
         GithubReactionGroup(
             content,
             count,
@@ -156,6 +159,8 @@ internal suspend fun GithubGraphQlSession.toggleGithubReaction(
     ensureCurrent()
     return groups
 }
+
+private val ReactionContentByName = GithubReactionContent.entries.associateBy { it.name }
 
 private const val AddGithubReaction =
     """

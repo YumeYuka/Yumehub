@@ -14,12 +14,26 @@ import org.xml.sax.helpers.DefaultHandler
 private const val MaxSvgBytes = 1_000_000
 private const val MaxEmbeddedFontBytes = 262_144
 
+private val SvgOpenTagPattern = Regex("<svg(?=\\s|>|/)", RegexOption.IGNORE_CASE)
+
+/** 许多导出的 SVG 使用了 xlink:href 却漏写 xmlns:xlink；补全声明避免命名空间校验误杀。 */
+private fun bindMissingXlinkNamespace(xml: String): String {
+    if (
+        !xml.contains("xlink:", ignoreCase = true) || xml.contains("xmlns:xlink", ignoreCase = true)
+    )
+        return xml
+    return SvgOpenTagPattern.replaceFirst(xml, "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+}
+
+private val SaxFactoryLocal: ThreadLocal<SAXParserFactory> = ThreadLocal.withInitial {
+    SAXParserFactory.newInstance().apply {
+        isNamespaceAware = true
+        isValidating = false
+    }
+}
+
 private fun isWellFormedSvgXml(source: String): Boolean = runCatching {
-    val factory =
-        SAXParserFactory.newInstance().apply {
-            isNamespaceAware = true
-            isValidating = false
-        }
+    val factory = SaxFactoryLocal.get()
     val handler =
         object : DefaultHandler() {
             private var depth = 0
@@ -66,12 +80,8 @@ fun sanitizeSvgDocument(source: String): SanitizedSvgDocument? {
         return null
     // Exporters commonly emit an external SVG DTD. Strip its declaration before either parser:
     // no external subset is loaded, and internal subsets/entities are never accepted.
-    val doctype =
-        Regex(
-            "<!DOCTYPE\\s+svg(?:\\s+(?:PUBLIC\\s+['\"][^'\"<>\\[\\]]*['\"]\\s+['\"][^'\"<>\\[\\]]*['\"]|SYSTEM\\s+['\"][^'\"<>\\[\\]]*['\"]))?\\s*>",
-            RegexOption.IGNORE_CASE,
-        )
-    val xml = trimmed.replace(doctype, "")
+    val strippedXml = trimmed.replace(SvgDoctypePattern, "")
+    val xml = bindMissingXlinkNamespace(strippedXml)
     if (xml.contains("<!DOCTYPE", true) || !isWellFormedSvgXml(xml)) return null
     val parser = Parser.xmlParser()
     val document = runCatching { Jsoup.parse(xml, "", parser) }.getOrNull() ?: return null
@@ -80,8 +90,8 @@ fun sanitizeSvgDocument(source: String): SanitizedSvgDocument? {
     val root =
         document.children().singleOrNull()?.takeIf { it.normalName() == "svg" } ?: return null
     if (!validateSvgTree(root)) return null
-    val browserRequired = booleanArrayOf(false)
-    sanitizeSvgSubtree(root, browserRequired)
+    val session = SvgSanitizeSession()
+    session.sanitizeSubtree(root)
     root.attr("xmlns", "http://www.w3.org/2000/svg")
     val styles =
         root
@@ -100,45 +110,90 @@ fun sanitizeSvgDocument(source: String): SanitizedSvgDocument? {
     val viewBox = parseSvgViewBox(root.attr("viewBox"))
     val markup = root.outerHtml()
     if (markup.exceedsUtf8Limit(MaxSvgBytes)) return null
-    return SanitizedSvgDocument(markup, width, height, viewBox, browserRequired[0])
+    return SanitizedSvgDocument(markup, width, height, viewBox, session.browserRequired)
 }
 
-private fun sanitizeSvgSubtree(root: Element, browserRequired: BooleanArray) {
-    val pending = ArrayDeque<Element>()
-    pending.add(root)
-    while (pending.isNotEmpty()) {
-        val element = pending.removeLast()
-        val tag = element.normalName()
-        if (tag == "foreignobject") {
-            sanitizeSvgAttributes(element)
-            sanitizeForeignHtmlChildren(element, browserRequired)
-            val hasContent =
-                element.children().isNotEmpty() || element.textNodes().any { !it.isBlank }
-            if (!hasContent) {
-                element.remove()
-            } else {
-                browserRequired[0] = true
+private class SvgSanitizeSession {
+    var browserRequired = false
+
+    fun sanitizeSubtree(root: Element) {
+        val pending = ArrayDeque<Element>()
+        pending.add(root)
+        while (pending.isNotEmpty()) {
+            val element = pending.removeLast()
+            val tag = element.normalName()
+            if (tag == "foreignobject") {
+                sanitizeSvgAttributes(element)
+                sanitizeForeignHtmlChildren(element)
+                val hasContent =
+                    element.children().isNotEmpty() || element.textNodes().any { !it.isBlank }
+                if (!hasContent) {
+                    element.remove()
+                } else {
+                    browserRequired = true
+                }
+                continue
             }
-            continue
+            if (!isAllowedSvgTag(tag)) {
+                element.remove()
+                continue
+            }
+            sanitizeSvgAttributes(element)
+            if (tag == "style") {
+                val cleaned = sanitizeCss(element.wholeText())
+                if (cleaned.isBlank()) element.remove() else element.text(cleaned)
+                continue
+            }
+            if (
+                tag.startsWith("animate") ||
+                    tag == "set" ||
+                    requiresBrowserForStyle(element.attr("style"))
+            ) {
+                browserRequired = true
+            }
+            enqueueChildren(element.childNodes().toList(), pending)
         }
-        if (!isAllowedSvgTag(tag)) {
-            element.remove()
-            continue
+    }
+
+    private fun sanitizeForeignHtmlChildren(container: Element) {
+        val pending = ArrayDeque<Element>()
+        enqueueChildren(container.childNodes().toList(), pending)
+        while (pending.isNotEmpty()) {
+            val element = pending.removeLast()
+            val tag = element.normalName()
+            if (tag == "svg") {
+                sanitizeSubtree(element)
+                continue
+            }
+            if (tag == "style") {
+                sanitizeForeignHtmlAttributes(element)
+                val cleaned = sanitizeCss(element.wholeText())
+                if (cleaned.isBlank()) element.remove() else element.text(cleaned)
+                continue
+            }
+            if (tag == "a") {
+                val children = element.childNodes().toList()
+                element.unwrap()
+                enqueueChildren(children, pending)
+                continue
+            }
+            if (tag !in SafeForeignHtmlTags) {
+                element.remove()
+                continue
+            }
+            sanitizeForeignHtmlAttributes(element)
+            if (requiresBrowserForStyle(element.attr("style"))) {
+                browserRequired = true
+            }
+            enqueueChildren(element.childNodes().toList(), pending)
         }
-        sanitizeSvgAttributes(element)
-        if (tag == "style") {
-            val cleaned = sanitizeSvgCss(element.wholeText(), browserRequired)
-            if (cleaned.isBlank()) element.remove() else element.text(cleaned)
-            continue
-        }
-        if (
-            tag.startsWith("animate") ||
-                tag == "set" ||
-                requiresBrowserForStyle(element.attr("style"))
-        ) {
-            browserRequired[0] = true
-        }
-        element.childNodes().toList().forEach { child ->
+    }
+
+    private fun enqueueChildren(
+        children: List<org.jsoup.nodes.Node>,
+        pending: ArrayDeque<Element>,
+    ) {
+        children.forEach { child ->
             when (child) {
                 is Element -> pending.add(child)
                 is org.jsoup.nodes.TextNode -> Unit
@@ -146,57 +201,51 @@ private fun sanitizeSvgSubtree(root: Element, browserRequired: BooleanArray) {
             }
         }
     }
-}
 
-private fun sanitizeForeignHtmlChildren(container: Element, browserRequired: BooleanArray) {
-    val pending = ArrayDeque<Element>()
-    container.childNodes().toList().forEach { child ->
-        when (child) {
-            is Element -> pending.add(child)
-            is org.jsoup.nodes.TextNode -> Unit
-            else -> child.remove()
-        }
-    }
-    while (pending.isNotEmpty()) {
-        val element = pending.removeLast()
-        val tag = element.normalName()
-        if (tag == "svg") {
-            sanitizeSvgSubtree(element, browserRequired)
-            continue
-        }
-        if (tag == "style") {
-            sanitizeForeignHtmlAttributes(element)
-            val cleaned = sanitizeSvgCss(element.wholeText(), browserRequired)
-            if (cleaned.isBlank()) element.remove() else element.text(cleaned)
-            continue
-        }
-        if (tag == "a") {
-            val children = element.childNodes().toList()
-            element.unwrap()
-            children.forEach { child ->
-                when (child) {
-                    is Element -> pending.add(child)
-                    is org.jsoup.nodes.TextNode -> Unit
-                    else -> child.remove()
+    fun sanitizeCss(raw: String): String {
+        if (raw.length > MaxSvgBytes || raw.any { it == '<' || it == '\\' }) return ""
+        val css = stripSvgCssComments(raw)
+        val out = StringBuilder()
+        for ((selector, body) in svgCssBlocks(css)) {
+            when {
+                selector.equals("@font-face", true) -> {
+                    val declarations = sanitizeSvgFontFace(body)
+                    if (declarations.isNotBlank()) {
+                        out.append("@font-face {").append(declarations).append("} ")
+                        browserRequired = true
+                    }
+                }
+                selector.matches(SvgMediaQuery) &&
+                    !selector.contains("url(", ignoreCase = true) -> {
+                    val nested = sanitizeCss(body)
+                    if (nested.isNotBlank()) {
+                        out.append(selector).append(" {").append(nested).append("} ")
+                        browserRequired = true
+                    }
+                }
+                selector.matches(SvgKeyframesPattern) -> {
+                    val frames = StringBuilder()
+                    for ((step, declarations) in svgCssBlocks(body)) {
+                        if (!step.matches(SvgKeyframeStepPattern)) continue
+                        val cleaned = cleanStyle(declarations, svg = true, keyframe = true)
+                        if (cleaned.isNotEmpty())
+                            frames.append(step).append(" {").append(cleaned).append("} ")
+                    }
+                    if (frames.isNotEmpty()) {
+                        out.append(selector).append(" {").append(frames).append("} ")
+                        browserRequired = true
+                    }
+                }
+                isAllowedSvgSelector(selector) -> {
+                    val declarations = cleanStyle(body, svg = true)
+                    if (declarations.isNotBlank()) {
+                        out.append(selector).append(" {").append(declarations).append("} ")
+                        if (requiresBrowserForStyle(declarations)) browserRequired = true
+                    }
                 }
             }
-            continue
         }
-        if (tag !in SafeForeignHtmlTags) {
-            element.remove()
-            continue
-        }
-        sanitizeForeignHtmlAttributes(element)
-        if (requiresBrowserForStyle(element.attr("style"))) {
-            browserRequired[0] = true
-        }
-        element.childNodes().toList().forEach { child ->
-            when (child) {
-                is Element -> pending.add(child)
-                is org.jsoup.nodes.TextNode -> Unit
-                else -> child.remove()
-            }
-        }
+        return out.toString().trim()
     }
 }
 
@@ -324,63 +373,6 @@ private fun validateSvgTree(root: Element): Boolean {
     return true
 }
 
-private fun sanitizeSvgCss(raw: String, browserRequired: BooleanArray): String {
-    if (raw.length > MaxSvgBytes || raw.any { it == '<' || it == '\\' }) return ""
-    val css = stripSvgCssComments(raw)
-    val out = StringBuilder()
-    for ((selector, body) in svgCssBlocks(css)) {
-        when {
-            selector.equals("@font-face", true) -> {
-                val declarations = sanitizeSvgFontFace(body)
-                if (declarations.isNotBlank()) {
-                    out.append("@font-face {").append(declarations).append("} ")
-                    browserRequired[0] = true
-                }
-            }
-            selector.matches(SvgMediaQuery) && !selector.contains("url(", ignoreCase = true) -> {
-                val nested = sanitizeSvgCss(body, browserRequired)
-                if (nested.isNotBlank()) {
-                    out.append(selector).append(" {").append(nested).append("} ")
-                    browserRequired[0] = true
-                }
-            }
-            selector.matches(
-                Regex(
-                    "@(?:-webkit-)?keyframes\\s+[A-Za-z_][-A-Za-z0-9_]*",
-                    RegexOption.IGNORE_CASE,
-                ),
-            ) -> {
-                val frames = StringBuilder()
-                for ((step, declarations) in svgCssBlocks(body)) {
-                    if (
-                        !step.matches(
-                            Regex(
-                                "(?:from|to|(?:100|[0-9]{1,2})(?:\\.[0-9]+)?%)(?:\\s*,\\s*(?:from|to|(?:100|[0-9]{1,2})(?:\\.[0-9]+)?%))*",
-                            ),
-                        )
-                    )
-                        continue
-                    val cleaned = cleanStyle(declarations, svg = true, keyframe = true)
-                    if (cleaned.isNotEmpty())
-                        frames.append(step).append(" {").append(cleaned).append("} ")
-                }
-                if (frames.isNotEmpty()) {
-                    out.append(selector).append(" {").append(frames).append("} ")
-                    browserRequired[0] = true
-                }
-            }
-            isAllowedSvgSelector(selector) -> {
-                val declarations = cleanStyle(body, svg = true)
-                if (declarations.isNotBlank()) {
-                    out.append(selector).append(" {").append(declarations).append("} ")
-                    if (requiresBrowserForStyle(declarations)) browserRequired[0] = true
-                }
-            }
-        }
-    }
-    return out.toString().trim()
-}
-
 /**
  * Quotes and balanced braces delimit rules; unsupported statement at-rules cannot eat the next
  * rule.
@@ -436,19 +428,14 @@ private fun sanitizeSvgFontFace(css: String): String {
             val name = part.substring(0, split).trim().lowercase(Locale.ROOT)
             val value = part.substring(split + 1).trim()
             if (name == "src") {
-                val match =
-                    Regex(
-                            "url\\(\\s*(['\"]?)(data:(?:font/(?:ttf|otf|woff|woff2)|application/(?:font-woff|vnd.ms-fontobject));base64,([A-Za-z0-9+/]+={0,2}))\\1\\s*\\)(?:\\s+format\\(\\s*(['\"])(?:woff2?|truetype|opentype|embedded-opentype)\\4\\s*\\))?",
-                            RegexOption.IGNORE_CASE,
-                        )
-                        .matchEntire(value) ?: return@mapNotNull null
+                val match = SvgFontFaceSrcPattern.matchEntire(value) ?: return@mapNotNull null
                 val encoded = match.groupValues[3]
                 val decodedSize =
                     encoded.length.toLong() / 4 * 3 - encoded.takeLast(2).count { it == '=' }
                 if (encoded.length % 4 != 0 || decodedSize > MaxEmbeddedFontBytes)
                     return@mapNotNull null
             } else if (
-                name !in setOf("font-family", "font-style", "font-weight") ||
+                name !in SvgFontFaceProperties ||
                     value.length > 128 ||
                     cleanStyle("$name: $value", svg = true).isEmpty()
             )
@@ -515,11 +502,7 @@ internal fun stripSvgCssComments(css: String): String {
 
 private fun svgLength(value: String): Float? {
     val match =
-        Regex(
-                "([+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\\s*(px|pt|pc|in|cm|mm|q)?",
-                RegexOption.IGNORE_CASE,
-            )
-            .matchEntire(value.trim().removeSuffix("!important").trim()) ?: return null
+        SvgLengthPattern.matchEntire(value.trim().removeSuffix("!important").trim()) ?: return null
     val scale =
         when (match.groupValues[2].lowercase(Locale.ROOT)) {
             "pt" -> 96.0 / 72
@@ -536,11 +519,35 @@ private fun svgLength(value: String): Float? {
 }
 
 private fun parseSvgViewBox(value: String): SvgViewBox? {
-    val tokens = value.trim().split(Regex("[,\\s]+"))
+    val tokens = value.trim().split(SvgViewBoxSeparator)
     if (tokens.size != 4) return null
     val numbers = tokens.map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null }
     if (numbers[2] <= 0f || numbers[3] <= 0f) return null
     return SvgViewBox(numbers[0], numbers[1], numbers[2], numbers[3])
 }
 
-internal fun sanitizeSvgStylesheet(css: String): String = sanitizeSvgCss(css, booleanArrayOf(false))
+internal fun sanitizeSvgStylesheet(css: String): String = SvgSanitizeSession().sanitizeCss(css)
+
+private val SvgDoctypePattern =
+    Regex(
+        "<!DOCTYPE\\s+svg(?:\\s+(?:PUBLIC\\s+['\"][^'\"<>\\[\\]]*['\"]\\s+['\"][^'\"<>\\[\\]]*['\"]|SYSTEM\\s+['\"][^'\"<>\\[\\]]*['\"]))?(?:\\s*\\[\\s*])?\\s*>",
+        RegexOption.IGNORE_CASE,
+    )
+private val SvgKeyframesPattern =
+    Regex("@(?:-webkit-)?keyframes\\s+[A-Za-z_][-A-Za-z0-9_]*", RegexOption.IGNORE_CASE)
+private val SvgKeyframeStepPattern =
+    Regex(
+        "(?:from|to|(?:100|[0-9]{1,2})(?:\\.[0-9]+)?%)(?:\\s*,\\s*(?:from|to|(?:100|[0-9]{1,2})(?:\\.[0-9]+)?%))*",
+    )
+private val SvgFontFaceSrcPattern =
+    Regex(
+        "url\\(\\s*(['\"]?)(data:(?:font/(?:ttf|otf|woff|woff2)|application/(?:font-woff|vnd.ms-fontobject));base64,([A-Za-z0-9+/]+={0,2}))\\1\\s*\\)(?:\\s+format\\(\\s*(['\"])(?:woff2?|truetype|opentype|embedded-opentype)\\4\\s*\\))?",
+        RegexOption.IGNORE_CASE,
+    )
+private val SvgFontFaceProperties = setOf("font-family", "font-style", "font-weight")
+private val SvgLengthPattern =
+    Regex(
+        "([+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\\s*(px|pt|pc|in|cm|mm|q)?",
+        RegexOption.IGNORE_CASE,
+    )
+private val SvgViewBoxSeparator = Regex("[,\\s]+")

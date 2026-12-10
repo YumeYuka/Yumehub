@@ -16,14 +16,15 @@ fun classifySvgResponse(
     if (!successful) return SvgResponseKind.FAILURE
     val svgMime =
         contentType?.substringBefore(';')?.trim().equals("image/svg+xml", ignoreCase = true)
-    val root =
-        Regex("<\\s*svg(?:\\s|/?>)", RegexOption.IGNORE_CASE).containsMatchIn(prefix.take(8192))
+    val root = SvgRootPattern.containsMatchIn(prefix.take(8192))
     return when {
         !svgMime && !root -> SvgResponseKind.BITMAP
         bodyBytes > 1_000_000L -> SvgResponseKind.FAILURE
         else -> SvgResponseKind.SVG
     }
 }
+
+private val SvgRootPattern = Regex("<\\s*svg(?:\\s|/?>)", RegexOption.IGNORE_CASE)
 
 /** Resolves valid explicit dimensions and otherwise preserves the viewBox aspect ratio. */
 fun resolveSvgIntrinsicDimensions(document: SanitizedSvgDocument): Pair<Float, Float>? {

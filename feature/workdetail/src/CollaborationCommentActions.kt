@@ -72,10 +72,14 @@ internal fun WorkDescriptionContent(
             )
         }
     }
+    val createdAt =
+        remember(entry.createdAt, strings.Notifications) {
+            formatRelativeTime(entry.createdAt, strings.Notifications)
+        }
     CommentAuthorHeader(
         entry.user?.login,
         entry.user?.avatarUrl,
-        formatRelativeTime(entry.createdAt, strings.Notifications),
+        createdAt,
         menuItems = menuItems,
         menuEnabled = enabled,
     )
@@ -124,10 +128,7 @@ internal fun CommentDiscussionEntry(
     val open = rememberPageLinkHandler()
     val navigationEnabled = LocalAppPageHost.current?.navigationEnabled == true
     val enabled = navigationEnabled && (!state.submitting || state.sendingInBackground)
-    val referenceUrl =
-        remember(shownComment.url, shownComment.body, shownComment.user?.login, state.browserUrl) {
-            referenceInNewIssueUrl(shownComment, state.browserUrl)
-        }
+    val canReference = canReferenceInNewIssue(shownComment, state.browserUrl)
     val menuItems =
         commentActionItems(
             strings = strings,
@@ -137,11 +138,11 @@ internal fun CommentDiscussionEntry(
             canCopyLink = !shownComment.url.isNullOrBlank(),
             canCopyMarkdown = !shownComment.body.isNullOrBlank(),
             canQuote = state.canComment && !state.submitting,
-            canReference = referenceUrl != null,
+            canReference = canReference,
             onCopyLink = { shownComment.url?.let { copy(strings.CopyLink, it) } },
             onCopyMarkdown = { copy(strings.CopyMarkdown, shownComment.body.orEmpty()) },
             onQuoteReply = { viewModel.quoteComment(shownComment) },
-            onReference = { referenceUrl?.let(open) },
+            onReference = { referenceInNewIssueUrl(shownComment, state.browserUrl)?.let(open) },
             onEdit = { viewModel.editComment(shownComment) },
             onHide = { reason -> viewModel.hideComment(shownComment, reason) },
             onDelete = { viewModel.requestDeleteComment(shownComment) },
@@ -166,10 +167,15 @@ internal fun CommentDiscussionEntry(
             write?.edit?.phase == WritePhase.REJECTED ->
                 GlasmioListRow(title = common.MutationNotSubmitted)
         }
+        val notifications = LocalAppStrings.current.Notifications
+        val createdAt =
+            remember(shownComment.createdAt, notifications) {
+                formatRelativeTime(shownComment.createdAt, notifications)
+            }
         CommentAuthorHeader(
             shownComment.user?.login,
             shownComment.user?.avatarUrl,
-            formatRelativeTime(shownComment.createdAt, LocalAppStrings.current.Notifications),
+            createdAt,
             role =
                 if (shownComment.isMinimized) {
                     shownComment.minimizedReason?.let {
@@ -302,6 +308,15 @@ private fun CommentHideReason.label(strings: WorkDetailStrings): String =
 private fun String.label(strings: WorkDetailStrings): String =
     CommentHideReason.entries.firstOrNull { it.apiValue == this }?.label(strings) ?: this
 
+private fun canReferenceInNewIssue(
+    comment: CollaborationCommentDto,
+    browserUrl: String?,
+): Boolean =
+    browserUrl != null &&
+        ("/issues/" in browserUrl || "/pull/" in browserUrl) &&
+        !comment.url.isNullOrBlank() &&
+        !comment.user?.login.isNullOrBlank()
+
 private fun referenceInNewIssueUrl(
     comment: CollaborationCommentDto,
     browserUrl: String?,
@@ -333,12 +348,8 @@ internal fun CollaborationDeleteCommentDialog(
 ) {
     val strings = LocalAppStrings.current.WorkDetail
     val common = LocalAppStrings.current.Common
-    GlasmioAlertDialog(
-        visible = state.deleteComment != null,
-        onDismissRequest = viewModel::dismissDeleteComment,
-        title = strings.DeleteCommentTitle,
-        message = strings.DeleteCommentMessage,
-        buttons =
+    val buttons =
+        remember(strings, common, viewModel) {
             listOf(
                 GlasmioAlertButtonSpec(
                     common.Cancel,
@@ -350,6 +361,13 @@ internal fun CollaborationDeleteCommentDialog(
                     viewModel::confirmDeleteComment,
                     GlasmioAlertButtonRole.Destructive,
                 ),
-            ),
+            )
+        }
+    GlasmioAlertDialog(
+        visible = state.deleteComment != null,
+        onDismissRequest = viewModel::dismissDeleteComment,
+        title = strings.DeleteCommentTitle,
+        message = strings.DeleteCommentMessage,
+        buttons = buttons,
     )
 }

@@ -64,44 +64,52 @@ internal fun NativeHtmlSvg(
         )
     if (inline) {
         Box(modifier, propagateMinConstraints = true) { slot(request, Modifier.fillMaxSize()) }
+    } else if (intrinsic == null) {
+        Box(modifier, propagateMinConstraints = true) { slot(request, Modifier) }
     } else {
-        BoxWithConstraints(modifier, propagateMinConstraints = true) {
-            val dimensions = intrinsic
-            val imageModifier =
-                if (dimensions == null) Modifier
-                else {
-                    val cssWidth = dimensions.first
-                    val cssHeight = dimensions.second
-                    val density = LocalDensity.current
-                    val maxWidthLimit =
-                        element
-                            .nativeHtmlCssLength(
-                                "max-width",
-                                maxWidth,
-                                context.textStyle.fontSize,
-                                density,
-                            )
-                            ?.let { minOf(it, maxWidth) } ?: maxWidth
-                    val requestedWidth =
-                        element.nativeHtmlCssLength(
-                            "width",
+        val cssWidth = intrinsic.first
+        val cssHeight = intrinsic.second
+        val renderSvg:
+            @Composable
+            (androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp) -> Unit =
+            { minWidth, maxWidth ->
+                val density = LocalDensity.current
+                val maxWidthLimit =
+                    element
+                        .nativeHtmlCssLength(
+                            "max-width",
                             maxWidth,
                             context.textStyle.fontSize,
                             density,
                         )
-                            ?: element
-                                .nativeHtmlCssLength(
-                                    "height",
-                                    maxWidth,
-                                    context.textStyle.fontSize,
-                                    density,
-                                )
-                                ?.times(cssWidth / cssHeight)
-                            ?: cssWidth.dp
-                    val width = requestedWidth.coerceIn(minWidth, maxOf(minWidth, maxWidthLimit))
-                    Modifier.size(width, width * (cssHeight / cssWidth))
-                }
-            slot(request, imageModifier)
+                        ?.let { minOf(it, maxWidth) } ?: maxWidth
+                val requestedWidth =
+                    element.nativeHtmlCssLength(
+                        "width",
+                        maxWidth,
+                        context.textStyle.fontSize,
+                        density,
+                    )
+                        ?: element
+                            .nativeHtmlCssLength(
+                                "height",
+                                maxWidth,
+                                context.textStyle.fontSize,
+                                density,
+                            )
+                            ?.times(cssWidth / cssHeight)
+                        ?: cssWidth.dp
+                val width = requestedWidth.coerceIn(minWidth, maxOf(minWidth, maxWidthLimit))
+                slot(request, Modifier.size(width, width * (cssHeight / cssWidth)))
+            }
+        if (context.allowSubcompose) {
+            BoxWithConstraints(modifier, propagateMinConstraints = true) {
+                renderSvg(minWidth, maxWidth)
+            }
+        } else {
+            val fallbackWidth =
+                context.viewportWidthCssPx.takeIf { it.isFinite() && it > 0f }?.dp ?: 320.dp
+            Box(modifier, propagateMinConstraints = true) { renderSvg(0.dp, fallbackWidth) }
         }
     }
 }

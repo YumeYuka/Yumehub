@@ -12,6 +12,7 @@ import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
+import moe.yumeyuka.yumehub.data.api.dto.PullRequestStatusCheckDto
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.ListSection
@@ -101,27 +102,21 @@ internal fun WorkDiscussionSummary(
                 showTopSeparator = false,
                 onClick = if (enabled) ({ onStatus(WorkStatusPanel.Reviews) }) else null,
             )
-            val failedChecks =
-                entry.requiredStatusChecks.count { it.state in setOf("FAILURE", "ERROR") }
-            val checksPending =
-                entry.requiredStatusChecks.any {
-                    it.state in setOf("PENDING", "EXPECTED", "IN_PROGRESS")
-                }
+            val summary = summarizeStatusChecks(entry.requiredStatusChecks)
             val checksIcon =
                 when {
                     entry.allStatusChecksPassed -> Lucide.CircleCheck
-                    failedChecks > 0 -> Lucide.CircleSlash
+                    summary.hasFailed -> Lucide.CircleSlash
                     else -> Lucide.CircleDot
                 }
             val checksColor =
                 when {
                     entry.allStatusChecksPassed -> WorkColors.open
-                    failedChecks > 0 -> WorkColors.closed
-                    checksPending -> WorkColors.draft
+                    summary.hasFailed -> WorkColors.closed
+                    summary.hasPending -> WorkColors.draft
                     else -> GlasmioTheme.colors.secondaryContent
                 }
             val requiredCount = entry.requiredStatusCheckCount ?: 0
-            val passedCount = entry.requiredStatusChecks.count { it.state == "SUCCESS" }
             GlasmioListRow(
                 title = strings.Checks,
                 leading = {
@@ -132,12 +127,35 @@ internal fun WorkDiscussionSummary(
                         tint = checksColor,
                     )
                 },
-                detail = if (requiredCount > 0) "$passedCount/$requiredCount" else null,
+                detail = if (requiredCount > 0) "${summary.passed}/$requiredCount" else null,
                 systemName = null,
                 onClick = if (enabled) ({ onStatus(WorkStatusPanel.Checks) }) else null,
             )
         }
     }
+}
+
+internal data class StatusChecksSummary(
+    val passed: Int,
+    val hasFailed: Boolean,
+    val hasPending: Boolean,
+)
+
+internal fun summarizeStatusChecks(checks: List<PullRequestStatusCheckDto>): StatusChecksSummary {
+    var passed = 0
+    var hasFailed = false
+    var hasPending = false
+    for (check in checks) {
+        when (check.state) {
+            "SUCCESS" -> passed++
+            "FAILURE",
+            "ERROR" -> hasFailed = true
+            "PENDING",
+            "EXPECTED",
+            "IN_PROGRESS" -> hasPending = true
+        }
+    }
+    return StatusChecksSummary(passed, hasFailed, hasPending)
 }
 
 @Composable

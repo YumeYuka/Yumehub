@@ -207,15 +207,14 @@ private fun WorkHeaderChecks(entry: CollaborationItemDto, enabled: Boolean, onCl
     val total = entry.requiredStatusCheckCount?.takeIf { it > 0 } ?: return
     val strings = LocalAppStrings.current.WorkDetail
     val checks = entry.requiredStatusChecks
-    val passed = checks.count { it.state == "SUCCESS" }
+    val summary = summarizeStatusChecks(checks)
+    val passed = summary.passed
     val allPassed = passed == total && checks.size == total
     val color =
         when {
             allPassed -> WorkColors.open
-            checks.any { it.state == "FAILURE" || it.state == "ERROR" } -> WorkColors.closed
-            checks.any {
-                it.state == "PENDING" || it.state == "EXPECTED" || it.state == "IN_PROGRESS"
-            } -> WorkColors.draft
+            summary.hasFailed -> WorkColors.closed
+            summary.hasPending -> WorkColors.draft
             else -> WorkColors.muted
         }
     val label =

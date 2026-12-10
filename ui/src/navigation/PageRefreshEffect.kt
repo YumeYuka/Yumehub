@@ -42,7 +42,8 @@ fun PageRefreshEffect(
     val gate =
         remember(page, owner, changes) { page?.refreshGate(owner to changes) ?: PageRefreshGate() }
     val refresh by rememberUpdatedState(onRefresh)
-    val dependencies by rememberUpdatedState(domains.toSet())
+    val domainSet = remember(*domains) { domains.toSet() }
+    val dependencies by rememberUpdatedState(domainSet)
     val refreshEnabled by rememberUpdatedState(enabled)
     LaunchedEffect(owner, lifecycle, host, changes, pollWhileVisible, refreshOnExpiry) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -97,13 +98,13 @@ internal class PageRefreshGate {
         if (current == versions) {
             if (previous == null) {
                 checkedAt = now
-                versions = current.toMap()
+                versions = current
                 return refreshInitially
             }
             if (!refreshOnExpiry || millisUntilNextCheck(now) > 0L) return false
         }
         checkedAt = now
-        versions = current.toMap()
+        versions = current
         return previous != null || refreshInitially
     }
 }

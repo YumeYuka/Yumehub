@@ -91,16 +91,17 @@ private fun EditorSessionPage(session: EditorSession) {
                             else Modifier,
                         ),
                 ) {
-                    CompositionLocalProvider(
-                        LocalEditorContentInsets provides
+                    val childInsets =
+                        remember(contentInsets, hasHeaderContent, searchBottomPadding) {
                             PaddingValues(
                                 top =
                                     if (hasHeaderContent) 0.dp
                                     else contentInsets.calculateTopPadding(),
                                 bottom =
                                     contentInsets.calculateBottomPadding() + searchBottomPadding,
-                            ),
-                    ) {
+                            )
+                        }
+                    CompositionLocalProvider(LocalEditorContentInsets provides childInsets) {
                         session.headerContent?.invoke()
                         when (session.kind) {
                             EditorSessionKind.Markdown ->

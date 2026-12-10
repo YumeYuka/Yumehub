@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +88,6 @@ internal fun AppRoot(
 
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     PendingLinkEffect(navigationComponent, authState, loginOpen)
-    val twoFactorState by twoFactorViewModel.uiState.collectAsStateWithLifecycle()
     val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
     val accentArgb by settingsViewModel.accentColor.collectAsStateWithLifecycle()
     val liquidGlassEnabled by settingsViewModel.liquidGlassEnabled.collectAsStateWithLifecycle()
@@ -100,7 +98,7 @@ internal fun AppRoot(
     val hdrOutput = glassHdrEnabled && liquidGlassEnabled && !reduceTransparency
     LaunchedEffect(hdrOutput) { updateGlassHdrOutput(hdrOutput) }
     val isDark = themeMode.isDark()
-    SideEffect { updateSystemBarAppearance(isDark) }
+    LaunchedEffect(isDark) { updateSystemBarAppearance(isDark) }
 
     DisposableEffect(lifecycle, twoFactorViewModel) {
         val observer = LifecycleEventObserver { _, _ ->
@@ -189,18 +187,7 @@ internal fun AppRoot(
                                             )
                                         }
                                     }
-                                    TwoFactorOverlay(
-                                        state = twoFactorState,
-                                        consumeNotice = twoFactorViewModel::consumeNotice,
-                                        onDigitsChange = twoFactorViewModel::onDigitsChange,
-                                        onApprove = twoFactorViewModel::approve,
-                                        onReject = twoFactorViewModel::reject,
-                                        onDismiss = twoFactorViewModel::dismiss,
-                                        onAcknowledgeSubmissionUncertain =
-                                            twoFactorViewModel::acknowledgeSubmissionUncertain,
-                                        onAcknowledgeRegistrationUncertain =
-                                            twoFactorViewModel::acknowledgeRegistrationUncertain,
-                                    )
+                                    AppTwoFactorOverlay(twoFactorViewModel)
                                     if (fpsCounter) {
                                         FpsCounter(
                                             Modifier.align(Alignment.TopEnd)
@@ -255,7 +242,7 @@ internal fun LoginRoot(
     val settings: SettingsStore = koinInject()
     val themeMode by settings.themeMode.state.collectAsStateWithLifecycle()
     val isDark = themeMode.isDark()
-    SideEffect { updateSystemBarAppearance(isDark) }
+    LaunchedEffect(isDark) { updateSystemBarAppearance(isDark) }
     YumehubTheme(isDark = isDark) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
@@ -274,6 +261,21 @@ internal fun LoginRoot(
             },
         )
     }
+}
+
+@Composable
+private fun AppTwoFactorOverlay(viewModel: TwoFactorViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    TwoFactorOverlay(
+        state = state,
+        consumeNotice = viewModel::consumeNotice,
+        onDigitsChange = viewModel::onDigitsChange,
+        onApprove = viewModel::approve,
+        onReject = viewModel::reject,
+        onDismiss = viewModel::dismiss,
+        onAcknowledgeSubmissionUncertain = viewModel::acknowledgeSubmissionUncertain,
+        onAcknowledgeRegistrationUncertain = viewModel::acknowledgeRegistrationUncertain,
+    )
 }
 
 @Composable

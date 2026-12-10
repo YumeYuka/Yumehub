@@ -23,6 +23,7 @@ data class MarkdownContent(
     val compactBodyTypography: Boolean = false,
 )
 
+@Immutable
 data class MarkdownActions(
     val onOpenLink: (String) -> Unit,
     val onTaskChanged: ((position: Int, checked: Boolean) -> Unit)? = null,
@@ -79,3 +80,6 @@ interface MarkdownRenderer {
 }
 
 val LocalMarkdownRenderer = staticCompositionLocalOf<MarkdownRenderer?> { null }
+
+/** 为 true 时表示外层列表已挂载统一 SelectionContainer，正文块不再嵌套独立选择容器以支持跨块连续划选。 */
+val LocalMarkdownSelectionHosted = staticCompositionLocalOf { false }

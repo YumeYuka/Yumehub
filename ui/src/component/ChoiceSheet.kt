@@ -7,8 +7,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListBackground
@@ -74,7 +72,11 @@ fun ChoiceSheet(
                     )
                 }
             else ->
-                itemsIndexed(keys, key = { _, key -> key }) { index, _ ->
+                itemsIndexed(
+                    keys,
+                    key = { _, key -> key },
+                    contentType = { _, _ -> "choice_row" },
+                ) { index, _ ->
                     val branch = choices.getOrNull(index)
                     if (branch == null && pendingMore && !loading) {
                         LaunchedEffect(visible, query, choices.size) { if (visible) onLoadMore() }
@@ -83,12 +85,7 @@ fun ChoiceSheet(
                         framed = false,
                         modifier =
                             Modifier.glasmioGroupedListBackground(
-                                ContinuousRoundedRectangle(
-                                    topStart = if (index == 0) 26.dp else 0.dp,
-                                    topEnd = if (index == 0) 26.dp else 0.dp,
-                                    bottomStart = if (index == keys.lastIndex) 26.dp else 0.dp,
-                                    bottomEnd = if (index == keys.lastIndex) 26.dp else 0.dp,
-                                ),
+                                groupedRowShape(index, keys.lastIndex),
                             ),
                     ) {
                         LoadingContent(

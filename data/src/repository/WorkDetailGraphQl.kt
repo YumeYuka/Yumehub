@@ -258,6 +258,17 @@ internal class WorkDetailGraphQl(
             } else {
                 emptyList()
             }
+        val canWrite = repo.graphText("viewerPermission") in WorkDetailWritePermissions
+        val checksObj = if (isPull) node.graphObject("requiredStatusChecks") else null
+        val checksCount = checksObj?.requiredInt("totalCount")
+        val statusChecks =
+            checksObj?.graphNodes()?.map {
+                PullRequestStatusCheckDto(
+                    name = it.graphRequiredText("context"),
+                    state = it.graphRequiredText("state"),
+                    description = it.graphText("description"),
+                )
+            } ?: emptyList()
         return CollaborationItemDto(
             number = node.requiredInt("number"),
             title = node.graphRequiredText("title"),
@@ -306,12 +317,9 @@ internal class WorkDetailGraphQl(
             mergeable = if (isPull) node.graphRequiredText("mergeable") else null,
             viewerCanEdit = node.flag("viewerCanUpdate"),
             viewerCanClose = node.flag("viewerCanClose"),
-            viewerCanModerate =
-                repo.graphText("viewerPermission") in setOf("WRITE", "MAINTAIN", "ADMIN"),
-            viewerCanChangeBase =
-                isPull && repo.graphText("viewerPermission") in setOf("WRITE", "MAINTAIN", "ADMIN"),
-            viewerCanMerge =
-                isPull && repo.graphText("viewerPermission") in setOf("WRITE", "MAINTAIN", "ADMIN"),
+            viewerCanModerate = canWrite,
+            viewerCanChangeBase = isPull && canWrite,
+            viewerCanMerge = isPull && canWrite,
             mergeCommitAllowed = isPull && repo.flag("mergeCommitAllowed"),
             squashMergeAllowed = isPull && repo.flag("squashMergeAllowed"),
             rebaseMergeAllowed = isPull && repo.flag("rebaseMergeAllowed"),
@@ -324,25 +332,10 @@ internal class WorkDetailGraphQl(
                 if (isPull) (node["viewerLatestReview"] as? JsonObject)?.graphText("state")
                 else null,
             viewerReviewRequested = isPull && node["viewerLatestReviewRequest"] is JsonObject,
-            requiredStatusCheckCount =
-                if (isPull) node.graphObject("requiredStatusChecks").requiredInt("totalCount")
-                else null,
+            requiredStatusCheckCount = checksCount,
             allStatusChecksPassed =
-                isPull &&
-                    node.graphObject("requiredStatusChecks").requiredInt("totalCount") > 0 &&
-                    node.graphObject("requiredStatusChecks").graphNodes().all {
-                        it.graphRequiredText("state") == "SUCCESS"
-                    },
-            requiredStatusChecks =
-                if (isPull)
-                    node.graphObject("requiredStatusChecks").graphNodes().map {
-                        PullRequestStatusCheckDto(
-                            name = it.graphRequiredText("context"),
-                            state = it.graphRequiredText("state"),
-                            description = it.graphText("description"),
-                        )
-                    }
-                else emptyList(),
+                isPull && (checksCount ?: 0) > 0 && statusChecks.all { it.state == "SUCCESS" },
+            requiredStatusChecks = statusChecks,
         )
     }
 
@@ -603,9 +596,7 @@ internal class WorkDetailGraphQl(
     }
 
     suspend fun minimizeComment(id: String, classifier: String) {
-        require(
-            classifier in setOf("ABUSE", "DUPLICATE", "OFF_TOPIC", "OUTDATED", "RESOLVED", "SPAM"),
-        )
+        require(classifier in WorkCommentClassifiers)
         val data =
             session.execute(
                 """
@@ -733,7 +724,7 @@ private fun commitEntry(node: JsonObject): RepositoryActivityEntry {
     val author = node["author"] as? JsonObject
     return RepositoryActivityEntry(
         id = oid,
-        title = node.graphRequiredText("message").lineSequence().first(),
+        title = node.graphRequiredText("message").substringBefore('\n').removeSuffix("\r"),
         subtitle = oid.take(7),
         url = node.graphRequiredText("url"),
         login =
@@ -838,6 +829,10 @@ private const val CommentFields =
 private const val ReviewFields =
     "id databaseId state body bodyHTML(unfurlReferences: true) " +
         "submittedAt commit { url } author { login avatarUrl __typename }"
+private val WorkDetailWritePermissions = setOf("WRITE", "MAINTAIN", "ADMIN")
+private val WorkCommentClassifiers =
+    setOf("ABUSE", "DUPLICATE", "OFF_TOPIC", "OUTDATED", "RESOLVED", "SPAM")
+
 private const val PageInfo = "pageInfo { hasNextPage endCursor }"
 private const val CommitFields =
     "oid message url committedDate author { name avatarUrl user { login } }"

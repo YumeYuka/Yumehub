@@ -22,6 +22,7 @@ import moe.yumeyuka.markdown.compose.NativeHtmlDocument
 import moe.yumeyuka.markdown.compose.NativeHtmlViewport
 import moe.yumeyuka.markdown.core.isSafeHtmlMailto
 import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRepository
+import moe.yumeyuka.yumehub.ui.component.LocalMarkdownSelectionHosted
 import moe.yumeyuka.yumehub.ui.component.MarkdownActions
 import moe.yumeyuka.yumehub.ui.component.MarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
@@ -137,6 +138,7 @@ internal fun NativeMarkdownBoundContent(
             isInteractive = binding.allowsInteraction,
             mediaActive = binding.allowsInteraction() && resumed,
             resourceRevision = document.revision,
+            cacheNamespace = document.cacheNamespace,
         )
     if (viewport) {
         NativeHtmlViewport(
@@ -158,6 +160,7 @@ internal fun NativeMarkdownBoundContent(
             slots = slots,
             scrollToAnchor = binding.scrollToAnchor,
             documentRevision = document.revision,
+            hostedSelection = LocalMarkdownSelectionHosted.current,
         )
     }
     return binding

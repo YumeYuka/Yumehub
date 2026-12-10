@@ -17,8 +17,7 @@ import moe.yumeyuka.yumehub.data.repository.WorkflowOption
 import moe.yumeyuka.yumehub.data.repository.WorkflowRepository
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.component.EmptyScene
-import moe.yumeyuka.yumehub.ui.component.EmptyState
+import moe.yumeyuka.yumehub.ui.component.ReadFailureRow
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.component.placeholders.ListRowPlaceholder
@@ -133,22 +132,15 @@ internal fun WorkflowDispatchSheet(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
-                        failed ->
-                            EmptyState(
-                                scene = EmptyScene.Inbox,
-                                title = strings.Activity.LoadFailed,
-                                modifier = Modifier.fillMaxWidth(),
-                                action = {
-                                    GlasmioButton(onClick = { retry++ }) {
-                                        Text(strings.Common.Retry, style = GlasmioTheme.textStyles.body)
-                                    }
-                                },
-                            )
+                        failed -> ReadFailureRow(strings.Activity.LoadFailed) { retry++ }
                         unavailable ->
-                            EmptyState(
-                                scene = EmptyScene.Inbox,
-                                title = strings.Activity.ManualUnavailable,
-                            )
+                            GlasmioGroupedList {
+                                GlasmioListRow(
+                                    title = strings.Activity.ManualUnavailable,
+                                    showDisclosure = false,
+                                    showTopSeparator = false,
+                                )
+                            }
                     }
                     fields.orEmpty().forEach { field ->
                         ListSection(field.key) {

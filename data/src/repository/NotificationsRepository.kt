@@ -347,55 +347,49 @@ class NotificationsRepository(
         synchronized(resources) {
             runtime.reap()
             val normalizedAccount = account.lowercase(Locale.ROOT)
-            val affected =
-                resources
-                    .filterKeys { it.account == normalizedAccount }
-                    .values
-                    .mapNotNull { it.get() }
-            val repositories =
-                affected
-                    .flatMap { resource ->
-                        resource.cached
-                            ?.notifications
-                            .orEmpty()
-                            .filter { it.id == threadId }
-                            .mapNotNull { it.repository?.fullName }
-                            .filter(::validRepository)
+            val affectedRepositories = HashSet<String>()
+            for ((key, reference) in resources) {
+                if (key.account != normalizedAccount) continue
+                val notifications = reference.get()?.cached?.notifications ?: continue
+                for (notification in notifications) {
+                    if (notification.id == threadId) {
+                        val fullName = notification.repository?.fullName
+                        if (fullName != null && validRepository(fullName)) {
+                            affectedRepositories.add(fullName.lowercase(Locale.ROOT))
+                        }
                     }
-                    .distinctRepositories()
-            val affectedRepositories = repositories.map { it.lowercase(Locale.ROOT) }.toSet()
-            resources
-                .filterKeys {
-                    it.account == normalizedAccount &&
-                        (it.query.repository == null || it.query.repository in affectedRepositories)
                 }
-                .forEach { (key, reference) ->
-                    val resource = reference.get() ?: return@forEach
-                    resource.cached?.let { snapshot ->
-                        val records =
-                            snapshot.notifications.mapNotNull { notification ->
-                                if (notification.id != threadId) notification
-                                else
-                                    when (action) {
-                                        NotificationThreadAction.MarkDone ->
-                                            notification.takeIf { key.query.done }
-                                        NotificationThreadAction.MarkUndone ->
-                                            notification.takeIf {
-                                                !key.query.done &&
-                                                    (key.query.includeRead || it.unread)
-                                            }
-                                        NotificationThreadAction.MarkRead ->
-                                            notification
-                                                .takeIf { key.query.includeRead }
-                                                ?.copy(unread = false)
-                                        NotificationThreadAction.MarkUnread ->
-                                            notification.copy(unread = true)
-                                    }
-                            }
-                        resource.update(snapshot.copy(notifications = records, pagingPaused = true))
-                    }
-                    runtime.cancelRefresh(key.query)
+            }
+            for ((key, reference) in resources) {
+                if (key.account != normalizedAccount) continue
+                if (key.query.repository != null && key.query.repository !in affectedRepositories) {
+                    continue
                 }
+                val resource = reference.get() ?: continue
+                resource.cached?.let { snapshot ->
+                    val records =
+                        snapshot.notifications.mapNotNull { notification ->
+                            if (notification.id != threadId) notification
+                            else
+                                when (action) {
+                                    NotificationThreadAction.MarkDone ->
+                                        notification.takeIf { key.query.done }
+                                    NotificationThreadAction.MarkUndone ->
+                                        notification.takeIf {
+                                            !key.query.done && (key.query.includeRead || it.unread)
+                                        }
+                                    NotificationThreadAction.MarkRead ->
+                                        notification
+                                            .takeIf { key.query.includeRead }
+                                            ?.copy(unread = false)
+                                    NotificationThreadAction.MarkUnread ->
+                                        notification.copy(unread = true)
+                                }
+                        }
+                    resource.update(snapshot.copy(notifications = records, pagingPaused = true))
+                }
+                runtime.cancelRefresh(key.query)
+            }
         }
     }
 

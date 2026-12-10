@@ -28,6 +28,7 @@ import moe.yumeyuka.yumehub.data.api.dto.GraphQlResponse
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
+import okio.utf8Size
 
 /** 当前目录最新提交；字段与官方 APK 的 FileHistory 查询保持一致。 */
 @Serializable
@@ -237,7 +238,7 @@ class WorkspacesRepository(
                 }
         // 深层路径不应生成一个无上限的 GraphQL 请求。
         val batches = probes.chunked(24).ifEmpty { listOf(emptyList()) }
-        for (batch in batches) {
+        batches.forEachIndexed { batchIndex, batch ->
             val response =
                 execute(
                     account,
@@ -277,7 +278,7 @@ class WorkspacesRepository(
                     return WorkspaceLinkTarget(GithubGitObject(ref, path, location.anchor), url)
                 }
             }
-            if (batch == batches.last()) {
+            if (batchIndex == batches.lastIndex) {
                 return resolveGithubGitObject(location, emptyList())?.let {
                     WorkspaceLinkTarget(it, url)
                 }
@@ -413,7 +414,7 @@ class WorkspacesRepository(
         val completeText =
             withContext(Dispatchers.Default) {
                 text?.takeIf {
-                    it.length <= size && '\u0000' !in it && it.encodeToByteArray().size == size
+                    it.length <= size && '\u0000' !in it && it.utf8Size() == size.toLong()
                 }
             }
         return RepositoryTextContent(text = completeText, htmlUrl = htmlUrl, sha = oid, path = path)
@@ -445,7 +446,7 @@ class WorkspacesRepository(
             execute(
                 account,
                 GraphQlRequest(
-                    query = workspaceCommitQuery(withPath),
+                    query = if (withPath) CommitWithPathQuery else CommitWithoutPathQuery,
                     variables =
                         buildJsonObject {
                             put("owner", JsonPrimitive(owner))
@@ -809,42 +810,44 @@ class WorkspacesRepository(
             }
             """
                 .trimIndent()
-    }
+        private val CommitWithPathQuery = buildWorkspaceCommitQuery(withPath = true)
+        private val CommitWithoutPathQuery = buildWorkspaceCommitQuery(withPath = false)
 
-    private fun workspaceCommitQuery(withPath: Boolean): String {
-        val selection =
-            if (withPath) CommitHistorySelection
-            else
-                CommitHistorySelection.replace(
-                    "history(first: 1, path: \$path)",
-                    "history(first: 1)",
-                )
-        return buildString {
-            appendLine("query WorkspaceCommit(")
-            appendLine("  ${'$'}owner: String!")
-            appendLine("  ${'$'}name: String!")
-            appendLine("  ${'$'}ref: String!")
-            if (withPath) appendLine("  ${'$'}path: String!")
-            appendLine(") {")
-            appendLine("  repository(owner: ${'$'}owner, name: ${'$'}name) {")
-            appendLine("    object(expression: ${'$'}ref) {")
-            appendLine("      __typename")
-            appendLine("      ... on Commit {")
-            appendLine(selection.prependIndent("        "))
-            append("      }")
-            appendLine()
-            appendLine("      ... on Tag {")
-            appendLine("        target {")
-            appendLine("          __typename")
-            appendLine("          ... on Commit {")
-            appendLine(selection.prependIndent("            "))
-            appendLine("          }")
-            appendLine("        }")
-            append("      }")
-            appendLine()
-            appendLine("    }")
-            appendLine("  }")
-            append("}")
+        private fun buildWorkspaceCommitQuery(withPath: Boolean): String {
+            val selection =
+                if (withPath) CommitHistorySelection
+                else
+                    CommitHistorySelection.replace(
+                        "history(first: 1, path: \$path)",
+                        "history(first: 1)",
+                    )
+            return buildString {
+                appendLine("query WorkspaceCommit(")
+                appendLine("  ${'$'}owner: String!")
+                appendLine("  ${'$'}name: String!")
+                appendLine("  ${'$'}ref: String!")
+                if (withPath) appendLine("  ${'$'}path: String!")
+                appendLine(") {")
+                appendLine("  repository(owner: ${'$'}owner, name: ${'$'}name) {")
+                appendLine("    object(expression: ${'$'}ref) {")
+                appendLine("      __typename")
+                appendLine("      ... on Commit {")
+                appendLine(selection.prependIndent("        "))
+                append("      }")
+                appendLine()
+                appendLine("      ... on Tag {")
+                appendLine("        target {")
+                appendLine("          __typename")
+                appendLine("          ... on Commit {")
+                appendLine(selection.prependIndent("            "))
+                appendLine("          }")
+                appendLine("        }")
+                append("      }")
+                appendLine()
+                appendLine("    }")
+                appendLine("  }")
+                append("}")
+            }
         }
     }
 
@@ -940,26 +943,34 @@ internal suspend fun prepareWorkspaceFileCommit(
     }
 }
 
+private val WorkspaceEntryComparator =
+    Comparator<WorkspaceEntry> { a, b ->
+        when {
+            a.directory != b.directory -> if (a.directory) -1 else 1
+            else -> a.name.compareTo(b.name, ignoreCase = true)
+        }
+    }
+
 internal fun parseWorkspaceDirectory(entries: JsonArray, path: String): List<WorkspaceEntry> {
-    val names = mutableSetOf<String>()
-    val rows = ArrayList<Pair<String, WorkspaceEntry>>(entries.size)
+    val names = HashSet<String>(entries.size)
+    val rows = ArrayList<WorkspaceEntry>(entries.size)
     for (element in entries) {
         val entry = element as? JsonObject ?: continue
         val name = entry.string("name") ?: continue
         if (!names.add(name)) continue
         val type = entry.string("type")
         val submodule = entry.nested("submodule")
-        val row =
+        rows.add(
             WorkspaceEntry(
                 name = name,
                 path = if (path.isEmpty()) name else "$path/$name",
                 directory = type == "tree",
                 submodule = type == "commit" || submodule != null,
-            )
-        rows.add(name.lowercase(java.util.Locale.ROOT) to row)
+            ),
+        )
     }
-    rows.sortWith(compareBy({ !it.second.directory }, { it.first }))
-    return rows.map { it.second }
+    rows.sortWith(WorkspaceEntryComparator)
+    return rows
 }
 
 private fun JsonObject.nested(key: String): JsonObject? = this[key] as? JsonObject

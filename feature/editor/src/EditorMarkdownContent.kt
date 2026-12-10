@@ -105,12 +105,29 @@ internal fun EditorMarkdownContent(
             keyboard?.show()
         }
     }
-    val applyFormatting: (MarkdownEditAction) -> Unit = { action ->
-        if (enabled && !preview) {
-            state.apply(action)
-            session.changeSource(state.value.text)
+    val applyFormatting: (MarkdownEditAction) -> Unit =
+        remember(enabled, preview, state, session) {
+            { action ->
+                if (enabled && !preview) {
+                    state.apply(action)
+                    session.changeSource(state.value.text)
+                }
+            }
         }
-    }
+    val onOpenPreviewLink: (String) -> Boolean =
+        remember(host, session) {
+            { url -> !host.navigationEnabled || session.openMarkdownLink(url, host.onOpenEditor) }
+        }
+    val baseBodyStyle = GlasmioTheme.textStyles.body
+    val editorTextStyle =
+        remember(baseBodyStyle, colors.content) {
+            baseBodyStyle.copy(
+                color = colors.content,
+                fontFamily = EditorFontFamily,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+            )
+        }
 
     val dockBackdrop = rememberLayerBackdrop()
     val imeInsets = WindowInsets.ime
@@ -119,6 +136,16 @@ internal fun EditorMarkdownContent(
     // 外层统一消费键盘和导航栏 inset；间距不随可见性切换，避免收起末段跳变。
     val dockBottomPadding = 12.dp
     val dockClearance = dockHeight + dockBottomPadding + 16.dp
+    val topInsetPadding = contentInsets.calculateTopPadding()
+    val sharedContentPadding =
+        remember(topInsetPadding, dockClearance) {
+            PaddingValues(
+                start = editorContentHorizontalPadding,
+                end = editorContentHorizontalPadding,
+                top = topInsetPadding + 16.dp,
+                bottom = dockClearance,
+            )
+        }
     Box(modifier) {
         // 顶栏与底栏仅采样原生编辑器和背景；预览正文是两个采样层之外的兄弟节点。
         EditorFileReadContent(
@@ -150,24 +177,12 @@ internal fun EditorMarkdownContent(
                         .then(selectionMenu),
                 enabled = !session.submitting,
                 readOnly = !session.editable || session.closeRequested || preview,
-                textStyle =
-                    GlasmioTheme.textStyles.body.copy(
-                        color = GlasmioTheme.colors.content,
-                        fontFamily = EditorFontFamily,
-                        fontSize = 16.sp,
-                        lineHeight = 24.sp,
-                    ),
+                textStyle = editorTextStyle,
                 singleLine = false,
                 maxLines = Int.MAX_VALUE,
-                topViewportInset = contentInsets.calculateTopPadding(),
+                topViewportInset = topInsetPadding,
                 bottomViewportInset = dockClearance,
-                contentPadding =
-                    PaddingValues(
-                        start = editorContentHorizontalPadding,
-                        end = editorContentHorizontalPadding,
-                        top = contentInsets.calculateTopPadding() + 16.dp,
-                        bottom = dockClearance,
-                    ),
+                contentPadding = sharedContentPadding,
             )
         }
         if (fileReady) {
@@ -203,16 +218,8 @@ internal fun EditorMarkdownContent(
                     pageUrl = pageUrl,
                     repositoryRootUrl = session.repositoryRootUrl,
                     scrollToAnchor = session.scrollToAnchor,
-                    onOpenLink = { url ->
-                        !host.navigationEnabled || session.openMarkdownLink(url, host.onOpenEditor)
-                    },
-                    contentPadding =
-                        PaddingValues(
-                            start = editorContentHorizontalPadding,
-                            end = editorContentHorizontalPadding,
-                            top = contentInsets.calculateTopPadding() + 16.dp,
-                            bottom = dockClearance,
-                        ),
+                    onOpenLink = onOpenPreviewLink,
+                    contentPadding = sharedContentPadding,
                 )
             }
             if (preview && empty) {

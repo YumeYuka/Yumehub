@@ -205,6 +205,7 @@ internal class GithubGraphQlPagingSource<T : Any>(
 ) : PagingSource<Int, T>() {
     private val mutex = Mutex()
     private val cursors = mutableMapOf<Int, String?>(1 to null)
+    private val cursorPages = mutableMapOf<String, Int>()
     private val seen = mutableMapOf<String, Int>()
     private val request by lazy(LazyThreadSafetyMode.NONE, loader)
 
@@ -226,13 +227,7 @@ internal class GithubGraphQlPagingSource<T : Any>(
             currentCoroutineContext().ensureActive()
             ensureCurrent()
             val next = result.nextCursor
-            if (
-                next != null &&
-                    (page == 1000 ||
-                        cursors.any { (index, value) ->
-                            index != page + 1 && value == next
-                        })
-            )
+            if (next != null && (page == 1000 || cursorPages[next]?.let { it != page + 1 } == true))
                 throw GithubPageException()
             if (page + 1 in cursors && cursors[page + 1] != next) throw GithubPageException()
             val local = mutableSetOf<String>()
@@ -241,7 +236,10 @@ internal class GithubGraphQlPagingSource<T : Any>(
                     val id = identity(it).takeIf(String::isNotBlank) ?: throw GithubPageException()
                     if (local.add(id) && seen.getOrPut(id) { page } == page) mapItem(it) else null
                 }
-            if (next != null) cursors[page + 1] = next
+            if (next != null) {
+                cursors[page + 1] = next
+                cursorPages[next] = page + 1
+            }
             if (cached == null && page == 1) firstPageCache?.save?.invoke(firstPage(result))
             if (cached != null && firstPageCache != null && !cached.isFresh()) {
                 // The restored first page is usable now; validation owns a separate cursor chain.

@@ -70,10 +70,15 @@ private fun RepositoryRefField(
     var choosing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val choices =
-        (refs as? RepositoryLoad.Ready)
-            ?.value
-            ?.filter { it.contains(query.trim(), ignoreCase = true) }
-            .orEmpty()
+        remember(refs, query, choosing) {
+            if (!choosing) emptyList()
+            else {
+                val trimmed = query.trim()
+                val all = (refs as? RepositoryLoad.Ready)?.value.orEmpty()
+                if (trimmed.isEmpty()) all
+                else all.filter { it.contains(trimmed, ignoreCase = true) }
+            }
+        }
     val refreshError = (refs as? RepositoryLoad.Ready)?.refreshError
     GlasmioListRow(
         title = label,
