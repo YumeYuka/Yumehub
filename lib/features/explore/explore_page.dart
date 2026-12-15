@@ -20,22 +20,9 @@ class ExplorePage extends ConsumerStatefulWidget {
 
 class _ExplorePageState extends ConsumerState<ExplorePage>
     with AutomaticKeepAliveClientMixin {
-  String _since = 'daily';
-  String? _language;
-  List<RepoItem> _repos = const [];
+  List<FeedEventItem> _events = const [];
   bool _loading = true;
   String? _error;
-
-  static const _languages = [
-    null,
-    'Dart',
-    'Kotlin',
-    'Swift',
-    'TypeScript',
-    'Python',
-    'Rust',
-    'Go',
-  ];
 
   @override
   bool get wantKeepAlive => true;
@@ -47,17 +34,18 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
   }
 
   Future<void> _load() async {
+    final login = ref.read(authProvider).activeLogin;
+    if (login == null) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final list = await ref
-          .read(githubClientProvider)
-          .getTrendingRepos(since: _since, language: _language);
+      final events =
+          await ref.read(githubClientProvider).getReceivedEvents(login);
       if (mounted) {
         setState(() {
-          _repos = list;
+          _events = events;
           _loading = false;
         });
       }
@@ -82,92 +70,293 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
         centerTitle: false,
         title: Text(
           s.tabExplore,
-          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(CupertinoIcons.search),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SearchPage()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(CupertinoIcons.line_horizontal_3_decrease),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const TrendingPage()),
+            ),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.only(top: 10, bottom: 110),
+          children: [
+            YumehubGroupedSection(
+              header: s.discover,
+              children: [
+                YumehubListRow(
+                  leading: const YumehubIconBadge(
+                    icon: CupertinoIcons.flame_fill,
+                    color: Color(0xFFBF5AF2),
+                  ),
+                  title: s.trending,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const TrendingPage()),
+                  ),
+                ),
+                YumehubListRow(
+                  leading: const YumehubIconBadge(
+                    icon: CupertinoIcons.square_grid_2x2_fill,
+                    color: Color(0xFFFF375F),
+                  ),
+                  title: s.isZh ? '精选' : 'Featured',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const TrendingPage(featured: true),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 40),
+                child: LoadingView(),
+              )
+            else if (_error != null)
+              ErrorRetryView(
+                message: _error!,
+                retryLabel: s.retry,
+                onRetry: _load,
+              )
+            else if (_events.isEmpty)
+              EmptyStateView(
+                message: s.isZh ? '暂无动态' : 'No activity yet',
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    for (final ev in _events)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: YumehubColors.elevatedBackground(isDark),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () {
+                            final parts = ev.repoName.split('/');
+                            if (parts.length == 2) {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => RepositoryPage(
+                                    owner: parts[0],
+                                    repo: parts[1],
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                UserAvatar(
+                                  url: ev.actorAvatar,
+                                  name: ev.actorLogin,
+                                  size: 36,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text.rich(
+                                        TextSpan(
+                                          children: [
+                                            TextSpan(
+                                              text: ev.actorLogin,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            TextSpan(
+                                              text: ' ${ev.actionText} ',
+                                              style: TextStyle(
+                                                color:
+                                                    YumehubColors.secondaryText(
+                                                  isDark,
+                                                ),
+                                              ),
+                                            ),
+                                            TextSpan(
+                                              text: ev.repoName,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        style: const TextStyle(fontSize: 14),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        formatRelativeTime(
+                                          ev.createdAt,
+                                          isZh: s.isZh,
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: YumehubColors.secondaryText(
+                                            isDark,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TrendingPage extends ConsumerStatefulWidget {
+  const TrendingPage({super.key, this.featured = false});
+
+  final bool featured;
+
+  @override
+  ConsumerState<TrendingPage> createState() => _TrendingPageState();
+}
+
+class _TrendingPageState extends ConsumerState<TrendingPage> {
+  String _since = 'daily';
+  String? _language;
+  List<RepoItem> _repos = const [];
+  bool _loading = true;
+  String? _error;
+
+  static const _languages = [
+    null,
+    'Dart',
+    'Kotlin',
+    'Swift',
+    'TypeScript',
+    'Python',
+    'Rust',
+    'Go',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final client = ref.read(githubClientProvider);
+      final list = widget.featured
+          ? await client.searchRepositories('stars:>50000', sort: 'stars')
+          : await client.getTrendingRepos(since: _since, language: _language);
+      if (mounted) {
+        setState(() {
+          _repos = list;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(appPreferencesProvider).strings;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.featured ? (s.isZh ? '精选' : 'Featured') : s.trending,
         ),
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SearchPage()),
-              ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                decoration: BoxDecoration(
-                  color: YumehubColors.elevatedBackground(isDark),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.search,
-                      size: 18,
-                      color: YumehubColors.secondaryText(isDark),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      s.searchHint,
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: YumehubColors.secondaryText(isDark),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                ChoiceChip(
-                  label: Text(s.today),
-                  selected: _since == 'daily',
-                  onSelected: (_) {
-                    setState(() => _since = 'daily');
-                    _load();
-                  },
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  label: Text(s.thisWeek),
-                  selected: _since == 'weekly',
-                  onSelected: (_) {
-                    setState(() => _since = 'weekly');
-                    _load();
-                  },
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  label: Text(s.thisMonth),
-                  selected: _since == 'monthly',
-                  onSelected: (_) {
-                    setState(() => _since = 'monthly');
-                    _load();
-                  },
-                ),
-                const SizedBox(width: 12),
-                for (final lang in _languages) ...[
-                  FilterChip(
-                    label: Text(lang ?? s.all),
-                    selected: _language == lang,
+          if (!widget.featured) ...[
+            SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  ChoiceChip(
+                    label: Text(s.today),
+                    selected: _since == 'daily',
                     onSelected: (_) {
-                      setState(() => _language = lang);
+                      setState(() => _since = 'daily');
                       _load();
                     },
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(s.thisWeek),
+                    selected: _since == 'weekly',
+                    onSelected: (_) {
+                      setState(() => _since = 'weekly');
+                      _load();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(s.thisMonth),
+                    selected: _since == 'monthly',
+                    onSelected: (_) {
+                      setState(() => _since = 'monthly');
+                      _load();
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  for (final lang in _languages) ...[
+                    FilterChip(
+                      label: Text(lang ?? s.all),
+                      selected: _language == lang,
+                      onSelected: (_) {
+                        setState(() => _language = lang);
+                        _load();
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
+            const SizedBox(height: 8),
+          ],
           Expanded(
             child: _loading
                 ? const LoadingView()
@@ -182,13 +371,11 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
                         : RefreshIndicator(
                             onRefresh: _load,
                             child: ListView(
-                              padding: const EdgeInsets.only(bottom: 110),
+                              padding: const EdgeInsets.symmetric(vertical: 8),
                               children: [
                                 YumehubGroupedSection(
-                                  header: s.trending,
                                   children: [
-                                    for (final r in _repos)
-                                      RepoListRow(repo: r),
+                                    for (final r in _repos) RepoListRow(repo: r),
                                   ],
                                 ),
                               ],
@@ -269,16 +456,22 @@ class RepoListRow extends StatelessWidget {
                         ),
                         const SizedBox(width: 12),
                       ],
-                      Icon(CupertinoIcons.star_fill,
-                          size: 12, color: const Color(0xFFFF9500)),
+                      const Icon(
+                        CupertinoIcons.star_fill,
+                        size: 12,
+                        color: Color(0xFFFF9500),
+                      ),
                       const SizedBox(width: 3),
                       Text(
                         formatCompactCount(repo.stars),
                         style: TextStyle(fontSize: 12, color: secondary),
                       ),
                       const SizedBox(width: 12),
-                      Icon(CupertinoIcons.arrow_branch,
-                          size: 12, color: secondary),
+                      Icon(
+                        CupertinoIcons.arrow_branch,
+                        size: 12,
+                        color: secondary,
+                      ),
                       const SizedBox(width: 3),
                       Text(
                         formatCompactCount(repo.forks),

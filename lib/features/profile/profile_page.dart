@@ -146,11 +146,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget build(BuildContext context) {
     final s = ref.watch(appPreferencesProvider).strings;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final secondary = YumehubColors.secondaryText(isDark);
     final u = _user;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(u?.login ?? s.profile),
+        title: Text(_isSelf ? s.profile : (u?.login ?? s.profile)),
         actions: [
           if (_isSelf && u != null)
             IconButton(
@@ -179,124 +180,109 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView(
-                        padding: const EdgeInsets.only(top: 8, bottom: 40),
+                        padding: const EdgeInsets.only(top: 12, bottom: 40),
                         children: [
+                          // Centered ProfileHeader matching Moe ProfileHeader.kt
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Container(
-                              padding: const EdgeInsets.all(18),
-                              decoration: BoxDecoration(
-                                color: YumehubColors.elevatedBackground(isDark),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      UserAvatar(
-                                        url: u.avatarUrl,
-                                        name: u.login,
-                                        size: 64,
-                                      ),
-                                      const SizedBox(width: 14),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              (u.name ?? '').isNotEmpty
-                                                  ? u.name!
-                                                  : u.login,
-                                              style: const TextStyle(
-                                                fontSize: 20,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                            Text(
-                                              '@${u.login}',
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                color:
-                                                    YumehubColors.secondaryText(
-                                                  isDark,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
+                            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+                            child: Column(
+                              children: [
+                                UserAvatar(
+                                  url: u.avatarUrl,
+                                  name: u.login,
+                                  size: 100,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  (u.name ?? '').isNotEmpty
+                                      ? u.name!
+                                      : u.login,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '@${u.login}',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: secondary,
+                                  ),
+                                ),
+                                if (u.bio != null && u.bio!.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    u.bio!,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      color: secondary,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    GestureDetector(
+                                      onTap: () => Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => UserListPage(
+                                            login: u.login,
+                                            following: false,
+                                          ),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                  if (u.bio != null && u.bio!.isNotEmpty) ...[
-                                    const SizedBox(height: 12),
+                                      child: Text(
+                                        '${formatCompactCount(u.followers)} ${s.followers}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: secondary,
+                                        ),
+                                      ),
+                                    ),
                                     Text(
-                                      u.bio!,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        height: 1.4,
+                                      '  ·  ',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: secondary,
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      onTap: () => Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => UserListPage(
+                                            login: u.login,
+                                            following: true,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '${formatCompactCount(u.following)} ${s.following}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: secondary,
+                                        ),
                                       ),
                                     ),
                                   ],
-                                  const SizedBox(height: 14),
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceAround,
-                                    children: [
-                                      _MetricTile(
-                                        value: formatCompactCount(u.publicRepos),
-                                        label: s.repositories,
-                                        onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => RepositoriesPage(
-                                              login: u.login,
-                                              starredOnly: false,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      _MetricTile(
-                                        value: formatCompactCount(u.followers),
-                                        label: s.followers,
-                                        onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => UserListPage(
-                                              login: u.login,
-                                              following: false,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      _MetricTile(
-                                        value: formatCompactCount(u.following),
-                                        label: s.following,
-                                        onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => UserListPage(
-                                              login: u.login,
-                                              following: true,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                           if (_calendar != null) ...[
-                            const SizedBox(height: 16),
                             _buildContributionCard(_calendar!, s, isDark),
+                            const SizedBox(height: 14),
                           ],
-                          const SizedBox(height: 16),
                           YumehubGroupedSection(
                             children: [
                               YumehubListRow(
                                 leading: const YumehubIconBadge(
                                   icon: CupertinoIcons.book_fill,
-                                  color: Color(0xFF5856D6),
+                                  color: Color(0xFF393F46),
                                 ),
                                 title: s.repositories,
                                 trailingText: '${u.publicRepos}',
@@ -312,7 +298,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                               YumehubListRow(
                                 leading: const YumehubIconBadge(
                                   icon: CupertinoIcons.star_fill,
-                                  color: Color(0xFFFF9500),
+                                  color: Color(0xFFE9C44F),
                                 ),
                                 title: s.starred,
                                 onTap: () => Navigator.of(context).push(
@@ -352,20 +338,20 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             Row(
               children: [
                 Text(
-                  s.contributions,
-                  style: TextStyle(
-                    fontSize: 13,
+                  s.isZh
+                      ? '${cal.totalContributions} 次贡献'
+                      : '${cal.totalContributions} contributions',
+                  style: const TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: YumehubColors.secondaryText(isDark),
                   ),
                 ),
                 const Spacer(),
                 Text(
-                  '${cal.totalContributions}',
+                  s.isZh ? '近一年' : 'Last year',
                   style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: green,
+                    fontSize: 12.5,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
               ],
@@ -405,46 +391,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                       ),
                     ),
                 ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MetricTile extends StatelessWidget {
-  const _MetricTile({
-    required this.value,
-    required this.label,
-    required this.onTap,
-  });
-
-  final String value;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Column(
-          children: [
-            Text(
-              value,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                color: YumehubColors.secondaryText(isDark),
               ),
             ),
           ],

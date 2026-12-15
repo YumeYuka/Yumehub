@@ -1,7 +1,9 @@
+import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:yumehub/core/state/app_state.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
 import 'package:yumehub/data/api/github_client.dart';
@@ -16,16 +18,8 @@ class LoginPage extends ConsumerStatefulWidget {
 }
 
 class _LoginPageState extends ConsumerState<LoginPage> {
-  final _tokenController = TextEditingController();
   bool _loading = false;
-  bool _showTokenField = false;
   String? _error;
-
-  @override
-  void dispose() {
-    _tokenController.dispose();
-    super.dispose();
-  }
 
   Future<void> _signInOAuth() async {
     setState(() {
@@ -62,160 +56,363 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     }
   }
 
-  Future<void> _signInToken() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      await ref.read(authProvider.notifier).signInWithToken(_tokenController.text);
-      if (mounted && widget.isAddingAccount) {
-        Navigator.of(context).pop();
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  void _showTokenSheet() {
+    final s = ref.read(appPreferencesProvider).strings;
+    final ctrl = TextEditingController();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          8,
+          20,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              s.signInWithToken,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              decoration: InputDecoration(
+                hintText: s.tokenHint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _loading = true;
+                    _error = null;
+                  });
+                  try {
+                    await ref
+                        .read(authProvider.notifier)
+                        .signInWithToken(ctrl.text);
+                    if (mounted && widget.isAddingAccount) {
+                      Navigator.of(context).pop();
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      setState(
+                        () => _error = e.toString().replaceFirst('Exception: ', ''),
+                      );
+                    }
+                  } finally {
+                    if (mounted) setState(() => _loading = false);
+                  }
+                },
+                child: Text(s.confirm),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appPreferencesProvider).strings;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = Theme.of(context).colorScheme.primary;
+    final secondary = YumehubColors.secondaryText(isDark);
+    final contentColor = isDark ? Colors.white : Colors.black;
 
     return Scaffold(
       appBar: widget.isAddingAccount
           ? AppBar(title: Text(s.addAccount))
           : null,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 84,
-                    height: 84,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [accent, accent.withValues(alpha: 0.7)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Icon(
-                      CupertinoIcons.chevron_left_slash_chevron_right,
-                      size: 42,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    s.loginTitle,
-                    style: const TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    s.loginSubtitle,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: YumehubColors.secondaryText(isDark),
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  if (_error != null) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: YumehubColors.errorColor(isDark)
-                            .withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        _error!,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxHeight = constraints.maxHeight;
+            final titleInset = maxHeight < 420 ? 24.0 : maxHeight * 0.44;
+
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (titleInset > 24)
+                        SizedBox(
+                          width: double.infinity,
+                          height: titleInset,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: LoginDotField(belowTitle: false),
+                          ),
+                        )
+                      else
+                        SizedBox(height: titleInset),
+                      Text(
+                        widget.isAddingAccount
+                            ? s.addAccount
+                            : (s.isZh ? '欢迎使用 Yumehub' : 'Welcome to Yumehub'),
                         style: TextStyle(
-                          fontSize: 13,
-                          color: YumehubColors.errorColor(isDark),
+                          fontSize: 22,
+                          height: 1.28,
+                          fontWeight: FontWeight.w400,
+                          color: contentColor,
                         ),
                       ),
-                    ),
-                  ],
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: FilledButton.icon(
-                      onPressed: _loading ? null : _signInOAuth,
-                      icon: _loading
-                          ? const CupertinoActivityIndicator()
-                          : const Icon(CupertinoIcons.lock_shield_fill),
-                      label: Text(
-                        s.signInWithGithub,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (!_showTokenField)
-                    TextButton(
-                      onPressed: _loading
-                          ? null
-                          : () => setState(() => _showTokenField = true),
-                      child: Text(s.signInWithToken),
-                    )
-                  else ...[
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: YumehubColors.elevatedBackground(isDark),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        children: [
-                          TextField(
-                            controller: _tokenController,
-                            obscureText: true,
-                            decoration: InputDecoration(
-                              hintText: s.tokenHint,
-                              border: InputBorder.none,
-                              isDense: true,
-                            ),
+                      GestureDetector(
+                        onLongPress: _showTokenSheet,
+                        child: Text(
+                          s.isZh ? '使用 GitHub 账号登录' : 'Sign in with GitHub',
+                          style: TextStyle(
+                            fontSize: 22,
+                            height: 1.28,
+                            fontWeight: FontWeight.w400,
+                            color: secondary,
                           ),
-                          const SizedBox(height: 12),
-                          SizedBox(
+                        ),
+                      ),
+                      if (titleInset > 24)
+                        const Expanded(
+                          child: SizedBox(
                             width: double.infinity,
-                            child: FilledButton.tonal(
-                              onPressed: _loading ? null : _signInToken,
-                              child: Text(s.confirm),
+                            child: LoginDotField(belowTitle: true),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            _error!,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: YumehubColors.errorColor(isDark),
                             ),
                           ),
-                        ],
+                        ),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: FilledButton(
+                          onPressed: _loading ? null : _signInOAuth,
+                          style: FilledButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26),
+                            ),
+                          ),
+                          child: _loading
+                              ? const CupertinoActivityIndicator()
+                              : Text(
+                                  s.isZh ? '继续' : 'Continue',
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                        ),
                       ),
-                    ),
-                  ],
-                ],
+                      const SizedBox(height: 14),
+                      Center(
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          children: [
+                            GestureDetector(
+                              onTap: () => launchUrl(
+                                Uri.parse(
+                                  'https://docs.github.com/site-policy/github-terms/github-terms-of-service',
+                                ),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                              child: Text(
+                                s.isZh ? '服务条款' : 'Terms of Service',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: contentColor,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '  ·  ',
+                              style: TextStyle(fontSize: 13, color: secondary),
+                            ),
+                            GestureDetector(
+                              onTap: () => launchUrl(
+                                Uri.parse(
+                                  'https://docs.github.com/site-policy/privacy-policies/github-privacy-statement',
+                                ),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                              child: Text(
+                                s.isZh ? '隐私声明' : 'Privacy Statement',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: contentColor,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
   }
+}
+
+class LoginDotField extends StatefulWidget {
+  const LoginDotField({super.key, this.belowTitle = false});
+
+  final bool belowTitle;
+
+  @override
+  State<LoginDotField> createState() => _LoginDotFieldState();
+}
+
+class _LoginDotFieldState extends State<LoginDotField>
+    with SingleTickerProviderStateMixin {
+  static const _steps = 24;
+  static const _stepMillis = 850;
+  late final AnimationController _controller;
+  late final int _seed;
+
+  @override
+  void initState() {
+    super.initState();
+    _seed = math.Random().nextInt(1 << 30);
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: _steps * _stepMillis),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : Colors.black;
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final tick = (_controller.value * _steps).floor() % _steps;
+          return CustomPaint(
+            painter: _DotFieldPainter(
+              ink: ink,
+              tick: tick,
+              seed: _seed,
+              belowTitle: widget.belowTitle,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Led {
+  const _Led(this.center, this.start, this.duration, this.intensity);
+  final Offset center;
+  final int start;
+  final int duration;
+  final double intensity;
+}
+
+class _DotFieldPainter extends CustomPainter {
+  const _DotFieldPainter({
+    required this.ink,
+    required this.tick,
+    required this.seed,
+    required this.belowTitle,
+  });
+
+  final Color ink;
+  final int tick;
+  final int seed;
+  final bool belowTitle;
+  static const _steps = 24;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const pitch = 20.0;
+    const radius = pitch * 0.20;
+    final columns = (size.width / pitch).floor();
+    final rows = (size.height / pitch).floor();
+    if (columns <= 0 || rows <= 0) return;
+    final left = (size.width - (columns - 1) * pitch) / 2.0;
+    final top = (size.height - (rows - 1) * pitch) / 2.0;
+    final random = math.Random(seed);
+    final leds = <_Led>[];
+
+    void cluster(double x, double y, double peak, List<String> mask) {
+      final col = ((columns - mask.first.length) * x).round();
+      final row = ((rows - mask.length) * y).round();
+      for (var dy = 0; dy < mask.length; dy++) {
+        final line = mask[dy];
+        for (var dx = 0; dx < line.length; dx++) {
+          if (line[dx] != '#') continue;
+          leds.add(
+            _Led(
+              Offset(left + (col + dx) * pitch, top + (row + dy) * pitch),
+              random.nextInt(_steps),
+              13 + random.nextInt(7),
+              peak * (0.78 + random.nextDouble() * 0.22),
+            ),
+          );
+        }
+      }
+    }
+
+    if (belowTitle) {
+      if (rows >= 4) {
+        cluster(0.32, 0.10, 0.055, ['##.', '.##']);
+        cluster(0.77, 0.56, 0.045, ['.#', '#.']);
+      }
+    } else {
+      cluster(0.95, 0.02, 0.038, ['.#.#', '#..#', '.##.']);
+      cluster(0.58, 0.28, 0.040, ['.###', '###.', '#...']);
+      cluster(0.83, 0.55, 0.045, ['#', '#']);
+      cluster(0.04, 0.98, 0.065, ['####.', '##.#.', '#...#']);
+    }
+
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (final led in leds) {
+      if ((tick - led.start + _steps) % _steps < led.duration) {
+        paint.color = ink.withValues(alpha: led.intensity);
+        canvas.drawCircle(led.center, radius, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotFieldPainter oldDelegate) =>
+      oldDelegate.tick != tick ||
+      oldDelegate.ink != ink ||
+      oldDelegate.belowTitle != belowTitle;
 }

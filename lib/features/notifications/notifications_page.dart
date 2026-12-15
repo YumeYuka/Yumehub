@@ -107,14 +107,13 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
     super.build(context);
     final s = ref.watch(appPreferencesProvider).strings;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final filters = [s.unread, s.participating, s.all];
 
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
         title: Text(
           s.tabNotifications,
-          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
         ),
         actions: [
           IconButton(
@@ -127,21 +126,32 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Row(
-              children: [
-                for (var i = 0; i < filters.length; i++) ...[
-                  ChoiceChip(
-                    label: Text(filters[i]),
-                    selected: _filterIndex == i,
-                    onSelected: (_) {
-                      setState(() => _filterIndex = i);
-                      _load();
-                    },
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+            child: SizedBox(
+              width: double.infinity,
+              child: CupertinoSlidingSegmentedControl<int>(
+                groupValue: _filterIndex,
+                children: {
+                  0: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(s.unread),
                   ),
-                  if (i < filters.length - 1) const SizedBox(width: 8),
-                ],
-              ],
+                  1: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(s.participating),
+                  ),
+                  2: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(s.all),
+                  ),
+                },
+                onValueChanged: (v) {
+                  if (v != null) {
+                    setState(() => _filterIndex = v);
+                    _load();
+                  }
+                },
+              ),
             ),
           ),
           Expanded(
@@ -178,8 +188,12 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
                                                       : CupertinoIcons
                                                           .smallcircle_circle,
                                               color: item.type == 'PullRequest'
-                                                  ? YumehubColors.mergedPurple(isDark)
-                                                  : YumehubColors.openGreen(isDark),
+                                                  ? YumehubColors.mergedPurple(
+                                                      isDark,
+                                                    )
+                                                  : YumehubColors.openGreen(
+                                                      isDark,
+                                                    ),
                                             ),
                                             if (item.unread)
                                               Positioned(

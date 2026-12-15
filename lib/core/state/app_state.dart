@@ -147,8 +147,36 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final _secure = const FlutterSecureStorage();
   static const _kAccountsKey = 'yumehub_accounts';
   static const _kActiveLoginKey = 'yumehub_active_login';
+  static const _kSeedToken = String.fromEnvironment('SEED_TOKEN');
+  static const _kSeedLogin = String.fromEnvironment('SEED_LOGIN');
+  static const _kSeedAvatar = String.fromEnvironment('SEED_AVATAR');
 
   String _tokenKey(String login) => 'yumehub_token_$login';
+
+  Future<void> _writeToken(String login, String token) async {
+    try {
+      await _secure.write(key: _tokenKey(login), value: token);
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('${_tokenKey(login)}_fb', token);
+  }
+
+  Future<String?> _readToken(String login) async {
+    try {
+      final v = await _secure.read(key: _tokenKey(login));
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('${_tokenKey(login)}_fb');
+  }
+
+  Future<void> _deleteToken(String login) async {
+    try {
+      await _secure.delete(key: _tokenKey(login));
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('${_tokenKey(login)}_fb');
+  }
 
   Future<void> _restore() async {
     final prefs = await SharedPreferences.getInstance();
@@ -162,12 +190,37 @@ class AuthNotifier extends StateNotifier<AuthState> {
           .map(GitHubAccount.fromJson)
           .toList();
     }
+    if (accounts.isEmpty && _kSeedToken.isNotEmpty) {
+      if (_kSeedLogin.isNotEmpty) {
+        _client.setToken(_kSeedToken);
+        await _writeToken(_kSeedLogin, _kSeedToken);
+        final seeded = GitHubAccount(
+          login: _kSeedLogin,
+          avatarUrl: _kSeedAvatar,
+        );
+        await _persist([seeded], _kSeedLogin);
+        state = state.copyWith(
+          initialized: true,
+          accounts: [seeded],
+          activeLogin: _kSeedLogin,
+          session: state.session + 1,
+        );
+        signInWithToken(_kSeedToken).catchError((_) {});
+        return;
+      }
+      try {
+        await signInWithToken(_kSeedToken);
+        return;
+      } catch (e) {
+        debugPrint('SEED_LOGIN_ERR: $e');
+      }
+    }
     String? activeLogin = active;
     if (activeLogin == null && accounts.isNotEmpty) {
       activeLogin = accounts.first.login;
     }
     if (activeLogin != null) {
-      final token = await _secure.read(key: _tokenKey(activeLogin));
+      final token = await _readToken(activeLogin);
       if (token != null && token.isNotEmpty) {
         _client.setToken(token);
       } else {
@@ -193,7 +246,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       name: user.name,
       bio: user.bio,
     );
-    await _secure.write(key: _tokenKey(user.login), value: trimmed);
+    await _writeToken(user.login, trimmed);
     final updated = [
       account,
       ...state.accounts.where((a) => a.login != user.login),
@@ -208,7 +261,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> switchAccount(String login) async {
-    final token = await _secure.read(key: _tokenKey(login));
+    final token = await _readToken(login);
     if (token == null || token.isEmpty) return;
     _client.setToken(token);
     await _persist(state.accounts, login);
@@ -221,7 +274,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> signOutActive() async {
     final login = state.activeLogin;
     if (login == null) return;
-    await _secure.delete(key: _tokenKey(login));
+    await _deleteToken(login);
     final remaining = state.accounts.where((a) => a.login != login).toList();
     final next = remaining.isNotEmpty ? remaining.first.login : null;
     if (next != null) {
