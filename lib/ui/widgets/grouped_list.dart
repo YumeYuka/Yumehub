@@ -6,13 +6,15 @@ class YumehubGroupedSection extends StatelessWidget {
   const YumehubGroupedSection({
     super.key,
     this.header,
+    this.dividerIndent = 52,
     this.trailing,
     this.footer,
     required this.children,
-    this.margin = const EdgeInsets.symmetric(horizontal: 16),
+    this.margin = const EdgeInsets.symmetric(horizontal: 12),
   });
 
   final String? header;
+  final double dividerIndent;
   final Widget? trailing;
   final String? footer;
   final List<Widget> children;
@@ -31,7 +33,7 @@ class YumehubGroupedSection extends StatelessWidget {
         children: [
           if (header != null || trailing != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
               child: Row(
                 children: [
                   if (header != null)
@@ -39,8 +41,9 @@ class YumehubGroupedSection extends StatelessWidget {
                       child: Text(
                         header!,
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                          height: 20 / 15,
+                          fontWeight: FontWeight.w400,
                           color: secondary,
                         ),
                       ),
@@ -51,16 +54,17 @@ class YumehubGroupedSection extends StatelessWidget {
             ),
           Material(
             color: cardColor,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(26),
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
                 for (var i = 0; i < children.length; i++) ...[
                   if (i > 0)
                     Divider(
-                      height: 0.5,
-                      thickness: 0.5,
-                      indent: 52,
+                      height: 0,
+                      thickness: 1,
+                      indent: dividerIndent,
+                      endIndent: 16,
                       color: YumehubColors.separator(isDark),
                     ),
                   children[i],
@@ -111,63 +115,89 @@ class YumehubListRow extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final secondary = YumehubColors.secondaryText(isDark);
 
+    final hasSubtitle = subtitle?.isNotEmpty ?? false;
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            if (leading != null) ...[
-              leading!,
-              const SizedBox(width: 12),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 2,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: hasSubtitle ? 68 : 52),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: hasSubtitle ? 12 : 0,
+          ),
+          child: Row(
+            children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 8)],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 17,
+                        height: 22 / 17,
+                        letterSpacing: -.43,
+                        fontWeight: FontWeight.w400,
+                        color: titleColor,
+                      ),
+                    ),
+                    if (hasSubtitle) ...[
+                      Text(
+                        subtitle!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 20 / 15,
+                          letterSpacing: -.23,
+                          color: secondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailingText != null && trailingText!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * .42,
+                  ),
+                  child: Text(
+                    trailingText!,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: titleColor,
+                      fontSize: 17,
+                      height: 22 / 17,
+                      letterSpacing: -.43,
+                      color: secondary,
                     ),
                   ),
-                  if (subtitle != null && subtitle!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: secondary),
+                ),
+              ],
+              if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+              if (showChevron && onTap != null) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 10,
+                  height: 22,
+                  child: OverflowBox(
+                    maxWidth: 21,
+                    child: Icon(
+                      CupertinoIcons.chevron_forward,
+                      size: 20,
+                      color: YumehubColors.tertiaryText(isDark),
                     ),
-                  ],
-                ],
-              ),
-            ),
-            if (trailingText != null && trailingText!.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Text(
-                trailingText!,
-                style: TextStyle(fontSize: 14, color: secondary),
-              ),
+                  ),
+                ),
+              ],
             ],
-            if (trailing != null) ...[
-              const SizedBox(width: 8),
-              trailing!,
-            ],
-            if (showChevron && onTap != null) ...[
-              const SizedBox(width: 6),
-              Icon(
-                CupertinoIcons.chevron_forward,
-                size: 15,
-                color: YumehubColors.tertiaryText(isDark),
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -179,7 +209,7 @@ class YumehubIconBadge extends StatelessWidget {
     super.key,
     required this.icon,
     required this.color,
-    this.size = 30,
+    this.size = 28,
   });
 
   final IconData icon;
@@ -196,7 +226,7 @@ class YumehubIconBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * 0.26),
       ),
       alignment: Alignment.center,
-      child: Icon(icon, color: Colors.white, size: size * 0.56),
+      child: Icon(icon, color: Colors.white, size: size * 0.58),
     );
   }
 }

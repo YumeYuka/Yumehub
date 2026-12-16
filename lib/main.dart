@@ -1,5 +1,12 @@
-import 'dart:ui';
-import 'package:flutter/cupertino.dart';
+import 'package:yumehub/ui/widgets/moe_navigation.dart';
+import 'package:yumehub/ui/widgets/moe_route.dart';
+import 'dart:io';
+import 'package:yumehub/ui/widgets/frame_meter.dart';
+import 'package:yumehub/core/files/device.dart';
+import 'package:yumehub/core/network/system_proxy.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yumehub/core/state/app_state.dart';
@@ -12,7 +19,9 @@ import 'package:yumehub/features/profile/profile_page.dart';
 import 'package:yumehub/ui/widgets/avatar_view.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SystemProxy.install();
   runApp(const ProviderScope(child: YumehubApp()));
 }
 
@@ -24,6 +33,18 @@ class YumehubApp extends ConsumerWidget {
     final prefs = ref.watch(appPreferencesProvider);
     final auth = ref.watch(authProvider);
 
+    if (Platform.isAndroid) {
+      ref.listen(
+        appPreferencesProvider.select(
+          (p) => p.hdr && p.liquidGlass && !p.reduceTransparency,
+        ),
+        (_, enabled) {
+          DeviceFiles.channel
+              .invokeMethod<void>('hdr', enabled)
+              .catchError((Object _) {});
+        },
+      );
+    }
     final themeMode = switch (prefs.themeMode) {
       AppThemeMode.system => ThemeMode.system,
       AppThemeMode.light => ThemeMode.light,
@@ -32,18 +53,38 @@ class YumehubApp extends ConsumerWidget {
 
     return MaterialApp(
       title: 'Yumehub',
+      key: ValueKey(auth.session),
+      locale: Locale(prefs.strings.isZh ? 'zh' : 'en'),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      builder: (context, child) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [?child, if (prefs.fpsCounter) const FrameMeter()],
+        ),
+      ),
       debugShowCheckedModeBanner: false,
+      themeAnimationDuration: const Duration(milliseconds: 420),
+      themeAnimationCurve: Curves.fastOutSlowIn,
       themeMode: themeMode,
-      theme: buildYumehubTheme(isDark: false, accent: prefs.accentColor),
-      darkTheme: buildYumehubTheme(isDark: true, accent: prefs.accentColor),
+      theme: buildYumehubTheme(
+        isDark: false,
+        accent: prefs.accentColor,
+        predictiveBack: prefs.predictiveBack,
+        backProgress: prefs.backProgress,
+      ),
+      darkTheme: buildYumehubTheme(
+        isDark: true,
+        accent: prefs.accentColor,
+        predictiveBack: prefs.predictiveBack,
+        backProgress: prefs.backProgress,
+      ),
       home: !auth.initialized
           ? const Scaffold(body: LoadingView())
           : !auth.isLoggedIn
-              ? const LoginPage()
-              : KeyedSubtree(
-                  key: ValueKey(auth.session),
-                  child: const MainShell(),
-                ),
+          ? const LoginPage()
+          : KeyedSubtree(key: ValueKey(auth.session), child: const MainShell()),
     );
   }
 }
@@ -57,6 +98,9 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   int _tabIndex = 0;
+  final _compact = ValueNotifier(false);
+  final _notifications = GlobalKey<NotificationsPageState>();
+  int? _destination;
   late final PageController _pageController;
 
   @override
@@ -67,205 +111,116 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   void dispose() {
+    _compact.dispose();
     _pageController.dispose();
     super.dispose();
   }
 
   void _selectTab(int idx) {
+    if (_tabIndex == 1 && idx != 1) _notifications.currentState?.closeSearch();
+    _compact.value = false;
+    final distance = (idx - _tabIndex).abs().clamp(2, 3);
     setState(() => _tabIndex = idx);
-    _pageController.animateToPage(
-      idx,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _destination = null;
+      _pageController.jumpToPage(idx);
+      return;
+    }
+    _destination = idx;
+    _pageController
+        .animateToPage(
+          idx,
+          duration: Duration(milliseconds: 100 * distance + 100),
+          curve: Curves.easeInOut,
+        )
+        .whenComplete(() {
+          if (!mounted || _destination != idx) return;
+          _destination = null;
+          final page = _pageController.page?.round();
+          if (page != null && page != _tabIndex) {
+            setState(() => _tabIndex = page);
+          }
+        });
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
+    final prefs = ref.watch(appPreferencesProvider);
+    ref.listen(appPreferencesProvider.select((p) => p.keepBar), (_, _) {
+      _compact.value = false;
+    });
+    final s = prefs.strings;
     final auth = ref.watch(authProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = Theme.of(context).colorScheme.primary;
-    final bottomInset = MediaQuery.of(context).padding.bottom;
-
+    final pages = [
+      const HomePage(),
+      NotificationsPage(key: _notifications),
+      const ExplorePage(),
+    ];
+    final tabs = [
+      (LucideIcons.house, s.tabHome),
+      (LucideIcons.inbox, s.tabNotifications),
+      (LucideIcons.telescope, s.tabExplore),
+    ];
     return PopScope(
       canPop: _tabIndex == 0,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _tabIndex != 0) {
-          _selectTab(0);
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) return;
+        if (_tabIndex == 1 &&
+            _notifications.currentState?.closeSearch() == true) {
+          return;
         }
+        _selectTab(0);
       },
       child: Scaffold(
         body: Stack(
           children: [
             PageView(
               controller: _pageController,
-              onPageChanged: (i) => setState(() => _tabIndex = i),
-              children: const [
-                HomePage(),
-                NotificationsPage(),
-                ExplorePage(),
+              onPageChanged: (i) {
+                if (_destination != null) return;
+                if (_tabIndex == 1 && i != 1) {
+                  _notifications.currentState?.closeSearch();
+                }
+                _compact.value = false;
+                setState(() => _tabIndex = i);
+              },
+              children: [
+                for (var i = 0; i < pages.length; i++)
+                  MoeNavigationScrollObserver(
+                    controller: i == _tabIndex && !prefs.keepBar
+                        ? _compact
+                        : null,
+                    child: pages[i],
+                  ),
               ],
             ),
             Positioned(
-              left: 16,
-              right: 16,
-              bottom: bottomInset + 12,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(28),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                        child: Container(
-                          height: 58,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          decoration: BoxDecoration(
-                            color: (isDark
-                                    ? const Color(0xFF1C1C1E)
-                                    : Colors.white)
-                                .withValues(alpha: 0.84),
-                            borderRadius: BorderRadius.circular(28),
-                            border: Border.all(
-                              color: YumehubColors.separator(isDark),
-                              width: 0.6,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(
-                                  alpha: isDark ? 0.35 : 0.08,
-                                ),
-                                blurRadius: 18,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              _BottomTabItem(
-                                icon: CupertinoIcons.house_fill,
-                                label: s.tabHome,
-                                selected: _tabIndex == 0,
-                                accent: accent,
-                                onTap: () => _selectTab(0),
-                              ),
-                              _BottomTabItem(
-                                icon: CupertinoIcons.bell_fill,
-                                label: s.tabNotifications,
-                                selected: _tabIndex == 1,
-                                accent: accent,
-                                onTap: () => _selectTab(1),
-                              ),
-                              _BottomTabItem(
-                                icon: CupertinoIcons.compass_fill,
-                                label: s.tabExplore,
-                                selected: _tabIndex == 2,
-                                accent: accent,
-                                onTap: () => _selectTab(2),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+              left: 20,
+              right: 20,
+              bottom: MediaQuery.paddingOf(context).bottom + 8,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _compact,
+                builder: (context, compact, avatar) => MoeNavigation(
+                  tabs: tabs,
+                  selected: _tabIndex,
+                  onSelected: _selectTab,
+                  compact: compact && !prefs.keepBar,
+                  onExpand: () => _compact.value = false,
+                  avatar: avatar!,
+                  profileLabel: s.profile,
+                  onProfile: () => Navigator.push(
+                    context,
+                    MoePageRoute(builder: (_) => const ProfilePage()),
                   ),
-                  const SizedBox(width: 10),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const ProfilePage(),
-                      ),
-                    ),
-                    child: Container(
-                      width: 58,
-                      height: 58,
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        color: (isDark
-                                ? const Color(0xFF1C1C1E)
-                                : Colors.white)
-                            .withValues(alpha: 0.88),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: YumehubColors.separator(isDark),
-                          width: 0.6,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: isDark ? 0.35 : 0.08,
-                            ),
-                            blurRadius: 18,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: UserAvatar(
-                        url: auth.activeAccount?.avatarUrl,
-                        name: auth.activeAccount?.login,
-                        size: 48,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
+                child: UserAvatar(
+                  url: auth.activeAccount?.avatarUrl,
+                  name: auth.activeLogin,
+                  size: 30,
+                ),
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BottomTabItem extends StatelessWidget {
-  const _BottomTabItem({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.accent,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final Color accent;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = selected ? accent : YumehubColors.secondaryText(isDark);
-
-    return Expanded(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          height: 46,
-          decoration: BoxDecoration(
-            color: selected ? accent.withValues(alpha: 0.14) : Colors.transparent,
-            borderRadius: BorderRadius.circular(23),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 20, color: color),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

@@ -21,12 +21,29 @@ dependencies:
   html: ^0.15.5
   intl: ^0.20.2
   cached_network_image: ^3.4.1
+  flutter_cache_manager: ^3.6.0
+  xml: ^7.0.1
+  path_parsing: ^1.1.0
   path_provider: ^2.1.5
+  lucide_icons_flutter: ^4.0.5
+  flutter_svg: ^2.6.0
+  flutter_math_fork: ^0.7.4
+  share_plus: ^12.0.2
+  crypto: ^3.0.8
+  flutter_localizations:
+    sdk: flutter
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  integration_test:
+    sdk: flutter
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/moe_glass.frag
+  assets:
+    - assets/status_emoji_aliases.json
+    - assets/status_emojis.json

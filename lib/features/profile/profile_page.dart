@@ -1,494 +1,549 @@
+import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:yumehub/core/state/app_state.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
-import 'package:yumehub/core/utils/time_format.dart';
+import 'package:yumehub/data/api/profile.dart';
 import 'package:yumehub/data/models/github_models.dart';
+import 'package:yumehub/features/auth/login_page.dart';
+import 'package:yumehub/features/home/collections_page.dart';
 import 'package:yumehub/features/repositories/repositories_page.dart';
 import 'package:yumehub/features/settings/settings_page.dart';
 import 'package:yumehub/ui/widgets/avatar_view.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
+import 'package:yumehub/ui/widgets/markdown_view.dart';
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
+import 'contributions.dart';
+import 'edit_profile.dart';
+import 'status_sheet.dart';
+import 'profile_detail_row.dart';
+import 'package:yumehub/ui/widgets/moe_menu.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({super.key, this.login});
-
   final String? login;
-
   @override
   ConsumerState<ProfilePage> createState() => _ProfilePageState();
 }
 
 class _ProfilePageState extends ConsumerState<ProfilePage> {
-  UserProfile? _user;
-  ContributionCalendar? _calendar;
-  bool _loading = true;
-  String? _error;
-
-  bool get _isSelf {
-    final active = ref.read(authProvider).activeLogin;
-    return widget.login == null || widget.login == active;
-  }
-
+  UserProfile? user;
+  ProfileDetails info = const ProfileDetails();
+  bool loading = true, failed = false, changing = false;
+  bool? following;
+  String? readme;
+  bool readmeFailed = false, reading = false;
+  int generation = 0;
+  late final login = widget.login ?? ref.read(authProvider).activeLogin!;
+  late final self =
+      login.toLowerCase() == ref.read(authProvider).activeLogin?.toLowerCase();
   @override
   void initState() {
     super.initState();
-    _load();
+    load();
   }
 
-  Future<void> _load() async {
-    final targetLogin = widget.login ?? ref.read(authProvider).activeLogin;
-    if (targetLogin == null) return;
+  Future<void> load() async {
+    final id = ++generation;
+    final api = ref.read(githubClientProvider);
     setState(() {
-      _loading = true;
-      _error = null;
+      loading = true;
+      failed = false;
     });
     try {
-      final client = ref.read(githubClientProvider);
-      final res = await Future.wait([
-        _isSelf ? client.getCurrentUser() : client.getUser(targetLogin),
-        client.getContributionCalendar(targetLogin),
+      final profile = self
+          ? await api.getCurrentUser()
+          : await api.getUser(login);
+      if (!mounted || id != generation) return;
+      setState(() {
+        user = profile;
+        loading = false;
+      });
+      await Future.wait([
+        if (!profile.isOrganization) loadDetails(id),
+        loadReadme(id, profile.isOrganization),
       ]);
-      if (mounted) {
+    } catch (_) {
+      if (mounted && id == generation) {
         setState(() {
-          _user = res[0] as UserProfile;
-          _calendar = res[1] as ContributionCalendar?;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
+          failed = true;
+          loading = false;
+          reading = false;
         });
       }
     }
   }
 
-  void _showEditSheet(UserProfile user) {
-    final s = ref.read(appPreferencesProvider).strings;
-    final nameCtrl = TextEditingController(text: user.name ?? '');
-    final bioCtrl = TextEditingController(text: user.bio ?? '');
-    final companyCtrl = TextEditingController(text: user.company ?? '');
-    final locationCtrl = TextEditingController(text: user.location ?? '');
-    final blogCtrl = TextEditingController(text: user.blog ?? '');
+  Future<void> loadDetails(int id) async {
+    try {
+      final details = await ref
+          .read(githubClientProvider)
+          .profileDetails(login);
+      if (!mounted || id != generation) return;
+      setState(() {
+        info = details;
+        following = details.following;
+      });
+    } catch (_) {
+      // Extra GraphQL fields may be unavailable on public REST profiles.
+    }
+  }
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          8,
-          20,
-          MediaQuery.of(ctx).viewInsets.bottom + 24,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                s.editProfile,
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(labelText: s.isZh ? '昵称' : 'Name'),
-              ),
-              TextField(
-                controller: bioCtrl,
-                decoration: InputDecoration(labelText: s.bio),
-              ),
-              TextField(
-                controller: companyCtrl,
-                decoration: InputDecoration(labelText: s.company),
-              ),
-              TextField(
-                controller: locationCtrl,
-                decoration: InputDecoration(labelText: s.location),
-              ),
-              TextField(
-                controller: blogCtrl,
-                decoration: InputDecoration(labelText: s.website),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    await ref.read(githubClientProvider).updateProfile(
-                          name: nameCtrl.text,
-                          bio: bioCtrl.text,
-                          company: companyCtrl.text,
-                          location: locationCtrl.text,
-                          blog: blogCtrl.text,
-                        );
-                    _load();
-                  },
-                  child: Text(s.save),
-                ),
-              ),
-            ],
+  Future<void> loadReadme(int id, bool organization) async {
+    setState(() => reading = true);
+    try {
+      final doc = await ref
+          .read(githubClientProvider)
+          .profileReadme(login, organization: organization);
+      if (!mounted || id != generation) return;
+      setState(() {
+        readme = doc;
+        readmeFailed = false;
+        reading = false;
+      });
+    } catch (_) {
+      if (!mounted || id != generation) return;
+      setState(() {
+        readmeFailed = true;
+        reading = false;
+      });
+    }
+  }
+
+  Future<T?> push<T>(Widget page) =>
+      Navigator.push<T>(context, MoePageRoute(builder: (_) => page));
+  Future<void> accounts(BuildContext anchor) async {
+    final auth = ref.read(authProvider);
+    final s = ref.read(appPreferencesProvider).strings;
+    final selected = await showMoeMenu<String>(
+      context: anchor,
+      belowAnchor: true,
+      entries: [
+        for (final account in auth.accounts)
+          MoeMenuEntry(
+            value: account.login,
+            title: account.login,
+            icon: UserAvatar(
+              url: account.avatarUrl,
+              name: account.login,
+              size: 24,
+            ),
+            trailing: account.login == auth.activeLogin
+                ? const Icon(LucideIcons.check, size: 20)
+                : null,
           ),
-        ),
-      ),
+        if (auth.accounts.length < 3)
+          MoeMenuEntry(
+            value: '',
+            title: s.addAccount,
+            icon: const Icon(LucideIcons.userPlus),
+          ),
+      ],
     );
+    if (!mounted || selected == null) return;
+    if (selected.isEmpty) {
+      push(const LoginPage(isAddingAccount: true));
+    } else if (selected != auth.activeLogin) {
+      ref.read(authProvider.notifier).switchAccount(selected);
+    }
+  }
+
+  Future<void> edit() async {
+    final result = await push<UserProfile>(EditProfilePage(user));
+    if (mounted && result != null) {
+      setState(() {
+        user = result;
+        failed = false;
+      });
+      await ref.read(authProvider.notifier).updateAccount(result);
+    }
+  }
+
+  Future<void> follow() async {
+    final next = following != true;
+    setState(() => changing = true);
+    try {
+      await ref.read(githubClientProvider).setFollowing(login, next);
+      if (mounted) setState(() => following = next);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ref.read(appPreferencesProvider).strings.loadFailed),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => changing = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondary = YumehubColors.secondaryText(isDark);
-    final u = _user;
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isSelf ? s.profile : (u?.login ?? s.profile)),
-        actions: [
-          if (_isSelf && u != null)
-            IconButton(
-              icon: const Icon(CupertinoIcons.pencil),
-              onPressed: () => _showEditSheet(u),
-            ),
-          if (_isSelf)
-            IconButton(
-              icon: const Icon(CupertinoIcons.gear),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsPage()),
-              ),
-            ),
-        ],
-      ),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : u == null
-                  ? EmptyStateView(message: s.noData)
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding: const EdgeInsets.only(top: 12, bottom: 40),
-                        children: [
-                          // Centered ProfileHeader matching Moe ProfileHeader.kt
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                            child: Column(
-                              children: [
-                                UserAvatar(
-                                  url: u.avatarUrl,
-                                  name: u.login,
-                                  size: 100,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  (u.name ?? '').isNotEmpty
-                                      ? u.name!
-                                      : u.login,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '@${u.login}',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    color: secondary,
-                                  ),
-                                ),
-                                if (u.bio != null && u.bio!.isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    u.bio!,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      color: secondary,
-                                      height: 1.35,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 8),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    GestureDetector(
-                                      onTap: () => Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => UserListPage(
-                                            login: u.login,
-                                            following: false,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        '${formatCompactCount(u.followers)} ${s.followers}',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: secondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      '  ·  ',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: secondary,
-                                      ),
-                                    ),
-                                    GestureDetector(
-                                      onTap: () => Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => UserListPage(
-                                            login: u.login,
-                                            following: true,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        '${formatCompactCount(u.following)} ${s.following}',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: secondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_calendar != null) ...[
-                            _buildContributionCard(_calendar!, s, isDark),
-                            const SizedBox(height: 14),
-                          ],
-                          YumehubGroupedSection(
-                            children: [
-                              YumehubListRow(
-                                leading: const YumehubIconBadge(
-                                  icon: CupertinoIcons.book_fill,
-                                  color: Color(0xFF393F46),
-                                ),
-                                title: s.repositories,
-                                trailingText: '${u.publicRepos}',
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => RepositoriesPage(
-                                      login: u.login,
-                                      starredOnly: false,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              YumehubListRow(
-                                leading: const YumehubIconBadge(
-                                  icon: CupertinoIcons.star_fill,
-                                  color: Color(0xFFE9C44F),
-                                ),
-                                title: s.starred,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => RepositoriesPage(
-                                      login: u.login,
-                                      starredOnly: true,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+    final s = ref.watch(appPreferencesProvider).strings, zh = s.isZh;
+    final fallback = self ? ref.watch(authProvider).activeAccount : null;
+    final name = user?.name ?? fallback?.name ?? login;
+    final bio = user?.bio ?? fallback?.bio;
+    final sub = TextStyle(
+      fontSize: 13,
+      height: 18 / 13,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
-  }
-
-  Widget _buildContributionCard(
-    ContributionCalendar cal,
-    dynamic s,
-    bool isDark,
-  ) {
-    final green = YumehubColors.openGreen(isDark);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: YumehubColors.elevatedBackground(isDark),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final status = info.status;
+    final org = user?.isOrganization == true;
+    void collection(CollectionKind kind) =>
+        push(CollectionsPage(kind: kind, login: login));
+    Widget button(IconData icon, String label, VoidCallback? tap) => Expanded(
+      child: MoeGlass(
+        child: InkWell(
+          onTap: tap,
+          child: SizedBox(
+            height: 58,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                Icon(icon, size: 22),
+                const SizedBox(height: 4),
                 Text(
-                  s.isZh
-                      ? '${cal.totalContributions} 次贡献'
-                      : '${cal.totalContributions} contributions',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  s.isZh ? '近一年' : 'Last year',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
+                  label,
+                  style: const TextStyle(fontSize: 12, height: 16 / 12),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              reverse: true,
+          ),
+        ),
+      ),
+    );
+    Widget link(
+      String label,
+      int? count,
+      IconData icon,
+      Color color,
+      VoidCallback tap,
+    ) => YumehubListRow(
+      leading: YumehubIconBadge(icon: icon, color: color),
+      title: label,
+      trailingText: count?.toString(),
+      onTap: tap,
+    );
+    Widget field(
+      String label,
+      String value,
+      IconData icon, {
+      VoidCallback? tap,
+    }) =>
+        ProfileDetailRow(icon: icon, title: value, subtitle: label, onTap: tap);
+    final readmeUri = Uri.https(
+      'github.com',
+      org
+          ? '/$login/.github/blob/HEAD/profile/README.md'
+          : '/$login/$login/blob/HEAD/README.md',
+    );
+    void web(String url) {
+      final uri = Uri.tryParse(url);
+      if (uri != null && ['https', 'http', 'mailto'].contains(uri.scheme)) {
+        launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    }
+
+    const space = SizedBox(height: 12);
+    return Scaffold(
+      appBar: MoeBar(
+        actions: [
+          Builder(
+            builder: (anchor) => MoeAction(
+              self ? LucideIcons.users : LucideIcons.userPlus,
+              self ? s.switchAccount : (zh ? '用户操作' : 'User actions'),
+              () async {
+                if (self) {
+                  await accounts(anchor);
+                  return;
+                }
+                final action = await showMoeMenu<String>(
+                  context: anchor,
+                  belowAnchor: true,
+                  entries: [
+                    if (!org)
+                      MoeMenuEntry(
+                        value: 'follow',
+                        title: zh ? '关注用户' : 'Follow user',
+                        icon: const Icon(LucideIcons.userPlus),
+                        enabled: following != null && !changing,
+                        trailing: following == true
+                            ? const Icon(LucideIcons.check, size: 20)
+                            : null,
+                      ),
+                    MoeMenuEntry(
+                      value: 'report',
+                      title: zh ? '举报用户' : 'Report user',
+                      destructive: true,
+                      icon: const Icon(LucideIcons.flag),
+                    ),
+                  ],
+                );
+                if (!mounted) return;
+                if (action == 'follow') await follow();
+                if (action == 'report') {
+                  web(
+                    Uri.https('github.com', '/contact/report-abuse', {
+                      'report': login,
+                    }).toString(),
+                  );
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(top: 15, bottom: 60),
+          children: [
+            Center(
+              child: UserAvatar(
+                url: user?.avatarUrl ?? fallback?.avatarUrl,
+                name: login,
+                size: 100,
+                radius: org ? 20 : 50,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 28,
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  for (final week in cal.weeks)
+                  Flexible(
+                    child: Text(
+                      name.isEmpty ? login : name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 20,
+                        height: 26 / 20,
+                      ),
+                    ),
+                  ),
+                  if (self)
                     Padding(
-                      padding: const EdgeInsets.only(right: 3),
-                      child: Column(
-                        children: [
-                          for (final day in week)
-                            Container(
-                              width: 10,
-                              height: 10,
-                              margin: const EdgeInsets.only(bottom: 3),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(2.5),
-                                color: day.level == 0
-                                    ? YumehubColors.raisedBackground(isDark)
-                                    : green.withValues(
-                                        alpha: switch (day.level) {
-                                          1 => 0.25,
-                                          2 => 0.5,
-                                          3 => 0.75,
-                                          _ => 1.0,
-                                        },
-                                      ),
-                              ),
-                            ),
-                        ],
+                      padding: const EdgeInsets.only(left: 6),
+                      child: InkWell(
+                        onTap: () async {
+                          final saved = await showMoeSheet<bool>(
+                            context,
+                            StatusSheet(status),
+                            height: 1,
+                          );
+                          if (saved == true && mounted) load();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: status?['emoji'] == null
+                              ? const Icon(LucideIcons.smile, size: 20)
+                              : StatusEmoji(status!['emoji']),
+                        ),
                       ),
                     ),
                 ],
               ),
             ),
+            if (!org)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    InkWell(
+                      onTap: () => collection(CollectionKind.followers),
+                      child: Text(
+                        '${user?.followers ?? '–'} ${zh ? '个关注者' : 'followers'}',
+                        style: sub,
+                      ),
+                    ),
+                    Text(' · ', style: sub),
+                    InkWell(
+                      onTap: () => collection(CollectionKind.following),
+                      child: Text(
+                        '${user?.following ?? '–'} ${zh ? '关注' : 'following'}',
+                        style: sub,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (self)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 32, 12, 12),
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    if (self) ...[
+                      button(
+                        LucideIcons.camera,
+                        zh ? '设置头像' : 'Set avatar',
+                        () => web('https://github.com/settings/profile'),
+                      ),
+                      button(
+                        LucideIcons.pencil,
+                        zh ? '编辑信息' : 'Edit profile',
+                        edit,
+                      ),
+                      button(
+                        LucideIcons.settings,
+                        s.settings,
+                        () => push(const SettingsPage()),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            if (!self) const SizedBox(height: 32),
+            YumehubGroupedSection(
+              dividerIndent: 62,
+              children: [
+                if (bio?.trim().isNotEmpty == true)
+                  ProfileDetailRow(
+                    title: bio!.trim(),
+                    subtitle: zh ? '个人简介' : 'Bio',
+                    icon: LucideIcons.user,
+                    multiline: true,
+                  ),
+                field(zh ? '用户名' : 'Username', login, LucideIcons.atSign),
+                if (user?.company?.isNotEmpty == true)
+                  field(
+                    zh ? '公司' : 'Company',
+                    user!.company!,
+                    LucideIcons.building,
+                  ),
+                if (user?.location?.isNotEmpty == true)
+                  field(
+                    zh ? '地点' : 'Location',
+                    user!.location!,
+                    LucideIcons.mapPin,
+                  ),
+                if (user?.hireable == true)
+                  ProfileDetailRow(
+                    title: zh ? '接受工作机会' : 'Available for hire',
+                    icon: LucideIcons.briefcase,
+                  ),
+                if (user?.email?.isNotEmpty == true)
+                  field(
+                    zh ? '公开邮箱' : 'Email',
+                    user!.email!,
+                    LucideIcons.mail,
+                    tap: () => web('mailto:${user!.email}'),
+                  ),
+                if (user?.blog?.isNotEmpty == true)
+                  field(
+                    zh ? '个人网站' : 'Website',
+                    user!.blog!,
+                    LucideIcons.globe,
+                    tap: () => web(
+                      user!.blog!.contains('://')
+                          ? user!.blog!
+                          : 'https://${user!.blog}',
+                    ),
+                  ),
+                if (RegExp(
+                  r'^[A-Za-z0-9_]{1,15}$',
+                ).hasMatch(user?.twitterUsername ?? ''))
+                  field(
+                    'Twitter',
+                    '@${user!.twitterUsername}',
+                    LucideIcons.atSign,
+                    tap: () => web('https://x.com/${user!.twitterUsername}'),
+                  ),
+                for (final url in info.links)
+                  field(
+                    zh ? '社交链接' : 'Social link',
+                    url,
+                    LucideIcons.link,
+                    tap: () => web(url),
+                  ),
+              ],
+            ),
+            space,
+            YumehubGroupedSection(
+              children: [
+                link(
+                  s.repositories,
+                  info.repos ?? user?.publicRepos,
+                  LucideIcons.bookMarked,
+                  YumehubColors.repositoryIcon,
+                  () => push(RepositoriesPage(login: self ? null : login)),
+                ),
+                if (!org) ...[
+                  link(
+                    s.starred,
+                    info.stars,
+                    CupertinoIcons.star_fill,
+                    YumehubColors.starredIcon,
+                    () => push(
+                      RepositoriesPage(
+                        login: self ? null : login,
+                        starredOnly: true,
+                      ),
+                    ),
+                  ),
+                  link(
+                    zh ? '组织' : 'Organizations',
+                    info.organizations,
+                    LucideIcons.building2,
+                    YumehubColors.organizationIcon,
+                    () => collection(CollectionKind.organizations),
+                  ),
+                ],
+              ],
+            ),
+            space,
+            if (loading && user == null)
+              const LoadingView()
+            else if (failed)
+              ErrorRetryView(
+                message: s.loadFailed,
+                retryLabel: s.retry,
+                onRetry: load,
+              ),
+            if (user != null && !org) ...[
+              Contributions(login, key: ValueKey(generation)),
+              space,
+            ],
+            if (readme?.trim().isNotEmpty == true)
+              YumehubGroupedSection(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: YumehubMarkdownView(
+                      data: readme!,
+                      baseUri: readmeUri,
+                    ),
+                  ),
+                ],
+              ),
+            if (readmeFailed && readme?.trim().isNotEmpty != true)
+              YumehubGroupedSection(
+                children: [
+                  YumehubListRow(
+                    title: zh
+                        ? 'README 加载失败，请重试'
+                        : 'Unable to load README. Please retry',
+                    trailingText: s.retry,
+                    showChevron: false,
+                    onTap: reading || loading
+                        ? null
+                        : () => loadReadme(generation, org),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class UserListPage extends ConsumerStatefulWidget {
-  const UserListPage({
-    super.key,
-    required this.login,
-    required this.following,
-  });
-
-  final String login;
-  final bool following;
-
-  @override
-  ConsumerState<UserListPage> createState() => _UserListPageState();
-}
-
-class _UserListPageState extends ConsumerState<UserListPage> {
-  List<UserProfile> _users = const [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final client = ref.read(githubClientProvider);
-      final list = widget.following
-          ? await client.getFollowing(widget.login)
-          : await client.getFollowers(widget.login);
-      if (mounted) {
-        setState(() {
-          _users = list;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.following ? s.following : s.followers)),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _users.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : ListView(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      children: [
-                        YumehubGroupedSection(
-                          children: [
-                            for (final u in _users)
-                              YumehubListRow(
-                                leading: UserAvatar(
-                                  url: u.avatarUrl,
-                                  name: u.login,
-                                  size: 34,
-                                ),
-                                title: u.login,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ProfilePage(login: u.login),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
     );
   }
 }

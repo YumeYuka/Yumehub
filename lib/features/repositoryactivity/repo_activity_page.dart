@@ -1,3 +1,5 @@
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
+import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yumehub/core/state/app_state.dart';
@@ -9,11 +11,7 @@ import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
 class RepoActivityPage extends ConsumerStatefulWidget {
-  const RepoActivityPage({
-    super.key,
-    required this.owner,
-    required this.repo,
-  });
+  const RepoActivityPage({super.key, required this.owner, required this.repo});
 
   final String owner;
   final String repo;
@@ -62,48 +60,47 @@ class _RepoActivityPageState extends ConsumerState<RepoActivityPage> {
   Widget build(BuildContext context) {
     final s = ref.watch(appPreferencesProvider).strings;
     return Scaffold(
-      appBar: AppBar(title: Text(s.activity)),
+      appBar: MoeBar(title: s.activity),
       body: _loading
           ? const LoadingView()
           : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _events.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        children: [
-                          YumehubGroupedSection(
-                            children: [
-                              for (final ev in _events)
-                                YumehubListRow(
-                                  leading: UserAvatar(
-                                    url: ev.actorAvatar,
-                                    name: ev.actorLogin,
-                                    size: 32,
-                                  ),
-                                  title: '${ev.actorLogin} ${ev.actionText}',
-                                  subtitle: formatRelativeTime(
-                                    ev.createdAt,
-                                    isZh: s.isZh,
-                                  ),
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          ProfilePage(login: ev.actorLogin),
-                                    ),
-                                  ),
-                                ),
-                            ],
+          ? ErrorRetryView(
+              message: _error!,
+              retryLabel: s.retry,
+              onRetry: _load,
+            )
+          : _events.isEmpty
+          ? EmptyStateView(message: s.noData)
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                children: [
+                  YumehubGroupedSection(
+                    children: [
+                      for (final ev in _events)
+                        YumehubListRow(
+                          leading: UserAvatar(
+                            url: ev.actorAvatar,
+                            name: ev.actorLogin,
+                            size: 32,
                           ),
-                        ],
-                      ),
-                    ),
+                          title: '${ev.actorLogin} ${ev.actionText}',
+                          subtitle: formatRelativeTime(
+                            ev.createdAt,
+                            isZh: s.isZh,
+                          ),
+                          onTap: () => Navigator.of(context).push(
+                            MoePageRoute(
+                              builder: (_) => ProfilePage(login: ev.actorLogin),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
     );
   }
 }

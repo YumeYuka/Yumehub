@@ -1,11 +1,16 @@
-enum AppLanguage { zhHans, en }
+import 'dart:ui' show PlatformDispatcher;
+
+enum AppLanguage { zhHans, en, system }
 
 class AppStrings {
   const AppStrings(this.lang);
 
   final AppLanguage lang;
 
-  bool get isZh => lang == AppLanguage.zhHans;
+  bool get isZh =>
+      lang == AppLanguage.zhHans ||
+      (lang == AppLanguage.system &&
+          PlatformDispatcher.instance.locale.languageCode == 'zh');
 
   // Tabs & Navigation
   String get tabHome => isZh ? '首页' : 'Home';
@@ -36,8 +41,10 @@ class AppStrings {
   String get loginSubtitle =>
       isZh ? '轻量、原生感十足的 GitHub 客户端' : 'A clean, native-feeling GitHub client';
   String get signInWithGithub => isZh ? '使用 GitHub 登录' : 'Sign in with GitHub';
-  String get signInWithToken => isZh ? '使用 Personal Access Token 登录' : 'Sign in with Token';
-  String get tokenHint => isZh ? '输入 ghp_... 或 github_pat_...' : 'Enter ghp_... or github_pat_...';
+  String get signInWithToken =>
+      isZh ? '使用 Personal Access Token 登录' : 'Sign in with Token';
+  String get tokenHint =>
+      isZh ? '输入 ghp_... 或 github_pat_...' : 'Enter ghp_... or github_pat_...';
   String get addAccount => isZh ? '添加账号' : 'Add Account';
   String get switchAccount => isZh ? '切换账号' : 'Switch Account';
   String get signOut => isZh ? '退出登录' : 'Sign Out';
@@ -45,11 +52,11 @@ class AppStrings {
 
   // Home
   String get myWork => isZh ? '我的工作' : 'My Work';
-  String get issues => 'Issues';
-  String get pullRequests => 'Pull Requests';
-  String get discussions => 'Discussions';
+  String get issues => isZh ? '议题' : 'Issues';
+  String get pullRequests => isZh ? '拉取请求' : 'Pull Requests';
+  String get discussions => isZh ? '讨论' : 'Discussions';
   String get repositories => isZh ? '仓库' : 'Repositories';
-  String get starred => isZh ? '星标' : 'Starred';
+  String get starred => isZh ? '已加星标' : 'Starred';
   String get favorites => isZh ? '快捷收藏' : 'Favorites';
   String get recentActivity => isZh ? '动态' : 'Activity';
   String get editFavorites => isZh ? '管理收藏' : 'Manage Favorites';
@@ -63,9 +70,10 @@ class AppStrings {
   String get markRead => isZh ? '标为已读' : 'Mark as read';
 
   // Explore & Search
-  String get trending => isZh ? '热门趋势' : 'Trending';
+  String get trending => isZh ? '热门仓库' : 'Trending';
   String get discover => isZh ? '发现' : 'Discover';
-  String get searchHint => isZh ? '搜索仓库、用户、Issue...' : 'Search repos, users, issues...';
+  String get searchHint =>
+      isZh ? '搜索仓库、用户、Issue...' : 'Search repos, users, issues...';
   String get users => isZh ? '用户' : 'Users';
   String get code => isZh ? '代码' : 'Code';
   String get today => isZh ? '今日' : 'Today';

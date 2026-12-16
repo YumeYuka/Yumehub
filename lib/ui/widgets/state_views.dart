@@ -60,7 +60,12 @@ class ErrorRetryView extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              message,
+              message.startsWith('DioException') ||
+                      message.contains('SocketException')
+                  ? (Localizations.localeOf(context).languageCode == 'zh'
+                        ? '暂时无法加载，请检查网络后重试'
+                        : 'Unable to load. Check your connection and try again.')
+                  : message,
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 14,

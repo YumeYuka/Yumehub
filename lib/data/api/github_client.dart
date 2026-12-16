@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'public_calendar.dart';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:yumehub/data/models/github_models.dart';
@@ -5,6 +7,8 @@ import 'package:yumehub/data/models/github_models.dart';
 class GitHubAuthConstants {
   static const clientId = String.fromEnvironment('GITHUB_CLIENT_ID');
   static const clientSecret = String.fromEnvironment('GITHUB_CLIENT_SECRET');
+  static bool get oauthConfigured =>
+      clientId.isNotEmpty && clientSecret.isNotEmpty;
   static const redirectUri = 'github://com.github.android/oauth';
   static const scope =
       'user repo notifications admin:org read:discussion user:assets project workflow';
@@ -15,10 +19,11 @@ class GitHubClient {
     _dio = Dio(
       BaseOptions(
         baseUrl: 'https://api.github.com',
-        connectTimeout: const Duration(seconds: 30),
+        connectTimeout: const Duration(seconds: 10),
         receiveTimeout: const Duration(seconds: 30),
         headers: {
           'Accept': 'application/vnd.github+json',
+          'User-Agent': 'Yumehub-Flutter',
           'X-GitHub-Api-Version': '2022-11-28',
         },
       ),
@@ -42,23 +47,89 @@ class GitHubClient {
     _token = token;
   }
 
-  static Future<String> exchangeCodeForToken(String code) async {
-    final dio = Dio();
-    final res = await dio.post<Map<String, dynamic>>(
-      'https://github.com/login/oauth/access_token',
-      data: {
-        'client_id': GitHubAuthConstants.clientId,
-        'client_secret': GitHubAuthConstants.clientSecret,
-        'code': code,
-        'redirect_uri': GitHubAuthConstants.redirectUri,
-      },
-      options: Options(headers: {'Accept': 'application/json'}),
+  static Future<String> exchangeCodeForToken(
+    String code, {
+    required String verifier,
+  }) async {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        followRedirects: false,
+      ),
     );
-    final token = res.data?['access_token'] as String?;
-    if (token == null || token.isEmpty) {
-      throw Exception(res.data?['error_description'] ?? 'OAuth token exchange failed');
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        'https://github.com/login/oauth/access_token',
+        data: {
+          'client_id': GitHubAuthConstants.clientId,
+          'client_secret': GitHubAuthConstants.clientSecret,
+          'code': code,
+          'code_verifier': verifier,
+          'redirect_uri': GitHubAuthConstants.redirectUri,
+        },
+        options: Options(headers: {'Accept': 'application/json'}),
+      );
+      final token = res.data?['access_token'] as String?;
+      if (token == null || token.isEmpty) {
+        throw Exception(
+          res.data?['error_description'] ?? 'OAuth token exchange failed',
+        );
+      }
+      return token;
+    } finally {
+      dio.close();
     }
-    return token;
+  }
+
+  Future<Map<String, dynamic>> queryGraph(
+    String query, [
+    Map<String, dynamic> variables = const {},
+  ]) async {
+    final result = await _dio.post<Map<String, dynamic>>(
+      '/graphql',
+      data: {'query': query, 'variables': variables},
+    );
+    final data = result.data?['data'];
+    if (data is! Map<String, dynamic> ||
+        data.values.every((value) => value == null)) {
+      throw const FormatException('GitHub GraphQL');
+    }
+    return data;
+  }
+
+  Future<List<UserProfile>> getOrganizations(
+    String? login, {
+    int page = 1,
+  }) async {
+    final response = await _dio.get<List<dynamic>>(
+      login == null ? '/user/orgs' : '/users/$login/orgs',
+      queryParameters: {'page': page, 'per_page': 30},
+    );
+    return response.data!
+        .whereType<Map<String, dynamic>>()
+        .map(UserProfile.fromJson)
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> viewerProjects() async {
+    final data = await queryGraph(
+      'query { viewer { projectsV2(first:50) { nodes { title url shortDescription closed number } } } }',
+    );
+    return (data['viewer']['projectsV2']['nodes'] as List)
+        .whereType<Map<String, dynamic>>()
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> viewerDiscussions(String login) async {
+    final data = await queryGraph(
+      r'''query($q:String!){search(type:DISCUSSION,query:$q,first:40){ nodes { ... on Discussion { title number body createdAt isAnswered author { login avatarUrl } comments { totalCount } repository {nameWithOwner} category{name} } } }}''',
+      {'q': 'involves:$login sort:updated-desc'},
+    );
+    return (data['search']['nodes'] as List)
+        .whereType<Map<String, dynamic>>()
+        .toList();
   }
 
   Future<UserProfile> getCurrentUser() async {
@@ -77,6 +148,9 @@ class GitHubClient {
     String? company,
     String? location,
     String? blog,
+    String? email,
+    String? twitter,
+    bool? hireable,
   }) async {
     final res = await _dio.patch<Map<String, dynamic>>(
       '/user',
@@ -86,9 +160,27 @@ class GitHubClient {
         'company': ?company,
         'location': ?location,
         'blog': ?blog,
+        'email': ?email,
+        'twitter_username': ?twitter,
+        'hireable': ?hireable,
       },
     );
     return UserProfile.fromJson(res.data!);
+  }
+
+  Future<List<String>> socialLinks() async {
+    final response = await _dio.get<List<dynamic>>('/user/social_accounts');
+    return response.data!.map((e) => e['url']).whereType<String>().toList();
+  }
+
+  Future<void> changeSocialLink(String url, {required bool add}) async {
+    await _dio.request<dynamic>(
+      '/user/social_accounts',
+      options: Options(method: add ? 'POST' : 'DELETE'),
+      data: {
+        'account_urls': [url],
+      },
+    );
   }
 
   Future<List<UserProfile>> getFollowers(String login, {int page = 1}) async {
@@ -113,7 +205,10 @@ class GitHubClient {
         .toList();
   }
 
-  Future<List<FeedEventItem>> getReceivedEvents(String login, {int page = 1}) async {
+  Future<List<FeedEventItem>> getReceivedEvents(
+    String login, {
+    int page = 1,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/users/$login/received_events',
       queryParameters: {'page': page, 'per_page': 30},
@@ -202,8 +297,9 @@ class GitHubClient {
         .toIso8601String()
         .split('T')
         .first;
-    final langFilter =
-        (language != null && language.isNotEmpty) ? ' language:$language' : '';
+    final langFilter = (language != null && language.isNotEmpty)
+        ? ' language:$language'
+        : '';
     return searchRepositories('created:>$date$langFilter', sort: 'stars');
   }
 
@@ -252,9 +348,24 @@ class GitHubClient {
         .toList();
   }
 
+  Future<List<CodeHit>> searchCode(String query, {int page = 1}) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/search/code',
+      queryParameters: {'q': query, 'page': page, 'per_page': 25},
+      options: Options(
+        headers: {'Accept': 'application/vnd.github.text-match+json'},
+      ),
+    );
+    return (res.data?['items'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(CodeHit.fromJson)
+        .toList();
+  }
+
   Future<RepoItem> getRepository(String owner, String repo) async {
     final res = await _dio.get<Map<String, dynamic>>('/repos/$owner/$repo');
     var item = RepoItem.fromJson(res.data!);
+    if (_token == null || _token!.isEmpty) return item;
     try {
       final starRes = await _dio.get<void>(
         '/user/starred/$owner/$repo',
@@ -263,6 +374,89 @@ class GitHubClient {
       item = item.copyWith(viewerHasStarred: starRes.statusCode == 204);
     } catch (_) {}
     return item;
+  }
+
+  Future<Map<String, int>> repositoryCounts(String owner, String repo) async {
+    if (_token?.isNotEmpty == true) {
+      try {
+        final data = await queryGraph(
+          r'''query RepositoryHome($owner:String!, $name:String!){
+          repository(owner:$owner,name:$name){issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} discussions{totalCount} releases{totalCount} watchers{totalCount}}
+        }''',
+          {'owner': owner, 'name': repo},
+        );
+        final node = data['repository'] as Map;
+        return {
+          for (final e in node.entries)
+            if (e.value is Map && e.value['totalCount'] is int)
+              e.key as String: e.value['totalCount'] as int,
+        };
+      } on Exception {
+        /* A restricted token may still read REST counts. */
+      }
+    }
+    // REST open_issues_count combines issues and pull requests. Request only
+    // one record per collection and use the last-page link when available.
+    final counts = <String, int>{};
+    await Future.wait(
+      ['pulls', 'releases'].map((path) async {
+        try {
+          final response = await _dio.get<List<dynamic>>(
+            '/repos/$owner/$repo/$path',
+            queryParameters: {
+              'per_page': 1,
+              if (path == 'pulls') 'state': 'open',
+            },
+          );
+          final count = repositoryPageCount(
+            response.headers.value('link'),
+            response.data?.length ?? 0,
+          );
+          if (count != null) {
+            counts[path == 'pulls' ? 'pullRequests' : path] = count;
+          }
+        } on DioException {
+          /* Counts are optional, not a reason to hide the repository. */
+        }
+      }),
+    );
+    return counts;
+  }
+
+  Future<List<UserProfile>> repositoryPeople(
+    String owner,
+    String repo, {
+    required bool watchers,
+    int page = 1,
+  }) async {
+    final result = await _dio.get<List<dynamic>>(
+      '/repos/$owner/$repo/${watchers ? "subscribers" : "contributors"}',
+      queryParameters: {'per_page': 30, 'page': page},
+    );
+    return result.data!
+        .whereType<Map<String, dynamic>>()
+        .map(UserProfile.fromJson)
+        .toList();
+  }
+
+  Future<String> repositoryLicense(String owner, String repo) async {
+    final result = await _dio.get<String>(
+      '/repos/$owner/$repo/license',
+      options: Options(
+        headers: {'Accept': 'application/vnd.github.raw+json'},
+        responseType: ResponseType.plain,
+      ),
+    );
+    return result.data ?? '';
+  }
+
+  Future<void> setFollowing(String login, bool follow) async {
+    final path = '/user/following/$login';
+    if (follow) {
+      await _dio.put<void>(path);
+    } else {
+      await _dio.delete<void>(path);
+    }
   }
 
   Future<void> setStarred(String owner, String repo, bool star) async {
@@ -274,7 +468,9 @@ class GitHubClient {
   }
 
   Future<RepoItem> forkRepository(String owner, String repo) async {
-    final res = await _dio.post<Map<String, dynamic>>('/repos/$owner/$repo/forks');
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/repos/$owner/$repo/forks',
+    );
     return RepoItem.fromJson(res.data!);
   }
 
@@ -288,8 +484,9 @@ class GitHubClient {
         ),
       );
       return res.data;
-    } catch (_) {
-      return null;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
+      rethrow;
     }
   }
 
@@ -299,7 +496,7 @@ class GitHubClient {
     String path = '',
     String? ref,
   }) async {
-    final cleanPath = path.isEmpty ? '' : '/$path';
+    final cleanPath = path.isEmpty ? '' : '/${encodeRepoPath(path)}';
     final res = await _dio.get<List<dynamic>>(
       '/repos/$owner/$repo/contents$cleanPath',
       queryParameters: {if (ref != null && ref.isNotEmpty) 'ref': ref},
@@ -321,21 +518,27 @@ class GitHubClient {
     String path, {
     String? ref,
   }) async {
-    final res = await _dio.get<String>(
-      '/repos/$owner/$repo/contents/$path',
+    final res = await _dio.get<ResponseBody>(
+      '/repos/$owner/$repo/contents/${encodeRepoPath(path)}',
       queryParameters: {if (ref != null && ref.isNotEmpty) 'ref': ref},
       options: Options(
         headers: {'Accept': 'application/vnd.github.raw+json'},
-        responseType: ResponseType.plain,
+        responseType: ResponseType.stream,
       ),
     );
-    return res.data ?? '';
+    return readSource(res.data!.stream);
   }
 
-  Future<List<String>> getBranches(String owner, String repo) async {
+  bool get authenticated => _token?.isNotEmpty == true;
+
+  Future<List<String>> getBranches(
+    String owner,
+    String repo, {
+    int page = 1,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/repos/$owner/$repo/branches',
-      queryParameters: {'per_page': 50},
+      queryParameters: {'per_page': 50, 'page': page},
     );
     return res.data!
         .whereType<Map<String, dynamic>>()
@@ -348,6 +551,8 @@ class GitHubClient {
     String owner,
     String repo, {
     String? sha,
+    String? path,
+    int perPage = 30,
     int page = 1,
   }) async {
     final res = await _dio.get<List<dynamic>>(
@@ -355,7 +560,8 @@ class GitHubClient {
       queryParameters: {
         if (sha != null && sha.isNotEmpty) 'sha': sha,
         'page': page,
-        'per_page': 30,
+        'per_page': perPage,
+        if (path != null && path.isNotEmpty) 'path': path,
       },
     );
     return res.data!
@@ -364,14 +570,22 @@ class GitHubClient {
         .toList();
   }
 
-  Future<CommitItem> getCommitDetail(String owner, String repo, String sha) async {
+  Future<CommitItem> getCommitDetail(
+    String owner,
+    String repo,
+    String sha,
+  ) async {
     final res = await _dio.get<Map<String, dynamic>>(
       '/repos/$owner/$repo/commits/$sha',
     );
     return CommitItem.fromJson(res.data!);
   }
 
-  Future<List<ReleaseItem>> getReleases(String owner, String repo, {int page = 1}) async {
+  Future<List<ReleaseItem>> getReleases(
+    String owner,
+    String repo, {
+    int page = 1,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/repos/$owner/$repo/releases',
       queryParameters: {'page': page, 'per_page': 20},
@@ -424,28 +638,42 @@ class GitHubClient {
         .toList();
   }
 
-  Future<List<WorkItem>> getRepoWorks(
+  Future<List<String>> workOptions(
     String owner,
     String repo, {
-    required bool isPullRequest,
-    String state = 'open',
-    int page = 1,
+    required bool labels,
   }) async {
-    final path = isPullRequest
-        ? '/repos/$owner/$repo/pulls'
-        : '/repos/$owner/$repo/issues';
     final res = await _dio.get<List<dynamic>>(
-      path,
-      queryParameters: {'state': state, 'page': page, 'per_page': 30},
+      '/repos/$owner/$repo/${labels ? 'labels' : 'milestones'}',
+      queryParameters: {'per_page': 100, if (!labels) 'state': 'all'},
     );
-    final items = res.data!
-        .whereType<Map<String, dynamic>>()
-        .map((e) => WorkItem.fromJson(e, fallbackRepo: '$owner/$repo'))
+    return res.data!
+        .whereType<Map>()
+        .map((item) => item[labels ? 'name' : 'title'])
+        .whereType<String>()
         .toList();
-    if (!isPullRequest) {
-      return items.where((e) => !e.isPullRequest).toList();
-    }
-    return items;
+  }
+
+  Future<WorkItem> createPull(
+    String owner,
+    String repo, {
+    required String title,
+    required String body,
+    required String head,
+    required String base,
+    required bool draft,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/repos/$owner/$repo/pulls',
+      data: {
+        'title': title,
+        'body': body,
+        'head': head,
+        'base': base,
+        'draft': draft,
+      },
+    );
+    return WorkItem.fromJson(res.data!, fallbackRepo: '$owner/$repo');
   }
 
   Future<WorkItem> getWorkDetail(
@@ -461,19 +689,18 @@ class GitHubClient {
     return WorkItem.fromJson(res.data!, fallbackRepo: '$owner/$repo');
   }
 
-  Future<List<WorkComment>> getWorkComments(
+  Future<List<Map<String, dynamic>>> workActivity(
     String owner,
     String repo,
-    int number,
-  ) async {
-    final res = await _dio.get<List<dynamic>>(
-      '/repos/$owner/$repo/issues/$number/comments',
-      queryParameters: {'per_page': 50},
+    int number, {
+    required int page,
+    required bool commentsOnly,
+  }) async {
+    final response = await _dio.get<List<dynamic>>(
+      '/repos/$owner/$repo/issues/$number/${commentsOnly ? 'comments' : 'timeline'}',
+      queryParameters: {'per_page': 50, 'page': page},
     );
-    return res.data!
-        .whereType<Map<String, dynamic>>()
-        .map(WorkComment.fromJson)
-        .toList();
+    return response.data!.whereType<Map<String, dynamic>>().toList();
   }
 
   Future<WorkComment> createComment(
@@ -517,11 +744,12 @@ class GitHubClient {
   Future<List<DiffFileItem>> getPullRequestFiles(
     String owner,
     String repo,
-    int number,
-  ) async {
+    int number, {
+    int page = 1,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/repos/$owner/$repo/pulls/$number/files',
-      queryParameters: {'per_page': 50},
+      queryParameters: {'per_page': 50, 'page': page},
     );
     return res.data!
         .whereType<Map<String, dynamic>>()
@@ -532,11 +760,12 @@ class GitHubClient {
   Future<List<CommitItem>> getPullRequestCommits(
     String owner,
     String repo,
-    int number,
-  ) async {
+    int number, {
+    int page = 1,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/repos/$owner/$repo/pulls/$number/commits',
-      queryParameters: {'per_page': 50},
+      queryParameters: {'per_page': 50, 'page': page},
     );
     return res.data!
         .whereType<Map<String, dynamic>>()
@@ -544,15 +773,16 @@ class GitHubClient {
         .toList();
   }
 
-  Future<void> mergePullRequest(String owner, String repo, int number) async {
-    await _dio.put<void>('/repos/$owner/$repo/pulls/$number/merge');
-  }
-
-  Future<ContributionCalendar?> getContributionCalendar(String login) async {
+  Future<ContributionCalendar?> getContributionCalendar(
+    String login, {
+    int? year,
+  }) async {
     const query = r'''
-      query($login: String!) {
+      query($login: String!, $from: DateTime, $to: DateTime) {
         user(login: $login) {
-          contributionsCollection {
+          contributionsCollection(from:$from,to:$to) {
+            contributionYears totalCommitContributions totalIssueContributions
+            totalPullRequestContributions totalPullRequestReviewContributions
             contributionCalendar {
               totalContributions
               weeks {
@@ -568,13 +798,16 @@ class GitHubClient {
       }
     ''';
     try {
-      final res = await _dio.post<Map<String, dynamic>>(
-        '/graphql',
-        data: {'query': query, 'variables': {'login': login}},
-      );
-      final cal = res.data?['data']?['user']?['contributionsCollection']
-          ?['contributionCalendar'] as Map<String, dynamic>?;
-      if (cal == null) return null;
+      final result = await queryGraph(query, {
+        'login': login,
+        if (year != null) ...{
+          'from': '$year-01-01T00:00:00Z',
+          'to': '$year-12-31T23:59:59Z',
+        },
+      });
+      final collection = result['user']?['contributionsCollection'];
+      final cal = collection?['contributionCalendar'];
+      if (cal == null) throw const FormatException('No calendar');
       final weeksRaw = cal['weeks'] as List? ?? const [];
       final weeks = <List<ContributionDay>>[];
       for (final w in weeksRaw.whereType<Map<String, dynamic>>()) {
@@ -599,9 +832,19 @@ class GitHubClient {
       return ContributionCalendar(
         totalContributions: (cal['totalContributions'] as num?)?.toInt() ?? 0,
         weeks: weeks,
+        years: (collection['contributionYears'] as List? ?? const [])
+            .whereType<int>()
+            .toList(),
+        commits: collection['totalCommitContributions'] ?? 0,
+        issues: collection['totalIssueContributions'] ?? 0,
+        pulls: collection['totalPullRequestContributions'] ?? 0,
+        reviews: collection['totalPullRequestReviewContributions'] ?? 0,
       );
-    } catch (_) {
-      return null;
+    } on DioException catch (e) {
+      if (![401, 403].contains(e.response?.statusCode)) return null;
+      return publicCalendar(login, year);
+    } on FormatException {
+      return publicCalendar(login, year);
     }
   }
 
@@ -626,10 +869,13 @@ class GitHubClient {
     ''';
     final res = await _dio.post<Map<String, dynamic>>(
       '/graphql',
-      data: {'query': query, 'variables': {'owner': owner, 'repo': repo}},
+      data: {
+        'query': query,
+        'variables': {'owner': owner, 'repo': repo},
+      },
     );
-    final nodes = res.data?['data']?['repository']?['discussions']?['nodes']
-            as List? ??
+    final nodes =
+        res.data?['data']?['repository']?['discussions']?['nodes'] as List? ??
         const [];
     return nodes.whereType<Map<String, dynamic>>().map((n) {
       final author = n['author'] as Map<String, dynamic>?;
@@ -650,4 +896,52 @@ class GitHubClient {
   }
 
   static String encodeJson(Object obj) => jsonEncode(obj);
+}
+
+int? repositoryPageCount(String? links, int length) {
+  if (links == null || links.isEmpty) return length;
+  final match = RegExp(r'<([^>]+)>;\s*rel="last"').firstMatch(links);
+  if (match == null) return null;
+  return int.tryParse(Uri.tryParse(match[1]!)?.queryParameters['page'] ?? '');
+}
+
+String encodeRepoPath(String path) {
+  final parts = path.split('/');
+  if (parts.any(
+    (part) =>
+        part.isEmpty || part == '.' || part == '..' || part.contains('\u0000'),
+  )) {
+    throw ArgumentError('Invalid repository path');
+  }
+  return parts.map(Uri.encodeComponent).join('/');
+}
+
+class UnsupportedSource implements Exception {
+  const UnsupportedSource({this.oversized = false});
+  final bool oversized;
+}
+
+/// Don't turn a binary or incomplete response into editable text.
+Future<String> readSource(
+  Stream<List<int>> stream, {
+  int limit = 4 * 1024 * 1024,
+}) async {
+  final bytes = BytesBuilder(copy: false);
+  await for (final block in stream) {
+    if (bytes.length + block.length > limit) {
+      throw const UnsupportedSource(oversized: true);
+    }
+    if (block.contains(0)) throw const UnsupportedSource();
+    bytes.add(block);
+  }
+  final raw = bytes.takeBytes();
+  try {
+    final text = utf8.decode(raw);
+    // Dart strips the UTF-8 BOM. Preserve it for faithful file copies and blob IDs.
+    return raw.length >= 3 && raw[0] == 0xef && raw[1] == 0xbb && raw[2] == 0xbf
+        ? '\ufeff$text'
+        : text;
+  } on FormatException {
+    throw const UnsupportedSource();
+  }
 }

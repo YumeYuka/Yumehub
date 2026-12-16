@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +7,10 @@ import 'package:yumehub/core/theme/yumehub_theme.dart';
 import 'package:yumehub/core/utils/time_format.dart';
 import 'package:yumehub/data/models/github_models.dart';
 import 'package:yumehub/ui/widgets/avatar_view.dart';
-import 'package:yumehub/ui/widgets/grouped_list.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
+import 'package:yumehub/data/api/workspace.dart';
+import 'package:yumehub/features/workspaces/branch_picker.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
 class CommitsPage extends ConsumerStatefulWidget {
@@ -15,99 +19,221 @@ class CommitsPage extends ConsumerStatefulWidget {
     required this.owner,
     required this.repo,
     this.branch,
+    this.path,
   });
-
-  final String owner;
-  final String repo;
-  final String? branch;
-
+  final String owner, repo;
+  final String? branch, path;
   @override
   ConsumerState<CommitsPage> createState() => _CommitsPageState();
 }
 
 class _CommitsPageState extends ConsumerState<CommitsPage> {
-  List<CommitItem> _commits = const [];
-  bool _loading = true;
-  String? _error;
-
+  final branches = <String, BranchResults>{};
+  final commits = <CommitItem>[];
+  late String branch = widget.branch ?? '';
+  int generation = 0, page = 1;
+  bool loading = false, more = true, failed = false;
   @override
   void initState() {
     super.initState();
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool reset = false}) async {
+    if (!reset && (loading || !more)) return;
+    final id = ++generation;
     setState(() {
-      _loading = true;
-      _error = null;
+      loading = true;
+      failed = false;
+      if (reset) {
+        page = 1;
+        more = true;
+        commits.clear();
+      }
     });
     try {
-      final list = await ref
+      final items = await ref
           .read(githubClientProvider)
-          .getCommits(widget.owner, widget.repo, sha: widget.branch);
-      if (mounted) {
-        setState(() {
-          _commits = list;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
+          .getCommits(
+            widget.owner,
+            widget.repo,
+            sha: branch,
+            path: widget.path,
+            page: page,
+          );
+      if (!mounted || id != generation) return;
+      final seen = commits.map((c) => c.sha).toSet();
+      commits.addAll(items.where((c) => seen.add(c.sha)));
+      page++;
+      more = items.length == 30;
+    } catch (_) {
+      if (id == generation) failed = true;
+    } finally {
+      if (mounted && id == generation) setState(() => loading = false);
+    }
+  }
+
+  Future<void> _choose() async {
+    final result = await showMoeSheet<String>(
+      context,
+      BranchPicker(
+        owner: widget.owner,
+        repo: widget.repo,
+        selected: branch,
+        cache: branches,
+      ),
+    );
+    if (result != null && mounted && branch != result) {
+      branch = result;
+      _load(reset: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appPreferencesProvider).strings;
+    ref.listen(authProvider.select((a) => a.session), (_, _) {
+      branches.clear();
+      _load(reset: true);
+    });
     return Scaffold(
-      appBar: AppBar(title: Text(s.commits)),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _commits.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        children: [
-                          YumehubGroupedSection(
-                            children: [
-                              for (final c in _commits)
-                                YumehubListRow(
-                                  leading: UserAvatar(
-                                    url: c.authorAvatar,
-                                    name: c.authorName,
-                                    size: 32,
-                                  ),
-                                  title: c.title,
-                                  subtitle:
-                                      '${c.authorName} · ${c.shortSha} · ${formatRelativeTime(c.date, isZh: s.isZh)}',
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => CommitDetailPage(
-                                        owner: widget.owner,
-                                        repo: widget.repo,
-                                        sha: c.sha,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
+      appBar: MoeBar(
+        title: branch.isEmpty ? s.commits : branch,
+        actions: [
+          MoeAction(
+            LucideIcons.folderGit2,
+            s.isZh ? '切换分支' : 'Switch branch',
+            _choose,
+          ),
+        ],
+      ),
+      body: commits.isEmpty
+          ? loading
+                ? const LoadingView()
+                : failed
+                ? ErrorRetryView(
+                    message: s.isZh ? '无法加载提交' : 'Unable to load commits',
+                    retryLabel: s.retry,
+                    onRetry: _load,
+                  )
+                : Center(child: Text(s.noData))
+          : RefreshIndicator(
+              onRefresh: () => _load(reset: true),
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) {
+                  if (n.metrics.extentAfter < 320 && !failed) _load();
+                  return false;
+                },
+                child: ListView.separated(
+                  key: PageStorageKey((
+                    branch,
+                    ref.watch(authProvider.select((a) => a.session)),
+                  )),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    16,
+                    12,
+                    24 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  itemCount: commits.length + (more ? 1 : 0),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (context, index) {
+                    if (index == commits.length) {
+                      return loading
+                          ? const SizedBox(height: 54, child: LoadingView())
+                          : TextButton(
+                              onPressed: _load,
+                              child: Text(
+                                failed
+                                    ? s.retry
+                                    : s.isZh
+                                    ? '加载更多'
+                                    : 'Load more',
+                              ),
+                            );
+                    }
+                    return CommitCard(
+                      owner: widget.owner,
+                      repo: widget.repo,
+                      commit: commits[index],
+                    );
+                  },
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class CommitCard extends ConsumerWidget {
+  const CommitCard({
+    super.key,
+    required this.owner,
+    required this.repo,
+    required this.commit,
+  });
+  final String owner, repo;
+  final CommitItem commit;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final zh = ref.watch(appPreferencesProvider).strings.isZh;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final author = commit.authorLogin ?? commit.authorName;
+    return Material(
+      color: YumehubColors.elevatedBackground(dark),
+      borderRadius: BorderRadius.circular(27),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(
+          context,
+          MoePageRoute(
+            builder: (_) =>
+                CommitDetailPage(owner: owner, repo: repo, sha: commit.sha),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 15, 16, 15),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                commit.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  height: 1.35,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  UserAvatar(url: commit.authorAvatar, name: author, size: 24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14),
                     ),
+                  ),
+                  Text(
+                    formatRelativeTime(commit.date, isZh: zh),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: YumehubColors.secondaryText(dark),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -171,83 +297,85 @@ class _CommitDetailPageState extends ConsumerState<CommitDetailPage> {
     final c = _commit;
 
     return Scaffold(
-      appBar: AppBar(title: Text(widget.sha.substring(0, 7))),
+      appBar: MoeBar(
+        title: widget.sha.length > 7 ? widget.sha.substring(0, 7) : widget.sha,
+      ),
       body: _loading
           ? const LoadingView()
           : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : c == null
-                  ? EmptyStateView(message: s.noData)
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: YumehubColors.elevatedBackground(isDark),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                c.message,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  UserAvatar(
-                                    url: c.authorAvatar,
-                                    name: c.authorName,
-                                    size: 24,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '${c.authorName} · ${formatRelativeTime(c.date, isZh: s.isZh)}',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: YumehubColors.secondaryText(isDark),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (c.additions != null || c.deletions != null) ...[
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Text(
-                                      '+${c.additions ?? 0}',
-                                      style: TextStyle(
-                                        color: YumehubColors.openGreen(isDark),
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      '-${c.deletions ?? 0}',
-                                      style: TextStyle(
-                                        color: YumehubColors.closedRed(isDark),
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
+          ? ErrorRetryView(
+              message: _error!,
+              retryLabel: s.retry,
+              onRetry: _load,
+            )
+          : c == null
+          ? EmptyStateView(message: s.noData)
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: YumehubColors.elevatedBackground(isDark),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        c.message,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
                         ),
-                        const SizedBox(height: 16),
-                        for (final f in c.files) DiffFileCard(file: f),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          UserAvatar(
+                            url: c.authorAvatar,
+                            name: c.authorName,
+                            size: 24,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${c.authorName} · ${formatRelativeTime(c.date, isZh: s.isZh)}',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: YumehubColors.secondaryText(isDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.additions != null || c.deletions != null) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Text(
+                              '+${c.additions ?? 0}',
+                              style: TextStyle(
+                                color: YumehubColors.openGreen(isDark),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              '-${c.deletions ?? 0}',
+                              style: TextStyle(
+                                color: YumehubColors.closedRed(isDark),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
-                    ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                for (final f in c.files) DiffFileCard(file: f),
+              ],
+            ),
     );
   }
 }
@@ -277,8 +405,11 @@ class DiffFileCard extends StatelessWidget {
             color: YumehubColors.raisedBackground(isDark),
             child: Row(
               children: [
-                Icon(CupertinoIcons.doc_text,
-                    size: 15, color: YumehubColors.secondaryText(isDark)),
+                Icon(
+                  CupertinoIcons.doc_text,
+                  size: 15,
+                  color: YumehubColors.secondaryText(isDark),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -321,12 +452,14 @@ class DiffFileCard extends StatelessWidget {
                         vertical: 1.5,
                       ),
                       color: line.startsWith('+')
-                          ? YumehubColors.openGreen(isDark)
-                              .withValues(alpha: 0.14)
+                          ? YumehubColors.openGreen(
+                              isDark,
+                            ).withValues(alpha: 0.14)
                           : line.startsWith('-')
-                              ? YumehubColors.closedRed(isDark)
-                                  .withValues(alpha: 0.14)
-                              : null,
+                          ? YumehubColors.closedRed(
+                              isDark,
+                            ).withValues(alpha: 0.14)
+                          : null,
                       child: Text(
                         line,
                         style: TextStyle(

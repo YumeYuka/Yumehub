@@ -1,4 +1,6 @@
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'dart:math' as math;
+import 'oauth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,100 +29,60 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       _error = null;
     });
     try {
-      final authUrl = Uri.https('github.com', '/login/oauth/authorize', {
-        'client_id': GitHubAuthConstants.clientId,
-        'redirect_uri': GitHubAuthConstants.redirectUri,
-        'scope': GitHubAuthConstants.scope,
-        'allow_signup': 'false',
-      }).toString();
-
-      final result = await FlutterWebAuth2.authenticate(
-        url: authUrl,
-        callbackUrlScheme: 'github',
+      final attempt = OAuthAttempt(Uri.parse(GitHubAuthConstants.redirectUri));
+      final url = attempt.authorize(
+        GitHubAuthConstants.clientId,
+        GitHubAuthConstants.scope,
       );
-      final code = Uri.parse(result).queryParameters['code'];
-      if (code == null || code.isEmpty) {
-        throw Exception('未获取到授权码');
-      }
-      final token = await GitHubClient.exchangeCodeForToken(code);
+      final result = await FlutterWebAuth2.authenticate(
+        url: url.toString(),
+        callbackUrlScheme: attempt.redirect.scheme,
+      );
+      if (!mounted) return;
+      final token = await GitHubClient.exchangeCodeForToken(
+        attempt.accept(result),
+        verifier: attempt.verifier,
+      );
+      if (!mounted) return;
       await ref.read(authProvider.notifier).signInWithToken(token);
       if (mounted && widget.isAddingAccount) {
         Navigator.of(context).pop();
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(
+          () => _error = signInError(
+            e,
+            ref.read(appPreferencesProvider).strings.isZh,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  void _showTokenSheet() {
+  Future<void> _showTokenSheet() async {
+    if (_loading) return;
     final s = ref.read(appPreferencesProvider).strings;
-    final ctrl = TextEditingController();
-    showModalBottomSheet<void>(
+    final token = await showMoePanel<String>(
       context: context,
-      isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          8,
-          20,
-          MediaQuery.of(ctx).viewInsets.bottom + 24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              s.signInWithToken,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              obscureText: true,
-              decoration: InputDecoration(
-                hintText: s.tokenHint,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  setState(() {
-                    _loading = true;
-                    _error = null;
-                  });
-                  try {
-                    await ref
-                        .read(authProvider.notifier)
-                        .signInWithToken(ctrl.text);
-                    if (mounted && widget.isAddingAccount) {
-                      Navigator.of(context).pop();
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      setState(
-                        () => _error = e.toString().replaceFirst('Exception: ', ''),
-                      );
-                    }
-                  } finally {
-                    if (mounted) setState(() => _loading = false);
-                  }
-                },
-                child: Text(s.confirm),
-              ),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _TokenForm(),
     );
+    if (!mounted || token == null || token.isEmpty) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await ref.read(authProvider.notifier).signInWithToken(token);
+      if (mounted && widget.isAddingAccount) Navigator.of(context).pop();
+    } catch (error) {
+      if (mounted) setState(() => _error = signInError(error, s.isZh));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -131,9 +93,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final contentColor = isDark ? Colors.white : Colors.black;
 
     return Scaffold(
-      appBar: widget.isAddingAccount
-          ? AppBar(title: Text(s.addAccount))
-          : null,
+      appBar: widget.isAddingAccount ? MoeBar(title: s.addAccount) : null,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -171,7 +131,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         ),
                       ),
                       GestureDetector(
-                        onLongPress: _showTokenSheet,
+                        onLongPress: _loading ? null : _showTokenSheet,
                         child: Text(
                           s.isZh ? '使用 GitHub 账号登录' : 'Sign in with GitHub',
                           style: TextStyle(
@@ -206,7 +166,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         width: double.infinity,
                         height: 52,
                         child: FilledButton(
-                          onPressed: _loading ? null : _signInOAuth,
+                          onPressed: _loading
+                              ? null
+                              : GitHubAuthConstants.oauthConfigured
+                              ? _signInOAuth
+                              : _showTokenSheet,
                           style: FilledButton.styleFrom(
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(26),
@@ -215,7 +179,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           child: _loading
                               ? const CupertinoActivityIndicator()
                               : Text(
-                                  s.isZh ? '继续' : 'Continue',
+                                  GitHubAuthConstants.oauthConfigured
+                                      ? (s.isZh ? '继续' : 'Continue')
+                                      : s.signInWithToken,
                                   style: const TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w400,
@@ -415,4 +381,70 @@ class _DotFieldPainter extends CustomPainter {
       oldDelegate.tick != tick ||
       oldDelegate.ink != ink ||
       oldDelegate.belowTitle != belowTitle;
+}
+
+class _TokenForm extends ConsumerStatefulWidget {
+  const _TokenForm();
+  @override
+  ConsumerState<_TokenForm> createState() => _TokenFormState();
+}
+
+class _TokenFormState extends ConsumerState<_TokenForm> {
+  final controller = TextEditingController();
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  void submit() {
+    final value = controller.text.trim();
+    if (value.isNotEmpty) Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(appPreferencesProvider).strings;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        8,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            s.signInWithToken,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            enableIMEPersonalizedLearning: false,
+            decoration: InputDecoration(
+              hintText: s.tokenHint,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => submit(),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ValueListenableBuilder(
+              valueListenable: controller,
+              builder: (_, value, _) => FilledButton(
+                onPressed: value.text.trim().isEmpty ? null : submit,
+                child: Text(s.confirm),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

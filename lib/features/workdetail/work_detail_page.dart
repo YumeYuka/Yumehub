@@ -1,15 +1,21 @@
-import 'package:flutter/cupertino.dart';
+import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:yumehub/core/locale/app_strings.dart';
 import 'package:yumehub/core/state/app_state.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
-import 'package:yumehub/core/utils/time_format.dart';
+import 'package:yumehub/data/api/github_client.dart';
+import 'package:yumehub/data/api/work_activity.dart';
 import 'package:yumehub/data/models/github_models.dart';
-import 'package:yumehub/features/commitdetail/commits_page.dart';
-import 'package:yumehub/ui/widgets/avatar_view.dart';
+import 'package:yumehub/features/worklist/work_card.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
-import 'package:yumehub/ui/widgets/markdown_view.dart';
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
+import 'pull_changes.dart';
+import 'work_activity_view.dart';
+import 'work_reply.dart';
 
 class WorkDetailPage extends ConsumerStatefulWidget {
   const WorkDetailPage({
@@ -18,588 +24,711 @@ class WorkDetailPage extends ConsumerStatefulWidget {
     required this.repo,
     required this.number,
     required this.isPullRequest,
+    this.title,
+    this.onChanged,
   });
-
-  final String owner;
-  final String repo;
+  final String owner, repo;
+  final String? title;
   final int number;
   final bool isPullRequest;
-
+  final VoidCallback? onChanged;
   @override
   ConsumerState<WorkDetailPage> createState() => _WorkDetailPageState();
 }
 
 class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
-  WorkItem? _item;
-  List<WorkComment> _comments = const [];
-  bool _loading = true;
-  String? _error;
-  final _replyCtrl = TextEditingController();
-  bool _sending = false;
-
+  WorkItem? item;
+  WorkAccess? access;
+  final events = <String, WorkEvent>{};
+  final sent = <String, WorkEvent>{};
+  final scroll = ScrollController();
+  int generation = 0, page = 1;
+  bool loading = false,
+      failed = false,
+      more = true,
+      commentsOnly = false,
+      loadingEvents = false,
+      eventError = false,
+      busy = false,
+      collapsed = false;
+  late final session = ref.read(authProvider).session;
+  bool get active => mounted && ref.read(authProvider).session == session;
+  GitHubClient get api => ref.read(githubClientProvider);
+  Uri get url => Uri.https(
+    'github.com',
+    '/${widget.owner}/${widget.repo}/${widget.isPullRequest ? 'pull' : 'issues'}/${widget.number}',
+  );
   @override
   void initState() {
     super.initState();
+    scroll.addListener(_scroll);
     _load();
   }
 
   @override
   void dispose() {
-    _replyCtrl.dispose();
+    scroll.dispose();
     super.dispose();
   }
 
+  void _scroll() {
+    final hide = scroll.offset > 78;
+    if (collapsed != hide) setState(() => collapsed = hide);
+    if (scroll.position.extentAfter < 360 &&
+        more &&
+        !eventError &&
+        !loadingEvents) {
+      _activity(generation);
+    }
+  }
+
+  Future<WorkItem> _fetch() => api.getWorkDetail(
+    widget.owner,
+    widget.repo,
+    widget.number,
+    isPullRequest: widget.isPullRequest,
+  );
   Future<void> _load() async {
+    if (!active || busy) return;
+    final id = ++generation;
     setState(() {
-      _loading = true;
-      _error = null;
+      loading = true;
+      failed = false;
+      access = null;
+      page = 1;
+      more = true;
+      commentsOnly = false;
+      loadingEvents = false;
+      events.clear();
     });
+    await Future.wait([_details(id), _activity(id)]);
+  }
+
+  Future<void> _details(int id) async {
     try {
-      final client = ref.read(githubClientProvider);
-      final res = await Future.wait([
-        client.getWorkDetail(
-          widget.owner,
-          widget.repo,
-          widget.number,
-          isPullRequest: widget.isPullRequest,
-        ),
-        client.getWorkComments(widget.owner, widget.repo, widget.number),
-      ]);
-      if (mounted) {
-        setState(() {
-          _item = res[0] as WorkItem;
-          _comments = res[1] as List<WorkComment>;
-          _loading = false;
-        });
+      final data = await _fetch();
+      if (!active || id != generation) return;
+      setState(() {
+        item = data;
+        loading = false;
+      });
+      if (api.authenticated && data.nodeId != null) {
+        try {
+          final rights = await api.workAccess(data.nodeId!);
+          if (active && id == generation) setState(() => access = rights);
+        } catch (_) {
+          /* Read-only REST content stays available. */
+        }
       }
-    } catch (e) {
-      if (mounted) {
+    } catch (_) {
+      if (active && id == generation) {
         setState(() {
-          _error = e.toString();
-          _loading = false;
+          loading = false;
+          failed = true;
         });
       }
     }
   }
 
-  Future<void> _sendReply() async {
-    final text = _replyCtrl.text.trim();
-    if (text.isEmpty || _sending) return;
-    setState(() => _sending = true);
+  Future<void> _activity(int id) async {
+    if (!active || loadingEvents || !more) return;
+    setState(() {
+      loadingEvents = true;
+      eventError = false;
+    });
+    final current = page;
+    Future<List<Map<String, dynamic>>> read(bool fallback) => api.workActivity(
+      widget.owner,
+      widget.repo,
+      widget.number,
+      page: current,
+      commentsOnly: fallback,
+    );
     try {
-      final comment = await ref.read(githubClientProvider).createComment(
-            widget.owner,
-            widget.repo,
-            widget.number,
-            text,
-          );
-      _replyCtrl.clear();
-      if (mounted) {
-        setState(() => _comments = [..._comments, comment]);
+      var fallback = commentsOnly;
+      List<Map<String, dynamic>> rows;
+      try {
+        rows = await read(fallback);
+      } catch (_) {
+        if (current != 1 || !active || id != generation) rethrow;
+        fallback = true;
+        rows = await read(true);
       }
-    } catch (e) {
-      if (mounted) {
+      if (!active || id != generation) return;
+      final decoded = rows
+          .map((r) => WorkEvent.decode(r, commentsOnly: fallback))
+          .whereType<WorkEvent>()
+          .toList();
+      setState(() {
+        commentsOnly = fallback;
+        for (final e in decoded) {
+          events[e.key] = e;
+          sent.remove(e.key);
+        }
+        more = rows.length == 50;
+        page++;
+        loadingEvents = false;
+      });
+    } catch (_) {
+      if (active && id == generation) {
+        setState(() {
+          loadingEvents = false;
+          eventError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> reply([String? quote]) async {
+    if (!active || busy || item == null) return;
+    final result = await showMoeSheet<WorkComment>(
+      context,
+      WorkReply(item!, quote: quote),
+      height: .72,
+      enableDrag: false,
+    );
+    if (!active || result == null) return;
+    final e = WorkEvent.reply(result);
+    setState(() {
+      if (!events.containsKey(e.key)) sent[e.key] = e;
+    });
+    widget.onChanged?.call();
+  }
+
+  Future<bool> confirm(String message, AppStrings s) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(message),
+          content: Text(
+            '${widget.owner}/${widget.repo} #${widget.number}\n${item!.title}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(s.confirm),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+  Future<void> mutate(
+    WorkItem snapshot,
+    AppStrings s,
+    Future<void> Function(WorkAccess) action, {
+    bool notify = true,
+  }) async {
+    if (!active ||
+        busy ||
+        loading ||
+        item != snapshot ||
+        snapshot.nodeId == null) {
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final fresh = await _fetch();
+      if (!active) return;
+      if (fresh.nodeId != snapshot.nodeId ||
+          fresh.headSha != snapshot.headSha ||
+          fresh.updatedAt != snapshot.updatedAt ||
+          fresh.state != snapshot.state ||
+          fresh.isMerged != snapshot.isMerged ||
+          fresh.isDraft != snapshot.isDraft) {
+        throw StateError('Changed');
+      }
+      final rights = await api.workAccess(snapshot.nodeId!);
+      if (!active) return;
+      await action(rights);
+      if (active && notify) widget.onChanged?.call();
+    } catch (_) {
+      if (mounted && active) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
+          SnackBar(
+            content: Text(
+              s.isZh
+                  ? '未能确认更改，请刷新核对后再操作'
+                  : 'Change not confirmed. Refresh and check before retrying.',
+            ),
+          ),
         );
       }
     } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  Future<void> _toggleState() async {
-    final item = _item;
-    if (item == null) return;
-    final next = item.state == 'open' ? 'closed' : 'open';
-    try {
-      await ref.read(githubClientProvider).updateIssueState(
-            widget.owner,
-            widget.repo,
-            widget.number,
-            next,
-          );
-      _load();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+      if (mounted && active) {
+        setState(() => busy = false);
+        await _load();
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final item = _item;
+  Future<String?> choose(
+    String title,
+    Map<String, String> options, {
+    String? selected,
+  }) => showMoeSheet<String>(
+    context,
+    Column(
+      children: [
+        MoeSheetHeader(title, onSave: null, showSave: false),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            children: [
+              YumehubGroupedSection(
+                children: [
+                  for (final e in options.entries)
+                    YumehubListRow(
+                      title: e.value,
+                      showChevron: false,
+                      trailing: selected == e.key
+                          ? const Icon(LucideIcons.check)
+                          : null,
+                      onTap: () => Navigator.pop(context, e.key),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+    height: .43,
+  );
+  Future<void> stateChange(WorkItem w, AppStrings s) async {
+    final action = w.state == 'open' ? s.closeIssue : s.reopenIssue;
+    if (await choose(s.edit, {'change': action}) == null ||
+        !active ||
+        !await confirm('$action?', s)) {
+      return;
+    }
+    await mutate(w, s, (rights) {
+      if (!rights.canClose || w.isMerged) {
+        throw StateError('Permission changed');
+      }
+      return api.updateIssueState(
+        widget.owner,
+        widget.repo,
+        widget.number,
+        w.state == 'open' ? 'closed' : 'open',
+      );
+    });
+  }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${widget.repo} #${widget.number}'),
-        actions: [
-          if (item != null && !item.isMerged)
-            TextButton(
-              onPressed: _toggleState,
-              child: Text(item.state == 'open' ? s.closeIssue : s.reopenIssue),
+  Future<void> subscription(WorkItem w, AppStrings s) async {
+    final zh = s.isZh;
+    final current = access?.subscription;
+    final choice = await choose(zh ? '通知设置' : 'Notifications', {
+      'SUBSCRIBED': zh ? '所有动态' : 'All activity',
+      'UNSUBSCRIBED': zh ? '参与或被提及时' : 'Participating and mentions',
+      'IGNORED': zh ? '忽略' : 'Ignore',
+    }, selected: current);
+    if (choice == null || choice == current) return;
+    await mutate(w, s, (rights) {
+      if (!rights.canSubscribe || rights.subscription != current) {
+        throw StateError('Changed');
+      }
+      return api.subscribeWork(w.nodeId!, choice);
+    }, notify: false);
+  }
+
+  Future<void> merge(WorkItem w, AppStrings s) async {
+    final labels = {
+      'MERGE': s.isZh ? '创建合并提交' : 'Create a merge commit',
+      'SQUASH': s.isZh ? '压缩并合并' : 'Squash and merge',
+      'REBASE': s.isZh ? '变基并合并' : 'Rebase and merge',
+    };
+    final choice = await choose(s.mergePr, {
+      for (final method in access!.mergeMethods(w)) method: labels[method]!,
+    });
+    if (!active ||
+        choice == null ||
+        !await confirm(
+          '${labels[choice]}?\n${w.headRef} → ${w.baseRef}\n${w.headSha}',
+          s,
+        )) {
+      return;
+    }
+    await mutate(w, s, (rights) {
+      if (!rights.mergeMethods(w).contains(choice)) throw StateError('Changed');
+      return api.mergeWork(w, choice);
+    });
+  }
+
+  void info(WorkItem w, AppStrings s) {
+    final zh = s.isZh;
+    final props = {
+      zh ? '仓库' : 'Repository': w.repoFullName,
+      zh ? '作者' : 'Author': w.authorLogin,
+      zh ? '创建时间' : 'Created': w.createdAt
+          ?.toLocal()
+          .toString()
+          .split('.')
+          .first,
+      zh ? '标签' : 'Labels': w.labels.map((l) => l.name).join(', '),
+      zh ? '项目' : 'Projects': access?.projects.join(', '),
+      zh ? '负责人' : 'Assignees': w.assignees.join(', '),
+      zh ? '里程碑' : 'Milestone': w.milestone,
+      zh ? '类型' : 'Type': w.issueType,
+      if (w.isPullRequest) ...{
+        s.branch: '${w.headRef} → ${w.baseRef}',
+        zh ? '评审人' : 'Reviewers': w.reviewers.join(', '),
+        zh ? '评审' : 'Review': access?.review,
+        zh ? '检查' : 'Checks': access?.checks,
+      },
+      if (w.subIssuesTotal > 0)
+        zh ? '子议题' : 'Sub-issues': '${w.subIssuesDone}/${w.subIssuesTotal}',
+    };
+    showMoeSheet<void>(
+      context,
+      Column(
+        children: [
+          MoeSheetHeader('#${w.number}', onSave: null, showSave: false),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              children: [
+                YumehubGroupedSection(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(w.title),
+                    ),
+                    for (final e in props.entries)
+                      if (e.value?.isNotEmpty == true)
+                        ListTile(
+                          title: Text(e.key),
+                          subtitle: SelectableText(e.value!),
+                        ),
+                    ListTile(
+                      leading: const Icon(LucideIcons.link),
+                      title: Text(zh ? '复制链接' : 'Copy link'),
+                      onTap: () => Clipboard.setData(
+                        ClipboardData(text: url.toString()),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
+          ),
         ],
       ),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : item == null
-                  ? EmptyStateView(message: s.noData)
-                  : Column(
-                      children: [
-                        Expanded(
-                          child: RefreshIndicator(
-                            onRefresh: _load,
-                            child: ListView(
-                              padding: const EdgeInsets.all(16),
-                              children: [
-                                _buildHeader(item, s, isDark),
-                                if (item.isPullRequest) ...[
-                                  const SizedBox(height: 12),
-                                  YumehubGroupedSection(
-                                    margin: EdgeInsets.zero,
-                                    children: [
-                                      YumehubListRow(
-                                        leading: const YumehubIconBadge(
-                                          icon: CupertinoIcons.doc_text_search,
-                                          color: Color(0xFF007AFF),
-                                        ),
-                                        title: s.changedFiles,
-                                        trailingText: item.changedFiles != null
-                                            ? '${item.changedFiles}'
-                                            : null,
-                                        onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => PullRequestDiffPage(
-                                              owner: widget.owner,
-                                              repo: widget.repo,
-                                              number: widget.number,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      YumehubListRow(
-                                        leading: const YumehubIconBadge(
-                                          icon: CupertinoIcons.clock_fill,
-                                          color: Color(0xFF5856D6),
-                                        ),
-                                        title: s.commits,
-                                        onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                PullRequestCommitsPage(
-                                              owner: widget.owner,
-                                              repo: widget.repo,
-                                              number: widget.number,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                                const SizedBox(height: 16),
-                                Text(
-                                  '${s.comments} (${_comments.length})',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: YumehubColors.secondaryText(isDark),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                for (final c in _comments)
-                                  Container(
-                                    margin: const EdgeInsets.only(bottom: 12),
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      color: YumehubColors.elevatedBackground(
-                                        isDark,
-                                      ),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            UserAvatar(
-                                              url: c.authorAvatar,
-                                              name: c.authorLogin,
-                                              size: 24,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              c.authorLogin,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                                fontSize: 13.5,
-                                              ),
-                                            ),
-                                            const Spacer(),
-                                            Text(
-                                              formatRelativeTime(
-                                                c.createdAt,
-                                                isZh: s.isZh,
-                                              ),
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color:
-                                                    YumehubColors.secondaryText(
-                                                  isDark,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 10),
-                                        YumehubMarkdownView(data: c.body),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        SafeArea(
-                          top: false,
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                            decoration: BoxDecoration(
-                              color: YumehubColors.elevatedBackground(isDark),
-                              border: Border(
-                                top: BorderSide(
-                                  color: YumehubColors.separator(isDark),
-                                  width: 0.5,
-                                ),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _replyCtrl,
-                                    minLines: 1,
-                                    maxLines: 4,
-                                    decoration: InputDecoration(
-                                      hintText: s.addComment,
-                                      border: InputBorder.none,
-                                      isDense: true,
-                                    ),
-                                  ),
-                                ),
-                                IconButton(
-                                  onPressed: _sending ? null : _sendReply,
-                                  icon: _sending
-                                      ? const CupertinoActivityIndicator()
-                                      : Icon(
-                                          CupertinoIcons.arrow_up_circle_fill,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                          size: 28,
-                                        ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
     );
   }
 
-  Widget _buildHeader(WorkItem item, dynamic s, bool isDark) {
-    final badgeColor = item.isMerged
-        ? YumehubColors.mergedPurple(isDark)
-        : item.state == 'open'
-            ? YumehubColors.openGreen(isDark)
-            : YumehubColors.closedRed(isDark);
-    final stateLabel = item.isMerged
-        ? s.merged
-        : item.state == 'open'
-            ? s.open
-            : s.closed;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: YumehubColors.elevatedBackground(isDark),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+  Widget header(WorkItem w, AppStrings s) {
+    final zh = s.isZh;
+    final tasks = RegExp(
+      r'^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]',
+      multiLine: true,
+    ).allMatches(w.body ?? '').toList();
+    final projects = access?.projects;
+    Widget chip(Widget icon, String label) => Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () => info(w, s),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  stateLabel,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: badgeColor,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              UserAvatar(
-                url: item.authorAvatar,
-                name: item.authorLogin,
-                size: 22,
-              ),
+              icon,
               const SizedBox(width: 6),
-              Expanded(
+              Flexible(
                 child: Text(
-                  '${item.authorLogin} · ${formatRelativeTime(item.createdAt, isZh: s.isZh)}',
+                  label,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: YumehubColors.secondaryText(isDark),
-                  ),
+                  style: const TextStyle(fontSize: 13),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            item.title,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+        ),
+      ),
+    );
+    return YumehubGroupedSection(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              chip(
+                WorkStatusIcon(w, zh: zh),
+                w.isMerged
+                    ? s.merged
+                    : w.state == 'closed'
+                    ? s.closed
+                    : w.isDraft
+                    ? s.draft
+                    : s.open,
+              ),
+              chip(
+                const Icon(LucideIcons.tag, size: 16),
+                w.labels.isEmpty
+                    ? (zh ? '无标签' : 'No labels')
+                    : zh
+                    ? '${w.labels.length} 个标签'
+                    : '${w.labels.length} labels',
+              ),
+              chip(
+                const Icon(LucideIcons.panelsTopLeft, size: 16),
+                projects?.firstOrNull ??
+                    (projects == null
+                        ? (zh ? '项目' : 'Projects')
+                        : (zh ? '无关联项目' : 'No projects')),
+              ),
+              if (w.issueType != null)
+                chip(const Icon(LucideIcons.circleDot, size: 16), w.issueType!),
+              if (w.isPullRequest)
+                chip(
+                  const Icon(LucideIcons.users, size: 16),
+                  w.reviewers.isEmpty
+                      ? (zh ? '无评审请求' : 'No review requests')
+                      : w.reviewers.join(', '),
+                )
+              else
+                chip(
+                  const Icon(LucideIcons.userRound, size: 16),
+                  w.assignees.isEmpty
+                      ? (zh ? '未分配' : 'Unassigned')
+                      : w.assignees.join(', '),
+                ),
+              chip(
+                const Icon(LucideIcons.listChecks, size: 16),
+                '${tasks.where((m) => m[1] != ' ').length}/${tasks.length}',
+              ),
+              if (access?.checks != null)
+                chip(
+                  const Icon(LucideIcons.circleCheck, size: 16),
+                  access!.checks!,
+                ),
+            ],
           ),
-          if (item.headRef != null && item.baseRef != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              '${item.headRef} → ${item.baseRef}',
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.primary,
+        ),
+      ],
+    );
+  }
+
+  Widget toolbar(WorkItem w, AppStrings s, bool canComment) {
+    final merging = w.isPullRequest && w.state == 'open' && !w.isMerged;
+    final canMerge = !busy && access?.mergeMethods(w).isNotEmpty == true;
+    final comment = s.isZh ? '评论' : 'Comment';
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+        child: Row(
+          children: [
+            MoeGlass(
+              child: MoeAction(
+                access?.subscription == 'IGNORED'
+                    ? LucideIcons.bellOff
+                    : LucideIcons.bell,
+                s.isZh ? '通知设置' : 'Notifications',
+                !busy && access?.canSubscribe == true
+                    ? () => subscription(w, s)
+                    : null,
               ),
             ),
-          ],
-          if (item.labels.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final l in item.labels)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Color(int.parse('FF${l.colorHex}', radix: 16))
-                          .withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(l.name, style: const TextStyle(fontSize: 11.5)),
-                  ),
-              ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: MoeGlass(
+                child: SizedBox(
+                  height: 44,
+                  child: merging
+                      ? FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: YumehubColors.openGreen(
+                              Theme.of(context).brightness == Brightness.dark,
+                            ),
+                          ),
+                          onPressed: canMerge ? () => merge(w, s) : null,
+                          child: Text(s.isZh ? '合并' : 'Merge'),
+                        )
+                      : TextButton(
+                          onPressed: canComment ? reply : null,
+                          child: Text(comment),
+                        ),
+                ),
+              ),
             ),
+            if (merging) ...[
+              const SizedBox(width: 10),
+              MoeGlass(
+                child: MoeAction(
+                  LucideIcons.messageSquare,
+                  comment,
+                  canComment ? reply : null,
+                ),
+              ),
+            ],
           ],
-          if (item.body != null && item.body!.trim().isNotEmpty) ...[
-            const SizedBox(height: 14),
-            YumehubMarkdownView(data: item.body!),
-          ],
-        ],
+        ),
       ),
     );
   }
-}
-
-class PullRequestDiffPage extends ConsumerStatefulWidget {
-  const PullRequestDiffPage({
-    super.key,
-    required this.owner,
-    required this.repo,
-    required this.number,
-  });
-
-  final String owner;
-  final String repo;
-  final int number;
-
-  @override
-  ConsumerState<PullRequestDiffPage> createState() =>
-      _PullRequestDiffPageState();
-}
-
-class _PullRequestDiffPageState extends ConsumerState<PullRequestDiffPage> {
-  List<DiffFileItem> _files = const [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await ref
-          .read(githubClientProvider)
-          .getPullRequestFiles(widget.owner, widget.repo, widget.number);
-      if (mounted) {
-        setState(() {
-          _files = list;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appPreferencesProvider).strings;
+    final auth = ref.watch(authProvider);
+    if (auth.session != session) return const Scaffold(appBar: MoeBar());
+    final zh = s.isZh, w = item;
+    final title = w?.title ?? widget.title ?? '';
+    final canComment =
+        w != null &&
+        !w.locked &&
+        !busy &&
+        !loading &&
+        !failed &&
+        auth.activeLogin != null;
+    final rows = [...events.values, ...sent.values];
     return Scaffold(
-      appBar: AppBar(title: Text(s.changedFiles)),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _files.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        for (final f in _files) DiffFileCard(file: f),
-                      ],
-                    ),
-    );
-  }
-}
-
-class PullRequestCommitsPage extends ConsumerStatefulWidget {
-  const PullRequestCommitsPage({
-    super.key,
-    required this.owner,
-    required this.repo,
-    required this.number,
-  });
-
-  final String owner;
-  final String repo;
-  final int number;
-
-  @override
-  ConsumerState<PullRequestCommitsPage> createState() =>
-      _PullRequestCommitsPageState();
-}
-
-class _PullRequestCommitsPageState
-    extends ConsumerState<PullRequestCommitsPage> {
-  List<CommitItem> _commits = const [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await ref
-          .read(githubClientProvider)
-          .getPullRequestCommits(widget.owner, widget.repo, widget.number);
-      if (mounted) {
-        setState(() {
-          _commits = list;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
-    return Scaffold(
-      appBar: AppBar(title: Text(s.commits)),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _commits.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : ListView(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      children: [
-                        YumehubGroupedSection(
-                          children: [
-                            for (final c in _commits)
-                              YumehubListRow(
-                                leading: UserAvatar(
-                                  url: c.authorAvatar,
-                                  name: c.authorName,
-                                  size: 32,
-                                ),
-                                title: c.title,
-                                subtitle: '${c.authorName} · ${c.shortSha}',
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => CommitDetailPage(
-                                      owner: widget.owner,
-                                      repo: widget.repo,
-                                      sha: c.sha,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+      appBar: MoeBar(
+        title: collapsed ? '${widget.repo} #${widget.number}' : '',
+        actions: [
+          MoeAction(
+            LucideIcons.info,
+            zh ? '信息' : 'Information',
+            w == null ? null : () => info(w, s),
+          ),
+          const SizedBox(width: 8),
+          MoeAction(
+            LucideIcons.pencil,
+            s.edit,
+            w != null && !busy && !w.isMerged && access?.canClose == true
+                ? () => stateChange(w, s)
+                : null,
+          ),
+        ],
+      ),
+      bottomNavigationBar: w == null ? null : toolbar(w, s, canComment),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          controller: scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 40),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(26, 20, 26, 20),
+              child: Text.rich(
+                TextSpan(
+                  text: title,
+                  style: const TextStyle(
+                    fontSize: 26,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  children: [
+                    TextSpan(
+                      text: ' #${widget.number}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: YumehubColors.secondaryText(
+                          Theme.of(context).brightness == Brightness.dark,
                         ),
-                      ],
+                      ),
                     ),
+                  ],
+                ),
+              ),
+            ),
+            if (busy) const LinearProgressIndicator(),
+            if (failed)
+              ErrorRetryView(
+                message: s.loadFailed,
+                retryLabel: s.retry,
+                onRetry: _load,
+              ),
+            if (w == null && !failed) const LoadingView(),
+            if (w != null) ...[
+              header(w, s),
+              const SizedBox(height: 12),
+              DiscussionCard(
+                author: w.authorLogin,
+                avatar: w.authorAvatar,
+                date: w.createdAt,
+                body: w.body ?? '',
+                url: url,
+                zh: zh,
+                quote: canComment ? reply : null,
+              ),
+              if (w.isPullRequest) ...[
+                const SizedBox(height: 16),
+                YumehubGroupedSection(
+                  header: '${w.headRef} → ${w.baseRef}',
+                  children: [
+                    for (final files in [true, false])
+                      YumehubListRow(
+                        leading: Icon(
+                          files
+                              ? LucideIcons.files
+                              : LucideIcons.gitCommitHorizontal,
+                        ),
+                        title: files ? s.changedFiles : s.commits,
+                        trailingText: files
+                            ? '${w.changedFiles ?? ''}   +${w.additions ?? 0}  −${w.deletions ?? 0}'
+                            : w.commitCount?.toString(),
+                        onTap: () => Navigator.push(
+                          context,
+                          MoePageRoute(
+                            builder: (_) => PullChanges(w, files: files),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 20, 28, 8),
+                child: Text(s.activity),
+              ),
+              if (commentsOnly)
+                TextButton(
+                  onPressed: _load,
+                  child: Text(
+                    zh ? '仅显示评论，重试完整动态' : 'Comments only. Retry full activity',
+                  ),
+                ),
+              ...rows.map(
+                (e) => ActivityView(
+                  e,
+                  key: ValueKey(e.key),
+                  url: url,
+                  zh: zh,
+                  quote: canComment ? reply : null,
+                ),
+              ),
+              if (loadingEvents)
+                const LoadingView()
+              else if (more)
+                TextButton(
+                  onPressed: () => _activity(generation),
+                  child: Text(
+                    eventError
+                        ? s.retry
+                        : zh
+                        ? '加载更多'
+                        : 'Load more',
+                  ),
+                )
+              else if (rows.isEmpty)
+                Center(child: Text(s.noData)),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

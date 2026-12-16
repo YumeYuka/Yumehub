@@ -1,13 +1,18 @@
-import 'package:flutter/cupertino.dart';
+import 'package:yumehub/ui/widgets/moe_route.dart';
+import 'file_viewer.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yumehub/core/state/app_state.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
 import 'package:yumehub/data/models/github_models.dart';
-import 'package:yumehub/ui/widgets/grouped_list.dart';
-import 'package:yumehub/ui/widgets/markdown_view.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
+import 'package:yumehub/data/api/workspace.dart';
+import 'package:yumehub/features/commitdetail/commits_page.dart';
+import 'branch_picker.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
+
+export 'file_viewer.dart';
 
 class WorkspacesPage extends ConsumerStatefulWidget {
   const WorkspacesPage({
@@ -27,325 +32,262 @@ class WorkspacesPage extends ConsumerStatefulWidget {
   ConsumerState<WorkspacesPage> createState() => _WorkspacesPageState();
 }
 
+class _TreeSnapshot {
+  List<RepoContentItem>? items;
+  CommitItem? commit;
+  bool loadingCommit = true;
+  bool failed = false;
+}
+
 class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
-  late String _branch;
-  List<String> _branches = const [];
-  List<RepoContentItem> _items = const [];
-  bool _loading = true;
-  String? _error;
-
+  late String branch = widget.defaultBranch, path = widget.path;
+  final trees = <(String, String), _TreeSnapshot>{};
+  final branches = <String, BranchResults>{};
+  late _TreeSnapshot current;
   @override
   void initState() {
     super.initState();
-    _branch = widget.defaultBranch;
-    _load();
+    _open(path);
   }
 
-  Future<void> _load() async {
+  Future<void> _open(String next, {bool refresh = false}) async {
+    final key = (branch, next);
+    final cached = trees.remove(key);
+    final tree = refresh || cached == null ? _TreeSnapshot() : cached;
+    trees[key] = tree;
+    if (trees.length > 24) trees.remove(trees.keys.first);
     setState(() {
-      _loading = true;
-      _error = null;
+      path = next;
+      current = tree;
     });
-    try {
-      final client = ref.read(githubClientProvider);
-      final items = await client.getContents(
-        widget.owner,
-        widget.repo,
-        path: widget.path,
-        ref: _branch,
-      );
-      if (_branches.isEmpty) {
-        _branches = await client.getBranches(widget.owner, widget.repo);
+    if (identical(cached, tree)) return;
+    final client = ref.read(githubClientProvider);
+    Future<void> latest() async {
+      try {
+        final commits = await client.getCommits(
+          widget.owner,
+          widget.repo,
+          sha: key.$1,
+          path: next,
+          perPage: 1,
+        );
+        tree.commit = commits.firstOrNull;
+      } catch (_) {
+        /* A failed history request must not hide a readable directory. */
+      } finally {
+        tree.loadingCommit = false;
+        if (mounted && current == tree) setState(() {});
       }
-      if (mounted) {
-        setState(() {
-          _items = items;
-          _loading = false;
-        });
+    }
+
+    Future<void> contents() async {
+      try {
+        tree.items = await client.getContents(
+          widget.owner,
+          widget.repo,
+          path: next,
+          ref: key.$1,
+        );
+      } catch (_) {
+        tree.failed = true;
+      } finally {
+        if (mounted && current == tree) setState(() {});
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
+    }
+
+    await Future.wait([latest(), contents()]);
+  }
+
+  void _back() {
+    if (path.isEmpty) {
+      Navigator.maybePop(context);
+      return;
+    }
+    final index = path.lastIndexOf('/');
+    _open(index < 0 ? '' : path.substring(0, index));
+  }
+
+  Future<void> _choose() async {
+    final result = await showMoeSheet<String>(
+      context,
+      BranchPicker(
+        owner: widget.owner,
+        repo: widget.repo,
+        selected: branch,
+        cache: branches,
+      ),
+    );
+    if (result != null && mounted && branch != result) {
+      branch = result;
+      _open(path);
     }
   }
 
-  void _pickBranch() {
-    if (_branches.isEmpty) return;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => ListView(
-        shrinkWrap: true,
-        children: [
-          for (final b in _branches)
-            ListTile(
-              title: Text(b),
-              trailing: b == _branch ? const Icon(CupertinoIcons.check_mark) : null,
-              onTap: () {
-                Navigator.pop(context);
-                setState(() => _branch = b);
-                _load();
-              },
-            ),
-        ],
+  Future<void> _enter(RepoContentItem item) async {
+    if (item.isDir) {
+      _open(item.path);
+      return;
+    }
+    await Navigator.push<void>(
+      context,
+      MoePageRoute(
+        builder: (_) => FileViewerPage(
+          owner: widget.owner,
+          repo: widget.repo,
+          path: item.path,
+          branch: branch,
+          onCommitted: (changed) {
+            if (!mounted) return;
+            trees.removeWhere((k, _) => k.$1 == changed);
+            if (changed == branch) _open(path);
+          },
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
-    final title =
-        widget.path.isEmpty ? widget.repo : widget.path.split('/').last;
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(title),
-        actions: [
-          TextButton.icon(
-            onPressed: _pickBranch,
-            icon: const Icon(CupertinoIcons.arrow_branch, size: 15),
-            label: Text(_branch),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _items.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : ListView(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      children: [
-                        YumehubGroupedSection(
-                          header: widget.path.isEmpty ? '/' : widget.path,
-                          children: [
-                            for (final item in _items)
-                              YumehubListRow(
-                                leading: Icon(
-                                  item.isDir
-                                      ? CupertinoIcons.folder_fill
-                                      : CupertinoIcons.doc_text,
-                                  color: item.isDir
-                                      ? const Color(0xFF007AFF)
-                                      : YumehubColors.secondaryText(
-                                          Theme.of(context).brightness ==
-                                              Brightness.dark,
-                                        ),
-                                  size: 20,
-                                ),
-                                title: item.name,
-                                trailingText: item.isDir
-                                    ? null
-                                    : _formatBytes(item.size),
-                                onTap: () {
-                                  if (item.isDir) {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => WorkspacesPage(
-                                          owner: widget.owner,
-                                          repo: widget.repo,
-                                          defaultBranch: _branch,
-                                          path: item.path,
-                                        ),
-                                      ),
-                                    );
-                                  } else {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => FileViewerPage(
-                                          owner: widget.owner,
-                                          repo: widget.repo,
-                                          path: item.path,
-                                          branch: _branch,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-    );
-  }
-
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '${bytes}B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)}KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
-  }
-}
-
-class FileViewerPage extends ConsumerStatefulWidget {
-  const FileViewerPage({
-    super.key,
-    required this.owner,
-    required this.repo,
-    required this.path,
-    required this.branch,
-  });
-
-  final String owner;
-  final String repo;
-  final String path;
-  final String branch;
-
-  @override
-  ConsumerState<FileViewerPage> createState() => _FileViewerPageState();
-}
-
-class _FileViewerPageState extends ConsumerState<FileViewerPage> {
-  String _content = '';
-  bool _loading = true;
-  String? _error;
-  bool _renderMarkdown = false;
-  double _fontSize = 12.5;
-
-  bool get _isMarkdown =>
-      widget.path.toLowerCase().endsWith('.md') ||
-      widget.path.toLowerCase().endsWith('.markdown');
-
-  @override
-  void initState() {
-    super.initState();
-    _renderMarkdown = _isMarkdown;
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
+    final s = ref.watch(appPreferencesProvider).strings, zh = s.isZh;
+    final session = ref.watch(authProvider.select((a) => a.session));
+    ref.listen(authProvider.select((a) => a.session), (_, _) {
+      trees.clear();
+      branches.clear();
+      _open(path);
     });
-    try {
-      final text = await ref.read(githubClientProvider).getFileContent(
-            widget.owner,
-            widget.repo,
-            widget.path,
-            ref: widget.branch,
-          );
-      if (mounted) {
-        setState(() {
-          _content = text;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = ref.watch(appPreferencesProvider).strings;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fileName = widget.path.split('/').last;
-    final lines = _content.split('\n');
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(fileName),
-        actions: [
-          if (_isMarkdown)
-            IconButton(
-              icon: Icon(
-                _renderMarkdown
-                    ? CupertinoIcons.chevron_left_slash_chevron_right
-                    : CupertinoIcons.doc_richtext,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final items = current.items;
+    return PopScope(
+      canPop: path.isEmpty,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && path.isNotEmpty) _back();
+      },
+      child: Scaffold(
+        appBar: MoeBar(
+          title: 'Workspaces',
+          onBack: _back,
+          actions: [
+            MoeAction(
+              LucideIcons.folderGit,
+              zh ? '提交历史' : 'Commit history',
+              () => Navigator.push(
+                context,
+                MoePageRoute(
+                  builder: (_) => CommitsPage(
+                    owner: widget.owner,
+                    repo: widget.repo,
+                    branch: branch,
+                  ),
+                ),
               ),
-              onPressed: () =>
-                  setState(() => _renderMarkdown = !_renderMarkdown),
             ),
-          IconButton(
-            icon: const Icon(CupertinoIcons.doc_on_doc),
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: _content));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(s.copied)),
-              );
-            },
-          ),
-        ],
-      ),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _renderMarkdown
-                  ? SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: YumehubMarkdownView(data: _content),
-                    )
-                  : GestureDetector(
-                      onScaleUpdate: (details) {
-                        if (details.scale != 1.0) {
-                          setState(() {
-                            _fontSize = (_fontSize * details.scale)
-                                .clamp(9.0, 22.0);
-                          });
-                        }
-                      },
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(12),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (var i = 0; i < lines.length; i++)
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    SizedBox(
-                                      width: 42,
-                                      child: Text(
-                                        '${i + 1}',
-                                        textAlign: TextAlign.right,
-                                        style: TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: _fontSize,
-                                          color: YumehubColors.tertiaryText(
-                                            isDark,
+            MoeAction(
+              LucideIcons.folderGit2,
+              zh ? '切换分支' : 'Switch branch',
+              _choose,
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
+            child: Column(
+              children: [
+                if (current.loadingCommit || current.commit != null) ...[
+                  if (current.loadingCommit)
+                    const SizedBox(height: 82, child: LoadingView())
+                  else
+                    CommitCard(
+                      owner: widget.owner,
+                      repo: widget.repo,
+                      commit: current.commit!,
+                    ),
+                  const SizedBox(height: 12),
+                ],
+                Flexible(
+                  child: current.failed
+                      ? ErrorRetryView(
+                          message: zh
+                              ? '当前分支无法读取此目录'
+                              : 'Directory unavailable on this branch',
+                          retryLabel: s.retry,
+                          onRetry: () => _open(path, refresh: true),
+                        )
+                      : items == null
+                      ? const LoadingView()
+                      : items.isEmpty
+                      ? Center(child: Text(s.noData))
+                      : Material(
+                          color: YumehubColors.elevatedBackground(dark),
+                          clipBehavior: Clip.antiAlias,
+                          borderRadius: BorderRadius.circular(27),
+                          child: RefreshIndicator(
+                            onRefresh: () => _open(path, refresh: true),
+                            child: ListView.builder(
+                              key: PageStorageKey((session, branch, path)),
+                              primary: false,
+                              shrinkWrap: true,
+                              itemExtent: 52,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: EdgeInsets.zero,
+                              itemCount: items.length,
+                              itemBuilder: (context, i) {
+                                final entry = items[i];
+                                return InkWell(
+                                  onTap: () => _enter(entry),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 44,
+                                        child: Icon(
+                                          entry.isDir
+                                              ? LucideIcons.folder
+                                              : LucideIcons.file,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Container(
+                                          alignment: Alignment.centerLeft,
+                                          padding: const EdgeInsets.only(
+                                            right: 14,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            border: i == 0
+                                                ? null
+                                                : Border(
+                                                    top: BorderSide(
+                                                      width: .4,
+                                                      color: Theme.of(
+                                                        context,
+                                                      ).dividerColor,
+                                                    ),
+                                                  ),
+                                          ),
+                                          child: Text(
+                                            entry.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    SelectableText(
-                                      lines[i],
-                                      style: TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: _fontSize,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                            ],
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'package:yumehub/ui/widgets/moe_scaffold.dart';
+import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,11 +13,7 @@ import 'package:yumehub/ui/widgets/markdown_view.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
 class DiscussionsPage extends ConsumerStatefulWidget {
-  const DiscussionsPage({
-    super.key,
-    required this.owner,
-    required this.repo,
-  });
+  const DiscussionsPage({super.key, required this.owner, required this.repo});
 
   final String owner;
   final String repo;
@@ -66,50 +64,52 @@ class _DiscussionsPageState extends ConsumerState<DiscussionsPage> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(title: Text(s.discussions)),
+      appBar: MoeBar(title: s.discussions),
       body: _loading
           ? const LoadingView()
           : _error != null
-              ? ErrorRetryView(
-                  message: _error!,
-                  retryLabel: s.retry,
-                  onRetry: _load,
-                )
-              : _items.isEmpty
-                  ? EmptyStateView(message: s.noData)
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        children: [
-                          YumehubGroupedSection(
-                            children: [
-                              for (final d in _items)
-                                YumehubListRow(
-                                  leading: YumehubIconBadge(
-                                    icon: d.isAnswered
-                                        ? CupertinoIcons.checkmark_seal_fill
-                                        : CupertinoIcons.chat_bubble_2_fill,
-                                    color: d.isAnswered
-                                        ? YumehubColors.openGreen(isDark)
-                                        : const Color(0xFF5856D6),
+          ? ErrorRetryView(
+              message: _error!,
+              retryLabel: s.retry,
+              onRetry: _load,
+            )
+          : _items.isEmpty
+          ? EmptyStateView(message: s.noData)
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                children: [
+                  YumehubGroupedSection(
+                    children: [
+                      for (final d in _items)
+                        YumehubListRow(
+                          leading: YumehubIconBadge(
+                            icon: d.isAnswered
+                                ? CupertinoIcons.checkmark_seal_fill
+                                : CupertinoIcons.chat_bubble_2_fill,
+                            color: d.isAnswered
+                                ? YumehubColors.openGreen(isDark)
+                                : YumehubColors.mergedPurple(
+                                    Theme.of(context).brightness ==
+                                        Brightness.dark,
                                   ),
-                                  title: d.title,
-                                  subtitle:
-                                      '${d.categoryName} · ${d.authorLogin} · ${formatRelativeTime(d.createdAt, isZh: s.isZh)}',
-                                  trailingText: '${d.commentsCount}',
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          DiscussionDetailPage(item: d),
-                                    ),
-                                  ),
-                                ),
-                            ],
                           ),
-                        ],
-                      ),
-                    ),
+                          title: d.title,
+                          subtitle:
+                              '${d.categoryName} · ${d.authorLogin} · ${formatRelativeTime(d.createdAt, isZh: s.isZh)}',
+                          trailingText: '${d.commentsCount}',
+                          onTap: () => Navigator.of(context).push(
+                            MoePageRoute(
+                              builder: (_) => DiscussionDetailPage(item: d),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
     );
   }
 }
@@ -125,7 +125,7 @@ class DiscussionDetailPage extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(title: Text('#${item.number}')),
+      appBar: MoeBar(title: '#${item.number}'),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

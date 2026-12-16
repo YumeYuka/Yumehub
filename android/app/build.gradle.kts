@@ -17,6 +17,12 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "moe.yumeyuka.yumehub.flutter"
+        val isFixture = providers.environmentVariable("YUME_INTEGRATION").orNull == "true"
+        manifestPlaceholders["appTitle"] = if (isFixture) "Yumehub UI Test" else "Yumehub Flutter"
+        manifestPlaceholders["authScheme"] = if (isFixture) "yumehub-fixture" else "github"
+        if (isFixture) {
+            applicationIdSuffix = ".uitest"
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

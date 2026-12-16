@@ -43,3 +43,21 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Android / Gradle outputs left in place when switching from Moe
+/.gradle/
+/.kotlin/
+/local.properties
+/build-logic/.gradle/
+/build-logic/.kotlin/
+/build-logic/build/
+/app/build/
+/core/*/build/
+/data/build/
+/locale/build/
+/feature/*/build/
+/markdown/*/build/
+/pack/build/
+/ui/build/
+/third_party/glasmio/
+/pack/.cxx/
