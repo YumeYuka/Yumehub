@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -125,8 +126,12 @@ class _MarkdownImageState extends State<MarkdownImage> {
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final retry = InkWell(
-      onTap: () =>
-          setState(() => file = _ImageFile.load(widget.src, widget.localFile)),
+      onTap: () {
+        final retry = _ImageFile.load(widget.src, widget.localFile);
+        setState(() {
+          file = retry;
+        });
+      },
       child: Text(
         '↻ ${widget.alt.isEmpty ? (zh ? '重试' : 'Retry') : widget.alt}',
         style: const TextStyle(fontSize: 12),
@@ -148,10 +153,13 @@ class _MarkdownImageState extends State<MarkdownImage> {
           return SizedBox(
             width: widget.width ?? 50,
             height: widget.height ?? 30,
-            child: const Center(
+            child: Center(
               child: SizedBox.square(
                 dimension: 15,
-                child: CircularProgressIndicator(strokeWidth: 1.5),
+                child: MoeProgressRing(
+                  size: 15,
+                  semanticsLabel: zh ? '加载图片' : 'Loading image',
+                ),
               ),
             ),
           );

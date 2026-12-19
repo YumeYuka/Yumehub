@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
@@ -13,7 +14,7 @@ class LoadingView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const CupertinoActivityIndicator(radius: 13),
+          const MoeProgressRing(),
           if (message != null) ...[
             const SizedBox(height: 12),
             Text(
@@ -73,10 +74,7 @@ class ErrorRetryView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            FilledButton.tonal(
-              onPressed: onRetry,
-              child: Text(retryLabel),
-            ),
+            FilledButton.tonal(onPressed: onRetry, child: Text(retryLabel)),
           ],
         ),
       ),
@@ -103,11 +101,7 @@ class EmptyStateView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 40,
-              color: YumehubColors.tertiaryText(isDark),
-            ),
+            Icon(icon, size: 40, color: YumehubColors.tertiaryText(isDark)),
             const SizedBox(height: 10),
             Text(
               message,

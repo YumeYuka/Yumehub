@@ -219,10 +219,19 @@ class GitHubClient {
         .toList();
   }
 
-  Future<List<RepoItem>> getMyRepos({int page = 1}) async {
+  Future<List<RepoItem>> getMyRepos({int page = 1}) =>
+      getMyReposByType('all', page: page);
+  Future<List<RepoItem>> getMyReposByType(String type, {int page = 1}) async {
     final res = await _dio.get<List<dynamic>>(
       '/user/repos',
-      queryParameters: {'sort': 'updated', 'page': page, 'per_page': 30},
+      queryParameters: {
+        'sort': 'updated',
+        'page': page,
+        'per_page': 30,
+        if (type == 'owner') 'affiliation': 'owner',
+        if (type == 'member') 'affiliation': 'collaborator,organization_member',
+        if (type == 'public' || type == 'private') 'visibility': type,
+      },
     );
     return res.data!
         .whereType<Map<String, dynamic>>()
@@ -281,26 +290,6 @@ class GitHubClient {
 
   Future<void> markAllNotificationsRead() async {
     await _dio.put<void>('/notifications');
-  }
-
-  Future<List<RepoItem>> getTrendingRepos({
-    String since = 'daily',
-    String? language,
-  }) async {
-    final days = switch (since) {
-      'weekly' => 7,
-      'monthly' => 30,
-      _ => 2,
-    };
-    final date = DateTime.now()
-        .subtract(Duration(days: days))
-        .toIso8601String()
-        .split('T')
-        .first;
-    final langFilter = (language != null && language.isNotEmpty)
-        ? ' language:$language'
-        : '';
-    return searchRepositories('created:>$date$langFilter', sort: 'stars');
   }
 
   Future<List<RepoItem>> searchRepositories(

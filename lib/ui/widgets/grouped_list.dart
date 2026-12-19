@@ -2,11 +2,27 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
 
+/// Sheet groups use wider cell insets and a distinct palette in Glasmio.
+class MoeSheetScope extends InheritedWidget {
+  const MoeSheetScope({
+    super.key,
+    required this.translucent,
+    required super.child,
+  });
+  final bool translucent;
+  static MoeSheetScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MoeSheetScope>();
+  @override
+  bool updateShouldNotify(MoeSheetScope old) => translucent != old.translucent;
+}
+
 class YumehubGroupedSection extends StatelessWidget {
   const YumehubGroupedSection({
     super.key,
     this.header,
     this.dividerIndent = 52,
+    this.roundTop = true,
+    this.roundBottom = true,
     this.trailing,
     this.footer,
     required this.children,
@@ -15,6 +31,7 @@ class YumehubGroupedSection extends StatelessWidget {
 
   final String? header;
   final double dividerIndent;
+  final bool roundTop, roundBottom;
   final Widget? trailing;
   final String? footer;
   final List<Widget> children;
@@ -23,7 +40,17 @@ class YumehubGroupedSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = YumehubColors.elevatedBackground(isDark);
+    final sheet = MoeSheetScope.of(context);
+    final cardColor = sheet == null
+        ? YumehubColors.elevatedBackground(isDark)
+        : (isDark ? const Color(0xFF272729) : Colors.white).withValues(
+            alpha: sheet.translucent ? .55 : 1,
+          );
+    final separator = sheet == null
+        ? YumehubColors.separator(isDark)
+        : isDark
+        ? const Color(0x80545458)
+        : const Color(0x1F3C3C43);
     final secondary = YumehubColors.secondaryText(isDark);
 
     return Padding(
@@ -54,18 +81,21 @@ class YumehubGroupedSection extends StatelessWidget {
             ),
           Material(
             color: cardColor,
-            borderRadius: BorderRadius.circular(26),
+            borderRadius: BorderRadius.vertical(
+              top: roundTop ? const Radius.circular(26) : Radius.zero,
+              bottom: roundBottom ? const Radius.circular(26) : Radius.zero,
+            ),
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
                 for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0)
+                  if (i > 0 || !roundTop)
                     Divider(
                       height: 0,
                       thickness: 1,
                       indent: dividerIndent,
-                      endIndent: 16,
-                      color: YumehubColors.separator(isDark),
+                      endIndent: sheet == null ? 16 : 20,
+                      color: separator,
                     ),
                   children[i],
                 ],
@@ -123,7 +153,7 @@ class YumehubListRow extends StatelessWidget {
         constraints: BoxConstraints(minHeight: hasSubtitle ? 68 : 52),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: 16,
+            horizontal: MoeSheetScope.of(context) == null ? 16 : 20,
             vertical: hasSubtitle ? 12 : 0,
           ),
           child: Row(

@@ -62,7 +62,7 @@ String _releaseText(String value) {
   return text.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
-String? _previewUrl(String? value) {
+String? repositoryPreviewUrl(String? value) {
   if (value == null) return null;
   final url = Uri.tryParse(value);
   const hosts = {
@@ -166,7 +166,7 @@ class DashboardEvent {
                 user?['description'],
       avatar: user?['avatarUrl'] ?? repo?['owner']?['avatarUrl'],
       target: user?['login'],
-      cover: _previewUrl(release?['repository']?['openGraphImageUrl']),
+      cover: repositoryPreviewUrl(release?['repository']?['openGraphImageUrl']),
       selected: user?['viewerIsFollowing'] ?? repo?['viewerHasStarred'],
       number: work?['number'],
       language: repo?['primaryLanguage']?['name'],

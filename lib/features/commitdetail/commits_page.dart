@@ -1,3 +1,6 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -32,15 +35,17 @@ class _CommitsPageState extends ConsumerState<CommitsPage> {
   final commits = <CommitItem>[];
   late String branch = widget.branch ?? '';
   int generation = 0, page = 1;
-  bool loading = false, more = true, failed = false;
+  bool refreshing = false, loading = false, more = true, failed = false;
   @override
   void initState() {
     super.initState();
     _load();
   }
 
-  Future<void> _load({bool reset = false}) async {
-    if (!reset && (loading || !more)) return;
+  Future<void> _load({bool reset = false, bool refresh = false}) async {
+    if (!reset && !refresh && (loading || !more)) return;
+    refreshing = refresh;
+    final requested = reset || refresh ? 1 : page;
     final id = ++generation;
     setState(() {
       loading = true;
@@ -59,15 +64,24 @@ class _CommitsPageState extends ConsumerState<CommitsPage> {
             widget.repo,
             sha: branch,
             path: widget.path,
-            page: page,
+            page: requested,
           );
       if (!mounted || id != generation) return;
+      if (refresh) commits.clear();
       final seen = commits.map((c) => c.sha).toSet();
       commits.addAll(items.where((c) => seen.add(c.sha)));
-      page++;
+      page = requested + 1;
       more = items.length == 30;
-    } catch (_) {
-      if (id == generation) failed = true;
+    } catch (error) {
+      if (id == generation) {
+        if (accessLost(error)) {
+          commits.clear();
+          page = 1;
+          more = true;
+          branches.clear();
+        }
+        failed = true;
+      }
     } finally {
       if (mounted && id == generation) setState(() => loading = false);
     }
@@ -107,60 +121,82 @@ class _CommitsPageState extends ConsumerState<CommitsPage> {
           ),
         ],
       ),
-      body: commits.isEmpty
-          ? loading
-                ? const LoadingView()
-                : failed
+      body: commits.isEmpty && !loading
+          ? failed
                 ? ErrorRetryView(
                     message: s.isZh ? '无法加载提交' : 'Unable to load commits',
                     retryLabel: s.retry,
                     onRetry: _load,
                   )
                 : Center(child: Text(s.noData))
-          : RefreshIndicator(
-              onRefresh: () => _load(reset: true),
-              child: NotificationListener<ScrollUpdateNotification>(
-                onNotification: (n) {
-                  if (n.metrics.extentAfter < 320 && !failed) _load();
-                  return false;
-                },
-                child: ListView.separated(
-                  key: PageStorageKey((
-                    branch,
-                    ref.watch(authProvider.select((a) => a.session)),
-                  )),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    16,
-                    12,
-                    24 + MediaQuery.paddingOf(context).bottom,
+          : SkeletonSwap(
+              key: ValueKey(branch),
+              placeholder: const SkeletonPage(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: Column(
+                    spacing: 12,
+                    children: [
+                      CommitSkeleton(),
+                      CommitSkeleton(),
+                      CommitSkeleton(),
+                      CommitSkeleton(),
+                    ],
                   ),
-                  itemCount: commits.length + (more ? 1 : 0),
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    if (index == commits.length) {
-                      return loading
-                          ? const SizedBox(height: 54, child: LoadingView())
-                          : TextButton(
-                              onPressed: _load,
-                              child: Text(
-                                failed
-                                    ? s.retry
-                                    : s.isZh
-                                    ? '加载更多'
-                                    : 'Load more',
-                              ),
-                            );
-                    }
-                    return CommitCard(
-                      owner: widget.owner,
-                      repo: widget.repo,
-                      commit: commits[index],
-                    );
-                  },
                 ),
               ),
+              child: commits.isEmpty
+                  ? null
+                  : MoeRefresh(
+                      onRefresh: () => _load(refresh: true),
+                      child: NotificationListener<ScrollUpdateNotification>(
+                        onNotification: (n) {
+                          if (n.metrics.extentAfter < 320 && !failed) _load();
+                          return false;
+                        },
+                        child: ListView.separated(
+                          key: PageStorageKey((
+                            branch,
+                            ref.watch(authProvider.select((a) => a.session)),
+                          )),
+                          physics: const MoeRefreshPhysics(),
+                          padding: EdgeInsets.fromLTRB(
+                            12,
+                            16,
+                            12,
+                            24 + MediaQuery.paddingOf(context).bottom,
+                          ),
+                          itemCount: commits.length + (more || failed ? 1 : 0),
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (context, index) {
+                            if (index == commits.length) {
+                              return loading && !refreshing
+                                  ? const CommitSkeleton()
+                                  : TextButton(
+                                      onPressed: loading
+                                          ? null
+                                          : () => _load(
+                                              refresh: failed && refreshing,
+                                            ),
+                                      child: Text(
+                                        failed
+                                            ? s.retry
+                                            : s.isZh
+                                            ? '加载更多'
+                                            : 'Load more',
+                                      ),
+                                    );
+                            }
+                            return CommitCard(
+                              owner: widget.owner,
+                              repo: widget.repo,
+                              commit: commits[index],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
             ),
     );
   }
@@ -301,7 +337,14 @@ class _CommitDetailPageState extends ConsumerState<CommitDetailPage> {
         title: widget.sha.length > 7 ? widget.sha.substring(0, 7) : widget.sha,
       ),
       body: _loading
-          ? const LoadingView()
+          ? const SkeletonPage(
+              child: Column(
+                children: [
+                  CardSkeleton(CardShape.comment),
+                  CardSkeleton(CardShape.code),
+                ],
+              ),
+            )
           : _error != null
           ? ErrorRetryView(
               message: _error!,

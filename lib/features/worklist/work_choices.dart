@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -5,7 +6,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:yumehub/data/api/work_creation.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/moe_scaffold.dart';
-import 'package:yumehub/ui/widgets/state_views.dart';
 
 class WorkChoiceSheet extends StatefulWidget {
   const WorkChoiceSheet({
@@ -110,7 +110,11 @@ class _WorkChoiceSheetState extends State<WorkChoiceSheet> {
             itemCount: choices.length + 1,
             itemBuilder: (context, index) {
               if (index == choices.length) {
-                if (loading) return const LoadingView();
+                if (loading) {
+                  return choices.isEmpty
+                      ? const SkeletonRows(subtitle: false)
+                      : const SkeletonRow(subtitle: false);
+                }
                 if (failed || next != null) {
                   return TextButton(
                     onPressed: _fetch,

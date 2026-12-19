@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +7,6 @@ import 'package:yumehub/core/state/app_state.dart';
 import 'package:yumehub/core/theme/yumehub_theme.dart';
 import 'package:yumehub/data/api/workspace.dart';
 import 'package:yumehub/ui/widgets/moe_scaffold.dart';
-import 'package:yumehub/ui/widgets/state_views.dart';
 
 class BranchPicker extends ConsumerStatefulWidget {
   const BranchPicker({
@@ -160,12 +160,20 @@ class _BranchPickerState extends ConsumerState<BranchPicker> {
                           : 0),
                   itemBuilder: (context, index) {
                     if (index == names.length) {
+                      if (!failed && results == null) {
+                        return Column(
+                          children: [
+                            for (var i = 0; i < 4; i++)
+                              const SkeletonRow(subtitle: false, size: 20),
+                          ],
+                        );
+                      }
                       return SizedBox(
                         height: 56,
                         child: failed
                             ? TextButton(onPressed: _load, child: Text(s.retry))
                             : results == null || loading
-                            ? const LoadingView()
+                            ? const SkeletonRow(subtitle: false, size: 20)
                             : results?.next != null
                             ? TextButton(
                                 onPressed: _load,

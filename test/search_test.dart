@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yumehub/data/models/github_models.dart';
 import 'package:yumehub/features/search/search_page.dart';
 import 'package:yumehub/features/workspaces/source_view.dart';
+import 'package:yumehub/features/worklist/work_card.dart';
 import 'fixture.dart';
 
 class _SearchApi extends FixtureClient {
@@ -27,6 +28,19 @@ class _SearchApi extends FixtureClient {
       RepoItem.fromJson({'full_name': 'org/$query'}),
     ];
   }
+
+  @override
+  Future<List<WorkItem>> searchIssues(String query, {int page = 1}) async => [
+    WorkItem(
+      number: 42,
+      title: 'Example work',
+      state: 'open',
+      authorLogin: 'tester',
+      repoFullName: 'example/demo',
+      isPullRequest: query.endsWith('is:pr'),
+      commentsCount: 3,
+    ),
+  ];
 
   @override
   Future<List<UserProfile>> searchUsers(String query, {int page = 1}) async {
@@ -74,6 +88,25 @@ class _SearchApi extends FixtureClient {
 }
 
 void main() {
+  testWidgets('Issue and PR search share the full work card and status icon', (
+    t,
+  ) async {
+    await mount(
+      t,
+      const SearchPage(initialQuery: 'demo'),
+      client: _SearchApi(),
+    );
+    for (final kind in [SearchKind.issues, SearchKind.pulls]) {
+      await tap(t, find.byTooltip('筛选'));
+      await tap(t, find.text(kind == SearchKind.issues ? '议题' : '拉取请求'));
+      expect(
+        t.widget<WorkCard>(find.byType(WorkCard)).item.isPullRequest,
+        kind == SearchKind.pulls,
+      );
+      expect(find.text('3 条评论'), findsOneWidget);
+      expect(find.byType(WorkStatusIcon), findsOneWidget);
+    }
+  });
   test('Category-specific qualifiers avoid contradictory search scopes', () {
     expect(
       SearchKind.issues.qualify('repo:o/r is:pr is:open'),

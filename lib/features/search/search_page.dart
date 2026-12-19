@@ -1,3 +1,5 @@
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_menu.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'dart:async';
@@ -9,10 +11,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:yumehub/core/locale/app_strings.dart';
 import 'package:yumehub/core/state/app_state.dart';
-import 'package:yumehub/core/theme/yumehub_theme.dart';
+import 'package:yumehub/features/worklist/work_card.dart';
 import 'package:yumehub/data/models/github_models.dart';
 import 'package:yumehub/features/profile/profile_page.dart';
-import 'package:yumehub/features/repository/repository_page.dart';
+import 'package:yumehub/features/repositories/repository_card.dart';
 import 'package:yumehub/features/workdetail/work_detail_page.dart';
 import 'package:yumehub/features/workspaces/workspaces_page.dart';
 import 'package:yumehub/ui/widgets/avatar_view.dart';
@@ -20,6 +22,9 @@ import 'package:yumehub/ui/widgets/empty_scene.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
+
+export 'package:yumehub/features/repositories/repository_card.dart'
+    show RepositoryResultCard;
 
 enum SearchKind {
   repositories,
@@ -70,7 +75,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   SearchKind kind = SearchKind.repositories;
   Timer? debounce;
   int revision = 0, page = 0;
-  bool loading = false, failed = false, more = false;
+  bool refreshing = false, loading = false, failed = false, more = false;
   int? status;
   @override
   void initState() {
@@ -110,16 +115,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     });
     if (input.text.trim().isEmpty) return;
     if (delayed) {
-      debounce = Timer(const Duration(milliseconds: 350), _fetch);
+      loading = true;
+      debounce = Timer(const Duration(milliseconds: 350), () {
+        loading = false;
+        _fetch();
+      });
     } else {
       await _fetch();
     }
   }
 
-  Future<void> _fetch() async {
-    if (loading || !mounted) return;
-    final id = revision,
-        requested = page + 1,
+  Future<void> _fetch({bool refresh = false}) async {
+    if ((loading && !refresh) || !mounted) return;
+    debounce?.cancel();
+    refreshing = refresh;
+    final id = ++revision,
+        requested = refresh ? 1 : page + 1,
         query = kind.qualify(input.text.trim());
     final api = ref.read(githubClientProvider);
     setState(() {
@@ -140,6 +151,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       };
       if (!mounted || revision != id) return;
       setState(() {
+        if (refresh) results.clear();
         for (final item in items) {
           final key = switch (item) {
             RepoItem r => r.fullName,
@@ -158,6 +170,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       if (mounted && revision == id) {
         setState(() {
           loading = false;
+          if (accessLost(error)) {
+            results.clear();
+            page = 0;
+            more = false;
+          }
           failed = true;
           status = error is DioException ? error.response?.statusCode : null;
         });
@@ -193,6 +210,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appPreferencesProvider).strings, zh = s.isZh;
+    ref.listen(authProvider.select((a) => a.session), (_, _) => _restart());
     final hint = '${s.search}${zh ? "" : " "}${kind.label(s)}';
     final empty = input.text.trim().isEmpty;
     final rows = results.values.toList(growable: false);
@@ -208,7 +226,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final retry = ErrorRetryView(
       message: error,
       retryLabel: s.retry,
-      onRetry: _fetch,
+      onRetry: () => _fetch(refresh: refreshing),
     );
     return Stack(
       children: [
@@ -218,7 +236,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           onBack: close,
           controller: scroll,
           gap: 4,
-          onRefresh: empty ? null : () => _restart(),
+          onRefresh: empty ? null : () => _fetch(refresh: true),
           action: Builder(
             builder: (anchor) => MoeAction(
               LucideIcons.listFilter,
@@ -227,12 +245,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
           slivers: [
-            if (rows.isEmpty)
+            if (rows.isEmpty && !loading)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: loading
-                    ? const LoadingView()
-                    : failed
+                child: failed
                     ? retry
                     : SceneMessage(
                         EmptyScene.search,
@@ -244,19 +260,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       ),
               )
             else ...[
-              SliverList.builder(
-                itemCount: rows.length,
-                itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: YumehubGroupedSection(children: [_result(rows[i])]),
-                ),
+              SkeletonSliver.cards(
+                key: ValueKey((input.text.trim(), kind)),
+                ids: results.keys.toList(),
+                loading: loading,
+                appending: rows.isNotEmpty && !refreshing,
+                shape: switch (kind) {
+                  SearchKind.repositories => CardShape.repository,
+                  SearchKind.issues || SearchKind.pulls => CardShape.work,
+                  SearchKind.people ||
+                  SearchKind.organizations => CardShape.person,
+                  SearchKind.code => CardShape.code,
+                },
+                itemBuilder: (context, i) => _result(rows[i], zh),
               ),
-              if (loading || failed || more)
+              if (!loading && (failed || more))
                 SliverToBoxAdapter(
                   child: failed
                       ? retry
-                      : loading
-                      ? const LoadingView()
                       : TextButton(
                           onPressed: _fetch,
                           child: Text(zh ? '加载更多' : 'Load more'),
@@ -288,8 +309,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void push(Widget page) =>
       Navigator.push(context, MoePageRoute(builder: (_) => page));
-  Widget _result(Object item) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+  Widget _result(Object item, bool zh) {
     switch (item) {
       case RepoItem r:
         return RepositoryResultCard(r);
@@ -306,18 +326,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         );
       case WorkItem w:
         final parts = w.repoFullName.split('/');
-        return YumehubListRow(
-          leading: Icon(
-            w.isPullRequest
-                ? LucideIcons.gitPullRequest
-                : LucideIcons.circleDot,
-            color: w.state == 'open'
-                ? YumehubColors.openGreen(dark)
-                : YumehubColors.mergedPurple(dark),
-          ),
-          title: w.title,
-          subtitle: '${w.repoFullName} #${w.number}',
-          onTap: parts.length == 2
+        return WorkCard(
+          w,
+          zh: zh,
+          embedded: true,
+          onTap: parts.length == 2 && parts.every((part) => part.isNotEmpty)
               ? () => push(
                   WorkDetailPage(
                     owner: parts[0],
@@ -334,93 +347,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       default:
         return const SizedBox.shrink();
     }
-  }
-}
-
-class RepositoryResultCard extends StatelessWidget {
-  const RepositoryResultCard(this.repo, {super.key});
-  final RepoItem repo;
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final secondary = YumehubColors.secondaryText(dark);
-    return InkWell(
-      onTap: () => Navigator.push(
-        context,
-        MoePageRoute(
-          builder: (_) => RepositoryPage(owner: repo.owner, repo: repo.name),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                UserAvatar(
-                  url: repo.ownerAvatar,
-                  name: repo.owner,
-                  size: 18,
-                  radius: 5,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${repo.owner} / ${repo.name}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if (repo.description?.isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: Text(
-                  repo.description!,
-                  style: TextStyle(fontSize: 14, height: 1.5, color: secondary),
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            const SizedBox(height: 14),
-            DefaultTextStyle(
-              style: TextStyle(fontSize: 13, color: secondary),
-              child: Row(
-                children: [
-                  Icon(LucideIcons.star, size: 17, color: secondary),
-                  Text(' ${repo.stars}'),
-                  const SizedBox(width: 12),
-                  Icon(LucideIcons.copy, size: 16, color: secondary),
-                  Text(' ${repo.forks}'),
-                  const Spacer(),
-                  if (repo.language != null) ...[
-                    CircleAvatar(
-                      radius: 4.5,
-                      backgroundColor: languageColorFor(repo.language),
-                    ),
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: MediaQuery.sizeOf(context).width * .27,
-                      ),
-                      child: Text(
-                        repo.language!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

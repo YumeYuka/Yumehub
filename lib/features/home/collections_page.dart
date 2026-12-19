@@ -1,3 +1,6 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -32,7 +35,7 @@ class CollectionsPage extends ConsumerStatefulWidget {
 class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   List<Object> rows = [];
   String query = '';
-  bool more = true, loading = false, failed = false;
+  bool refreshing = false, more = true, loading = false, failed = false;
   int page = 1;
   @override
   void initState() {
@@ -42,13 +45,11 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
 
   Future<void> load({bool refresh = false}) async {
     if (loading) return;
+    final requested = refresh ? 1 : page;
     setState(() {
+      refreshing = refresh;
       loading = true;
       failed = false;
-      if (refresh) {
-        page = 1;
-        rows = [];
-      }
     });
     final client = ref.read(githubClientProvider);
     final login = widget.login ?? ref.read(authProvider).activeLogin!;
@@ -56,22 +57,31 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       final List<Object> list = await switch (widget.kind) {
         CollectionKind.organizations => client.getOrganizations(
           widget.login,
-          page: page,
+          page: requested,
         ),
-        CollectionKind.followers => client.getFollowers(login, page: page),
-        CollectionKind.following => client.getFollowing(login, page: page),
+        CollectionKind.followers => client.getFollowers(login, page: requested),
+        CollectionKind.following => client.getFollowing(login, page: requested),
         CollectionKind.discussions => client.viewerDiscussions(login),
         CollectionKind.projects => client.viewerProjects(),
       };
       if (mounted) {
         setState(() {
+          if (refresh) rows.clear();
           rows.addAll(list);
           more = list.length == 30 && widget.kind.index < 3;
-          page++;
+          page = requested + 1;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => failed = true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          if (accessLost(error)) {
+            rows.clear();
+            page = 1;
+          }
+          failed = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -103,11 +113,11 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
         .toList();
     return Scaffold(
       appBar: MoeBar(title: labels[widget.kind.index]),
-      body: RefreshIndicator(
+      body: MoeRefresh(
         onRefresh: () => load(refresh: true),
         child: ListView(
           padding: const EdgeInsets.only(bottom: 42),
-          physics: const AlwaysScrollableScrollPhysics(),
+          physics: const MoeRefreshPhysics(),
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
@@ -116,74 +126,84 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 onChanged: (q) => setState(() => query = q),
               ),
             ),
-            if (list.isNotEmpty)
-              YumehubGroupedSection(
-                children: [
-                  for (final row in list)
-                    if (row is UserProfile)
-                      YumehubListRow(
-                        leading: UserAvatar(
-                          url: row.avatarUrl,
-                          name: row.login,
-                          size: 36,
-                          radius: widget.kind == CollectionKind.organizations
-                              ? 9
-                              : null,
-                        ),
-                        title: row.login,
-                        subtitle: row.name,
-                        onTap: () => open(
-                          widget.kind == CollectionKind.organizations
-                              ? RepositoriesPage(login: row.login)
-                              : ProfilePage(login: row.login),
-                        ),
-                      )
-                    else if (row is Map<String, dynamic>)
-                      YumehubListRow(
-                        title: row['title'] ?? '',
-                        subtitle:
-                            row['repository']?['nameWithOwner'] ??
-                            row['shortDescription'],
-                        onTap: () {
-                          if (widget.kind == CollectionKind.projects) {
-                            final uri = Uri.tryParse(row['url'] ?? '');
-                            if (uri?.scheme == 'https' &&
-                                uri?.host == 'github.com') {
-                              launchUrl(uri!);
-                            }
-                            return;
-                          }
-                          open(
-                            DiscussionDetailPage(
-                              item: DiscussionItem(
-                                number: row['number'],
-                                title: row['title'],
-                                body: row['body'] ?? '',
-                                authorLogin: row['author']?['login'] ?? 'ghost',
-                                authorAvatar: row['author']?['avatarUrl'],
-                                categoryName: row['category']?['name'] ?? '',
-                                createdAt: DateTime.tryParse(
-                                  row['createdAt'] ?? '',
+            if (list.isNotEmpty || loading && rows.isEmpty)
+              SkeletonSwap(
+                placeholder: const SkeletonRows(),
+                child: list.isEmpty
+                    ? null
+                    : YumehubGroupedSection(
+                        children: [
+                          for (final row in list)
+                            if (row is UserProfile)
+                              YumehubListRow(
+                                leading: UserAvatar(
+                                  url: row.avatarUrl,
+                                  name: row.login,
+                                  size: 36,
+                                  radius:
+                                      widget.kind ==
+                                          CollectionKind.organizations
+                                      ? 9
+                                      : null,
                                 ),
-                                commentsCount:
-                                    row['comments']?['totalCount'] ?? 0,
-                                isAnswered: row['isAnswered'] == true,
+                                title: row.login,
+                                subtitle: row.name,
+                                onTap: () => open(
+                                  widget.kind == CollectionKind.organizations
+                                      ? RepositoriesPage(login: row.login)
+                                      : ProfilePage(login: row.login),
+                                ),
+                              )
+                            else if (row is Map<String, dynamic>)
+                              YumehubListRow(
+                                title: row['title'] ?? '',
+                                subtitle:
+                                    row['repository']?['nameWithOwner'] ??
+                                    row['shortDescription'],
+                                onTap: () {
+                                  if (widget.kind == CollectionKind.projects) {
+                                    final uri = Uri.tryParse(row['url'] ?? '');
+                                    if (uri?.scheme == 'https' &&
+                                        uri?.host == 'github.com') {
+                                      launchUrl(uri!);
+                                    }
+                                    return;
+                                  }
+                                  open(
+                                    DiscussionDetailPage(
+                                      item: DiscussionItem(
+                                        number: row['number'],
+                                        title: row['title'],
+                                        body: row['body'] ?? '',
+                                        authorLogin:
+                                            row['author']?['login'] ?? 'ghost',
+                                        authorAvatar:
+                                            row['author']?['avatarUrl'],
+                                        categoryName:
+                                            row['category']?['name'] ?? '',
+                                        createdAt: DateTime.tryParse(
+                                          row['createdAt'] ?? '',
+                                        ),
+                                        commentsCount:
+                                            row['comments']?['totalCount'] ?? 0,
+                                        isAnswered: row['isAnswered'] == true,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
-                            ),
-                          );
-                        },
+                        ],
                       ),
-                ],
               ),
-            if (loading)
-              const Padding(padding: EdgeInsets.all(40), child: LoadingView())
+            if (loading && !refreshing && rows.isNotEmpty)
+              const SkeletonRow()
             else if (failed)
               ErrorRetryView(
                 message: s.loadFailed,
                 retryLabel: s.retry,
-                onRetry: load,
+                onRetry: () => load(refresh: refreshing),
               )
-            else if (list.isEmpty)
+            else if (!loading && list.isEmpty)
               EmptyStateView(message: s.noData),
             if (!loading && !failed && more)
               TextButton(

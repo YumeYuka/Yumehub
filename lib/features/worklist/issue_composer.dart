@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
@@ -13,7 +14,6 @@ import 'package:yumehub/features/workspaces/branch_picker.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/markdown_view.dart';
 import 'package:yumehub/ui/widgets/moe_scaffold.dart';
-import 'package:yumehub/ui/widgets/state_views.dart';
 import 'work_choices.dart';
 
 Future<WorkItem?> composeIssue(
@@ -424,7 +424,7 @@ class _ComposerState extends ConsumerState<_Composer>
             ),
           Expanded(
             child: !ready
-                ? const LoadingView()
+                ? const SkeletonPage(child: MarkdownSkeleton())
                 : AbsorbPointer(
                     absorbing: busy || uncertain || !active,
                     child: ListView(

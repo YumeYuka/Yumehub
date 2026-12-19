@@ -1,3 +1,5 @@
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'dart:async';
 import 'package:dio/dio.dart';
@@ -37,7 +39,8 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
   WorkFilter filter = WorkFilter();
   WorkOptions? options;
   Timer? debounce;
-  int generation = 0;
+  int generation = 0, source = 0;
+  bool refreshing = false;
   bool searching = false, loading = false;
   String query = '';
   String? next;
@@ -69,6 +72,7 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
   Future<void> _restart({bool delayed = false}) async {
     debounce?.cancel();
     generation++;
+    source++;
     next = null;
     if (scroll.hasClients) scroll.jumpTo(0);
     setState(() {
@@ -89,8 +93,10 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
     }
   }
 
-  Future<void> _load() async {
-    if (loading) return;
+  Future<void> _load({bool refresh = false}) async {
+    if (loading && !refresh) return;
+    debounce?.cancel();
+    refreshing = refresh;
     final id = ++generation;
     setState(() {
       loading = true;
@@ -105,9 +111,13 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
             pull: widget.isPullRequest,
             filter: filter,
             search: query,
-            cursor: next,
+            cursor: refresh ? null : next,
           );
       if (!mounted || id != generation) return;
+      if (refresh) {
+        rows.clear();
+        seen.clear();
+      }
       for (final item in page.items) {
         final repo = item.repoFullName.toLowerCase();
         if (repo.split('/').length != 2 ||
@@ -123,7 +133,15 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
       }
       next = page.next;
     } catch (error) {
-      if (mounted && id == generation) failure = error;
+      if (mounted && id == generation) {
+        if (accessLost(error)) {
+          rows.clear();
+          seen.clear();
+          next = null;
+          options = null;
+        }
+        failure = error;
+      }
     } finally {
       if (mounted && id == generation) setState(() => loading = false);
     }
@@ -142,9 +160,9 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
 
   Future<void> _filter() async {
     FocusScope.of(context).unfocus();
-    final result = await showMoeSheet<WorkFilter>(
-      context,
-      WorkFilterSheet(
+    final result = await showMoePanel<WorkFilter>(
+      context: context,
+      builder: (_) => WorkFilterSheet(
         initial: filter,
         pull: widget.isPullRequest,
         options: widget.repository == null ? null : _options,
@@ -182,7 +200,7 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
           isPullRequest: item.isPullRequest,
           onChanged: () {
             if (mounted && ref.read(authProvider).session == session) {
-              _restart();
+              _load(refresh: true);
             }
           },
         ),
@@ -219,7 +237,7 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
     final retry = ErrorRetryView(
       message: message,
       retryLabel: s.retry,
-      onRetry: _load,
+      onRetry: () => _load(refresh: refreshing),
     );
     return PopScope(
       canPop: !searching,
@@ -235,19 +253,17 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
             onBack: _back,
             gap: 5,
             onSearch: () => setState(() => searching = true),
-            onRefresh: () => _restart(),
+            onRefresh: () => _load(refresh: true),
             action: MoeAction(
               LucideIcons.listFilter,
               zh ? '排序与筛选' : 'Sort and filter',
               _filter,
             ),
             slivers: [
-              if (rows.isEmpty && next == null)
+              if (!loading && rows.isEmpty && next == null)
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: loading
-                      ? const LoadingView()
-                      : failure != null
+                  child: failure != null
                       ? retry
                       : SceneMessage(
                           filtered ? EmptyScene.search : EmptyScene.inbox,
@@ -257,29 +273,30 @@ class _WorkListPageState extends ConsumerState<WorkListPage> {
                         ),
                 )
               else ...[
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  sliver: SliverList.separated(
-                    itemCount: rows.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, i) {
-                      final item = rows[i];
-                      return WorkCard(
-                        item,
-                        key: ValueKey((item.repoFullName, item.number)),
-                        zh: zh,
-                        onTap: () => _open(item),
-                      );
-                    },
-                  ),
+                SkeletonSliver.cards(
+                  key: ValueKey(source),
+                  ids: [
+                    for (final item in rows)
+                      (item.repoFullName.toLowerCase(), item.number),
+                  ],
+                  loading: loading,
+                  appending: !refreshing && next != null,
+                  shape: CardShape.work,
+                  itemBuilder: (context, i) {
+                    final item = rows[i];
+                    return WorkCard(
+                      item,
+                      zh: zh,
+                      embedded: true,
+                      onTap: () => _open(item),
+                    );
+                  },
                 ),
-                if (next != null)
+                if (!loading && (failure != null || next != null))
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
-                      child: loading
-                          ? const LoadingView()
-                          : failure != null
+                      child: failure != null
                           ? retry
                           : TextButton(
                               onPressed: _load,

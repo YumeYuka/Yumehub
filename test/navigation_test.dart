@@ -17,6 +17,8 @@ void main() {
     WidgetTester t, {
     double width = 360,
     bool reduced = false,
+    TextDirection direction = TextDirection.ltr,
+    ValueNotifier<NavigationHint>? hint,
   }) async {
     compact = false;
     selected = 2;
@@ -25,26 +27,30 @@ void main() {
       t,
       MediaQuery(
         data: MediaQueryData(disableAnimations: reduced),
-        child: SizedBox(
-          width: width,
-          child: StatefulBuilder(
-            builder: (_, setState) {
-              update = setState;
-              return MoeNavigation(
-                tabs: const [
-                  (Icons.home, 'Home'),
-                  (Icons.inbox, 'Notifications'),
-                  (Icons.explore, 'Explore'),
-                ],
-                selected: selected,
-                onSelected: (index) => update(() => selected = index),
-                compact: compact,
-                onExpand: () => update(() => compact = false),
-                avatar: const Icon(Icons.person),
-                profileLabel: 'Profile',
-                onProfile: () => visits++,
-              );
-            },
+        child: Directionality(
+          textDirection: direction,
+          child: SizedBox(
+            width: width,
+            child: StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return MoeNavigation(
+                  tabs: const [
+                    (Icons.home, 'Home'),
+                    (Icons.inbox, 'Notifications'),
+                    (Icons.explore, 'Explore'),
+                  ],
+                  selected: selected,
+                  onSelected: (index) => update(() => selected = index),
+                  compact: compact,
+                  hint: hint,
+                  onExpand: () => update(() => compact = false),
+                  avatar: const Icon(Icons.person),
+                  profileLabel: 'Profile',
+                  onProfile: () => visits++,
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -145,4 +151,84 @@ void main() {
     await t.pumpAndSettle();
     expect(selected, 1);
   });
+
+  testWidgets(
+    'Preview starts at the touched tab, not the selected tab, in either direction',
+    (t) async {
+      for (final dir in TextDirection.values) {
+        await showBar(t, direction: dir);
+        final home = t.getCenter(find.byIcon(Icons.home));
+        final inbox = t.getCenter(find.byIcon(Icons.inbox));
+        final drag = await t.startGesture(home);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 100));
+        expect(selected, 2);
+        expect(t.widget<MoeGlass>(main).pressure, greaterThan(0));
+        await drag.moveTo(inbox);
+        await drag.up();
+        await t.pumpAndSettle();
+        expect(selected, 1);
+        expect(t.widget<MoeGlass>(main).pressure, 0);
+        expect(t.getCenter(indicator).dx, closeTo(inbox.dx, .01));
+      }
+    },
+  );
+  testWidgets(
+    'Vertical drift cancels and motion reduction suppresses press effects',
+    (t) async {
+      await showBar(t, reduced: true);
+      final drag = await t.startGesture(t.getCenter(find.byIcon(Icons.home)));
+      await t.pump();
+      expect(t.widget<MoeGlass>(main).pressure, 0);
+      await drag.moveBy(const Offset(1, 55));
+      await drag.up();
+      await t.pumpAndSettle();
+      expect(selected, 2);
+      expect(t.getCenter(indicator).dx, closeTo(t.getCenter(explore).dx, .01));
+    },
+  );
+  testWidgets(
+    'Scroll hint scales both surfaces without relayout; a short page cannot arm it',
+    (t) async {
+      final hint = ValueNotifier<NavigationHint>((
+        progress: 0,
+        tracking: false,
+      ));
+      final folded = ValueNotifier(false);
+      await showBar(t, hint: hint);
+      final original = t.getCenter(profile) - t.getCenter(main);
+      hint.value = (progress: .5, tracking: true);
+      await t.pumpAndSettle();
+      expect(t.getSize(main), const Size(294, 58));
+      expect(
+        (t.getCenter(profile) - t.getCenter(main)).dx,
+        closeTo(original.dx * .975, .01),
+      );
+      hint.value = (progress: 0, tracking: false);
+      for (final height in [650.0, 1500.0]) {
+        await mount(
+          t,
+          MoeNavigationScrollObserver(
+            hint: hint,
+            controller: folded,
+            child: ListView(children: [SizedBox(height: height)]),
+          ),
+        );
+        final g = await t.startGesture(t.getCenter(find.byType(ListView)));
+        await g.moveBy(const Offset(0, -21));
+        await t.pump();
+        await g.moveBy(const Offset(0, -26));
+        await t.pump();
+        if (height == 650) {
+          expect(hint.value.progress, 0);
+        } else {
+          expect(hint.value.progress, inExclusiveRange(0, 1));
+        }
+        await g.cancel();
+        await t.pumpAndSettle();
+        expect(hint.value.progress, 0);
+        expect(folded.value, false);
+      }
+    },
+  );
 }

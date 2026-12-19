@@ -1,3 +1,8 @@
+import 'package:yumehub/features/repositories/star_lists.dart';
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_animated_icon.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_menu.dart';
 import 'dart:math' as math;
 import 'package:yumehub/ui/widgets/moe_route.dart';
@@ -84,8 +89,17 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
     try {
       final result = await api.getRepository(owner, repo);
       if (active(id)) setState(() => item = result);
-    } catch (_) {
-      if (active(id)) setState(() => failed = true);
+    } catch (error) {
+      if (active(id)) {
+        setState(() {
+          if (accessLost(error)) {
+            item = null;
+            readme = null;
+            counts = {};
+          }
+          failed = true;
+        });
+      }
     } finally {
       if (active(id)) setState(() => loading = false);
     }
@@ -99,9 +113,16 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
     });
     try {
       final text = await ref.read(githubClientProvider).getReadme(owner, repo);
-      if (active(id)) setState(() => readme = text);
-    } catch (_) {
-      if (active(id)) setState(() => docError = true);
+      if (active(id) && !(failed && item == null)) {
+        setState(() => readme = text);
+      }
+    } catch (error) {
+      if (active(id)) {
+        setState(() {
+          if (accessLost(error)) readme = null;
+          docError = true;
+        });
+      }
     } finally {
       if (active(id)) setState(() => docLoading = false);
     }
@@ -210,7 +231,9 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
                 child: Text(zh ? '无法加载许可证' : 'License unavailable'),
               );
             }
-            if (!snap.hasData) return const LoadingView();
+            if (!snap.hasData) {
+              return const SkeletonPage(child: MarkdownSkeleton());
+            }
             return SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: SelectableText(
@@ -224,10 +247,10 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
     );
   }
 
-  Future<void> menu(bool create, BuildContext anchor) async {
+  Widget menu(bool create) {
     final s = strings, zh = s.isZh;
     final favoriteNow = ref
-        .read(appPreferencesProvider)
+        .watch(appPreferencesProvider)
         .favorites
         .contains(fullName);
     final options = <({IconData icon, String title, VoidCallback action})>[
@@ -275,6 +298,15 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
               : (zh ? '收藏到首页' : 'Pin to home'),
           action: favorite,
         ),
+        if (item?.viewerHasStarred == true && !starring)
+          (
+            icon: LucideIcons.listCheck,
+            title: zh ? '管理星标列表' : 'Manage lists',
+            action: () => showMoePanel<void>(
+              context: context,
+              builder: (_) => RepositoryListsSheet(owner: owner, name: repo),
+            ),
+          ),
         (
           icon: LucideIcons.gitCommitHorizontal,
           title: s.commits,
@@ -315,19 +347,22 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
         ),
       ],
     ];
-    final i = await showMoeMenu<int>(
-      context: anchor,
+    return MoeMenuButton<VoidCallback>(
+      icon: create ? LucideIcons.plus : LucideIcons.ellipsis,
+      tooltip: create
+          ? (zh ? '新建' : 'Create')
+          : (zh ? '仓库菜单' : 'Repository menu'),
       belowAnchor: true,
       entries: [
-        for (final (index, option) in options.indexed)
+        for (final option in options)
           MoeMenuEntry(
-            value: index,
+            value: option.action,
             title: option.title,
             icon: Icon(option.icon),
           ),
       ],
+      onSelected: (action) => action(),
     );
-    if (mounted && i != null) options[i].action();
   }
 
   @override
@@ -337,41 +372,34 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
     return Scaffold(
       appBar: MoeBar(
         actions: [
-          if (value != null && !value.archived)
-            Builder(
-              builder: (anchor) => MoeAction(
-                LucideIcons.plus,
-                s.isZh ? '新建' : 'Create',
-                () => menu(true, anchor),
-              ),
-            ),
-          const SizedBox(width: 8),
-          Builder(
-            builder: (anchor) => MoeAction(
-              LucideIcons.ellipsis,
-              s.isZh ? '仓库菜单' : 'Repository menu',
-              () => menu(false, anchor),
-            ),
-          ),
+          if (value != null && !value.archived) ...[
+            menu(true),
+            const SizedBox(width: 8),
+          ],
+          menu(false),
         ],
       ),
-      body: value == null
-          ? (loading
-                ? const LoadingView()
-                : ErrorRetryView(
-                    message: s.loadFailed,
-                    retryLabel: s.retry,
-                    onRetry: load,
-                  ))
-          : RefreshIndicator(
+      body: value == null && !loading
+          ? ErrorRetryView(
+              message: s.loadFailed,
+              retryLabel: s.retry,
+              onRetry: load,
+            )
+          : MoeRefresh(
               onRefresh: load,
               child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
+                physics: const MoeRefreshPhysics(),
                 padding: const EdgeInsets.only(bottom: 60),
                 children: [
-                  header(value, s),
+                  SkeletonSwap(
+                    placeholder: const HeaderSkeleton(),
+                    child: value == null ? null : header(value, s),
+                  ),
                   if (failed) TextButton(onPressed: load, child: Text(s.retry)),
-                  navigation(value, s),
+                  SkeletonSwap(
+                    placeholder: const EntrySkeleton(),
+                    child: value == null ? null : navigation(value, s),
+                  ),
                   const SizedBox(height: 12),
                   if (docError)
                     ErrorRetryView(
@@ -379,47 +407,48 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
                       retryLabel: s.retry,
                       onRetry: () => loadReadme(generation),
                     ),
-                  if (readme?.isNotEmpty == true)
+                  if (docLoading || readme?.isNotEmpty == true)
                     YumehubGroupedSection(
+                      key: const ValueKey('repo-readme'),
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            YumehubListRow(
-                              leading: const Icon(
-                                LucideIcons.bookOpen,
-                                size: 22,
-                              ),
-                              title: 'README.md',
-                              titleColor: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
-                              onTap: () => push(
-                                DocumentReader(
-                                  title: '$fullName/README.md',
-                                  text: readme!,
-                                  baseUri: readmeUri,
+                        YumehubListRow(
+                          leading: const Icon(LucideIcons.bookOpen, size: 22),
+                          title: 'README.md',
+                          titleColor: Theme.of(
+                            context,
+                          ).colorScheme.onSurfaceVariant,
+                          onTap: readme?.isNotEmpty != true
+                              ? null
+                              : () => push(
+                                  DocumentReader(
+                                    title: '$fullName/README.md',
+                                    text: readme!,
+                                    baseUri: readmeUri,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                33,
-                                16,
-                                16,
-                              ),
-                              child: YumehubMarkdownView(
-                                data: readme!,
-                                baseUri: readmeUri,
-                              ),
-                            ),
-                          ],
+                        ),
+                        SkeletonSwap(
+                          placeholder: const MarkdownSkeleton(
+                            compact: true,
+                            padding: EdgeInsets.fromLTRB(16, 6, 16, 16),
+                          ),
+                          child: readme?.isNotEmpty != true
+                              ? null
+                              : Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    6,
+                                    16,
+                                    16,
+                                  ),
+                                  child: YumehubMarkdownView(
+                                    data: readme!,
+                                    baseUri: readmeUri,
+                                  ),
+                                ),
                         ),
                       ],
-                    )
-                  else if (docLoading)
-                    const LoadingView(),
+                    ),
                 ],
               ),
             ),
@@ -439,42 +468,60 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
     final muted = Theme.of(
       context,
     ).colorScheme.onSurface.withValues(alpha: .62);
+    final link = target == url ? 'github.com/$fullName' : target.host;
+    final stars =
+        '${r.stars} ${r.viewerHasStarred ? (zh ? "已星标" : "Starred") : s.star}';
+    final forks = '${r.forks} ${zh ? "复刻" : "Fork"}';
+    final style = Theme.of(context).textTheme.bodyMedium!.copyWith(
+      fontSize: 13,
+      height: 18 / 13,
+      fontWeight: FontWeight.w700,
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    double width(String text) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: direction,
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+        maxLines: 1,
+      )..layout();
+      final measured = painter.width.ceilToDouble();
+      painter.dispose();
+      return measured + 44; // 12dp insets, 14dp icon, 4dp gap, rounding slack
+    }
+
     Widget pill(
       IconData icon,
       String title,
       VoidCallback? tap, {
       Color? color,
-      int flex = 10,
-    }) => Expanded(
-      flex: flex,
-      child: MoeGlass(
-        child: InkWell(
-          onTap: tap,
-          borderRadius: BorderRadius.circular(32),
-          child: SizedBox(
-            height: 34,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 14, color: color),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
+      String? label,
+    }) => MoeGlass(
+      child: InkWell(
+        onTap: tap,
+        borderRadius: BorderRadius.circular(32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 34),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: 4,
+              children: [
+                MoeAnimatedIcon(icon, size: 14, color: color),
+                Flexible(
+                  child: Text(
+                    title,
+                    semanticsLabel: label,
+                    style: style,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -548,27 +595,43 @@ class _RepositoryPageState extends ConsumerState<RepositoryPage> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 20, 14, 14),
-          child: Row(
-            spacing: 8,
-            children: [
-              pill(
-                LucideIcons.link,
-                target == url ? 'github.com/$fullName' : target.host,
-                () => openUrl(target),
-                flex: 18,
-              ),
-              pill(
-                r.viewerHasStarred ? Icons.star : LucideIcons.star,
-                '${r.stars} ${r.viewerHasStarred ? (zh ? "已星标" : "Starred") : s.star}',
-                starring || loading ? null : star,
-                color: YumehubColors.star,
-              ),
-              pill(
-                LucideIcons.copy,
-                '${r.forks} ${zh ? "复刻" : "Fork"}',
-                forking ? null : fork,
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final available = constraints.maxWidth - 16;
+              final withLabels =
+                  width(link) + width(stars) + width(forks) <= available;
+              final starText = withLabels ? stars : r.stars.toString();
+              final forkText = withLabels ? forks : r.forks.toString();
+              // Leave room for the link even for very large counts and text scales.
+              final maxCountWidth = math.max(0.0, (available - 60) / 2);
+              return Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: pill(LucideIcons.link, link, () => openUrl(target)),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxCountWidth),
+                    child: pill(
+                      r.viewerHasStarred ? Icons.star : LucideIcons.star,
+                      starText,
+                      starring || loading ? null : star,
+                      color: YumehubColors.star,
+                      label: stars,
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxCountWidth),
+                    child: pill(
+                      LucideIcons.bookCopy,
+                      forkText,
+                      forking || loading ? null : fork,
+                      label: forks,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ],

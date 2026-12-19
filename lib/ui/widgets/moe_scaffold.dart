@@ -1,3 +1,6 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'moe_toolbar_group.dart';
+import 'grouped_list.dart';
 import 'moe_glass_filter.dart';
 import 'dart:math' as math;
 import 'package:yumehub/ui/widgets/moe_route.dart';
@@ -16,11 +19,15 @@ class MoeGlass extends ConsumerWidget {
     this.radius = 32,
     this.surfaceColor,
     this.shadow,
+    this.pressure = 0,
+    this.contact,
   });
   final Widget child;
   final double radius;
   final Color? surfaceColor;
   final BoxShadow? shadow;
+  final double pressure;
+  final Offset? contact;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(
@@ -38,6 +45,7 @@ class MoeGlass extends ConsumerWidget {
         surfaceColor ??
         (dark ? const Color(0xff262628) : const Color(0xfff8f8fa));
     final body = Material(type: MaterialType.transparency, child: child);
+    final liquid = !prefs.reduceTransparency && prefs.liquidGlass;
     final surface = AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -52,7 +60,7 @@ class MoeGlass extends ConsumerWidget {
               ? .55
               : (dark ? .54 : .64),
         ),
-        gradient: prefs.liquidGlass && !prefs.reduceTransparency
+        gradient: liquid
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
@@ -64,6 +72,17 @@ class MoeGlass extends ConsumerWidget {
               )
             : null,
       ),
+      // Keep the border inside the glass; a fallback renderer still has the
+      // same silhouette when runtime image-filter shaders aren't supported.
+      foregroundDecoration: !liquid
+          ? null
+          : BoxDecoration(
+              borderRadius: shape,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: dark ? .14 : .40),
+                width: .65,
+              ),
+            ),
       child: body,
     );
     return DecoratedBox(
@@ -83,7 +102,13 @@ class MoeGlass extends ConsumerWidget {
         child: prefs.reduceTransparency
             ? surface
             : prefs.liquidGlass
-            ? MoeGlassFilter(radius: radius, hdr: prefs.hdr, child: surface)
+            ? MoeGlassFilter(
+                radius: radius,
+                hdr: prefs.hdr,
+                pressure: pressure,
+                contact: contact,
+                child: surface,
+              )
             : BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                 child: surface,
@@ -140,9 +165,9 @@ class MoeRootPage extends ConsumerWidget {
     final blur = prefs.topBlur && !prefs.reduceTransparency;
     final scroll = CustomScrollView(
       controller: controller,
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
+      physics: onRefresh == null
+          ? const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics())
+          : const MoeRefreshPhysics(parent: BouncingScrollPhysics()),
       slivers: [
         SliverAppBar(
           pinned: true,
@@ -172,25 +197,27 @@ class MoeRootPage extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 16),
                 child: MoeGlass(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!subpage || onSearch != null)
-                        MoeAction(
-                          LucideIcons.search,
-                          s.search,
-                          onSearch ??
-                              () => Navigator.push(
-                                context,
-                                MoePageRoute(
-                                  builder: (_) => const SearchPage(),
+                  child: MoeToolbarGroup(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!subpage || onSearch != null)
+                          MoeAction(
+                            LucideIcons.search,
+                            s.search,
+                            onSearch ??
+                                () => Navigator.push(
+                                  context,
+                                  MoePageRoute(
+                                    builder: (_) => const SearchPage(),
+                                  ),
                                 ),
-                              ),
-                        ),
-                      if ((!subpage || onSearch != null) && action != null)
-                        const SizedBox(width: 8),
-                      ?action,
-                    ],
+                          ),
+                        if ((!subpage || onSearch != null) && action != null)
+                          const SizedBox(width: 8),
+                        ?action,
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -235,6 +262,8 @@ class MoeRootPage extends ConsumerWidget {
             },
           ),
         ),
+        if (onRefresh != null)
+          const SliverToBoxAdapter(child: MoeRefreshSpace()),
         SliverToBoxAdapter(child: SizedBox(height: gap)),
         ...slivers,
         SliverToBoxAdapter(
@@ -245,21 +274,21 @@ class MoeRootPage extends ConsumerWidget {
     return Scaffold(
       body: onRefresh == null
           ? scroll
-          : RefreshIndicator(
-              onRefresh: onRefresh!,
-              edgeOffset: MediaQuery.paddingOf(context).top + 48,
-              child: scroll,
-            ),
+          : MoeRefresh(onRefresh: onRefresh!, inline: true, child: scroll),
     );
   }
 }
+
+typedef NavigationHint = ({double progress, bool tracking});
 
 class MoeNavigationScrollObserver extends StatefulWidget {
   const MoeNavigationScrollObserver({
     super.key,
     required this.child,
     required this.controller,
+    this.hint,
   });
+  final ValueNotifier<NavigationHint>? hint;
   final ValueNotifier<bool>? controller;
   final Widget child;
 
@@ -298,32 +327,56 @@ class _MoeNavigationScrollObserverState
 
     if (!_trackingUserScroll) return false;
 
-    if (notification is ScrollUpdateNotification) {
-      final pixels = notification.metrics.pixels;
-      final delta = pixels - _previousPixels;
-      _previousPixels = pixels;
+    void finish(bool compact) {
+      controller.value = compact;
+      _trackingUserScroll = false;
+      widget.hint?.value = (progress: 0, tracking: false);
+    }
 
-      final metrics = notification.metrics;
-      if ((delta < 0 && pixels <= metrics.minScrollExtent) ||
-          (delta > 0 && pixels > metrics.maxScrollExtent)) {
-        controller.value = false;
-        _downwardDistance = 0;
+    final m = notification.metrics;
+    if (notification is ScrollUpdateNotification) {
+      final pixels = m.pixels;
+      final delta = pixels - _previousPixels;
+      final consumed =
+          pixels.clamp(m.minScrollExtent, m.maxScrollExtent) -
+          _previousPixels.clamp(m.minScrollExtent, m.maxScrollExtent);
+      _previousPixels = pixels;
+      final range = m.maxScrollExtent - m.minScrollExtent;
+      if (delta < 0 && pixels <= m.minScrollExtent) {
+        finish(false);
+      } else if (delta > 0 && pixels > m.maxScrollExtent) {
+        finish(
+          !controller.value &&
+              consumed == 0 &&
+              _downwardDistance == 0 &&
+              range >= 96,
+        );
       } else if (!controller.value &&
-          metrics.maxScrollExtent - metrics.minScrollExtent >= 96) {
-        _downwardDistance = (_downwardDistance + delta).clamp(0.0, 64.0);
-        if (_downwardDistance >= 64) controller.value = true;
+          range.isFinite &&
+          range >= 96 &&
+          (consumed > 0 || _downwardDistance > 0)) {
+        _downwardDistance = (_downwardDistance + consumed).clamp(.64, 64.0);
+        if (_downwardDistance >= 64) {
+          finish(true);
+        } else {
+          widget.hint?.value = (
+            progress: _downwardDistance / 64,
+            tracking: notification.dragDetails != null,
+          );
+        }
       }
     } else if (notification is OverscrollNotification) {
-      if ((notification.overscroll < 0 &&
-              notification.metrics.extentBefore == 0) ||
-          (notification.overscroll > 0 &&
-              notification.metrics.extentAfter == 0)) {
-        controller.value = false;
-        _downwardDistance = 0;
+      if (notification.overscroll < 0 && m.extentBefore == 0) {
+        finish(false);
+      } else if (notification.overscroll > 0 && m.extentAfter == 0) {
+        finish(
+          !controller.value &&
+              _downwardDistance == 0 &&
+              m.maxScrollExtent - m.minScrollExtent >= 96,
+        );
       }
     } else if (notification is ScrollEndNotification) {
-      _trackingUserScroll = false;
-      _downwardDistance = 0;
+      finish(controller.value);
     }
     return false;
   }
@@ -371,7 +424,11 @@ class MoeBar extends StatelessWidget implements PreferredSizeWidget {
         : [
             Padding(
               padding: const EdgeInsets.only(right: 16),
-              child: MoeGlass(child: Row(children: actions)),
+              child: MoeGlass(
+                child: MoeToolbarGroup(
+                  child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+                ),
+              ),
             ),
           ],
   );
@@ -460,17 +517,7 @@ Future<T?> showMoePanel<T>({
               constraints: BoxConstraints(
                 maxHeight: (box.maxHeight - (scale == 1 ? 0 : inset)) / scale,
               ),
-              child: Material(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xff1c1c1e)
-                    : const Color(0xfff5f5f5),
-                shape: const RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(38),
-                    bottom: Radius.circular(20),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
+              child: _SheetSurface(
                 child: showDragHandle
                     ? Column(
                         mainAxisSize: MainAxisSize.min,
@@ -488,6 +535,41 @@ Future<T?> showMoePanel<T>({
     },
   ),
 );
+
+/// The backdrop belongs to the clipped panel, not to each list cell. When
+/// transparency is reduced no backdrop filter is created, including in menus.
+class _SheetSurface extends ConsumerWidget {
+  const _SheetSurface({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final solid = ref.watch(
+      appPreferencesProvider.select((p) => p.reduceTransparency),
+    );
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final base = dark
+        ? const Color(0xff1c1c1e)
+        : solid
+        ? const Color(0xfff5f5f4)
+        : const Color(0xffe2e2e7);
+    final surface = Material(
+      color: solid ? base : base.withValues(alpha: dark ? .78 : .55),
+      child: MoeSheetScope(translucent: !solid, child: child),
+    );
+    return ClipRSuperellipse(
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(38),
+        bottom: Radius.circular(20),
+      ),
+      child: solid
+          ? surface
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: surface,
+            ),
+    );
+  }
+}
 
 class _SheetHandle extends StatelessWidget {
   const _SheetHandle();
@@ -515,11 +597,12 @@ class MoeSheetHeader extends ConsumerWidget {
     this.onSearch,
     this.showSave = true,
     this.closeLabel,
+    this.saveLabel,
     this.trailing,
   });
   final String title;
   final bool showSave;
-  final String? closeLabel;
+  final String? closeLabel, saveLabel;
   final Widget? trailing;
   final VoidCallback? onSave, onSearch;
   @override
@@ -530,44 +613,55 @@ class MoeSheetHeader extends ConsumerWidget {
         const _SheetHandle(),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Text(
+          child: SizedBox(
+            height: math.max(44.0, MediaQuery.textScalerOf(context).scale(22)),
+            child: NavigationToolbar(
+              middleSpacing: 6,
+              leading: MoeGlass(
+                child: MoeAction(
+                  LucideIcons.x,
+                  closeLabel ?? s.cancel,
+                  () => Navigator.pop(context),
+                ),
+              ),
+              middle: Text(
                 title,
-                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 17,
+                  height: 22 / 17,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  MoeGlass(
-                    child: MoeAction(
-                      LucideIcons.x,
-                      closeLabel ?? s.cancel,
-                      () => Navigator.pop(context),
+              trailing: trailing == null && onSearch == null && !showSave
+                  ? null
+                  : MoeGlass(
+                      child: MoeToolbarGroup(
+                        child:
+                            trailing ??
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (onSearch != null) ...[
+                                  MoeAction(
+                                    LucideIcons.search,
+                                    s.search,
+                                    onSearch,
+                                  ),
+                                  if (showSave) const SizedBox(width: 6),
+                                ],
+                                if (showSave)
+                                  MoeAction(
+                                    LucideIcons.check,
+                                    saveLabel ?? s.save,
+                                    onSave,
+                                  ),
+                              ],
+                            ),
+                      ),
                     ),
-                  ),
-                  MoeGlass(
-                    child:
-                        trailing ??
-                        Row(
-                          children: [
-                            if (onSearch != null) ...[
-                              MoeAction(LucideIcons.search, s.search, onSearch),
-                              if (showSave) const SizedBox(width: 6),
-                            ],
-                            if (showSave)
-                              MoeAction(LucideIcons.check, s.save, onSave),
-                          ],
-                        ),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ],

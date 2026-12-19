@@ -100,7 +100,14 @@ class _MainShellState extends ConsumerState<MainShell> {
   int _tabIndex = 0;
   final _compact = ValueNotifier(false);
   final _notifications = GlobalKey<NotificationsPageState>();
-  int? _destination;
+  final _hint = ValueNotifier<NavigationHint>((progress: 0, tracking: false));
+  Object? _navigation;
+
+  void _expand() {
+    _compact.value = false;
+    _hint.value = (progress: 0, tracking: false);
+  }
+
   late final PageController _pageController;
 
   @override
@@ -112,21 +119,23 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   void dispose() {
     _compact.dispose();
+    _hint.dispose();
     _pageController.dispose();
     super.dispose();
   }
 
   void _selectTab(int idx) {
+    if (_tabIndex == idx) return;
     if (_tabIndex == 1 && idx != 1) _notifications.currentState?.closeSearch();
-    _compact.value = false;
+    _expand();
     final distance = (idx - _tabIndex).abs().clamp(2, 3);
     setState(() => _tabIndex = idx);
     if (MediaQuery.disableAnimationsOf(context)) {
-      _destination = null;
+      _navigation = null;
       _pageController.jumpToPage(idx);
       return;
     }
-    _destination = idx;
+    final task = _navigation = Object();
     _pageController
         .animateToPage(
           idx,
@@ -134,8 +143,10 @@ class _MainShellState extends ConsumerState<MainShell> {
           curve: Curves.easeInOut,
         )
         .whenComplete(() {
-          if (!mounted || _destination != idx) return;
-          _destination = null;
+          if (!mounted || _navigation != task || !_pageController.hasClients) {
+            return;
+          }
+          _navigation = null;
           final page = _pageController.page?.round();
           if (page != null && page != _tabIndex) {
             setState(() => _tabIndex = page);
@@ -147,7 +158,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   Widget build(BuildContext context) {
     final prefs = ref.watch(appPreferencesProvider);
     ref.listen(appPreferencesProvider.select((p) => p.keepBar), (_, _) {
-      _compact.value = false;
+      _expand();
     });
     final s = prefs.strings;
     final auth = ref.watch(authProvider);
@@ -177,16 +188,17 @@ class _MainShellState extends ConsumerState<MainShell> {
             PageView(
               controller: _pageController,
               onPageChanged: (i) {
-                if (_destination != null) return;
+                if (_navigation != null) return;
                 if (_tabIndex == 1 && i != 1) {
                   _notifications.currentState?.closeSearch();
                 }
-                _compact.value = false;
+                _expand();
                 setState(() => _tabIndex = i);
               },
               children: [
                 for (var i = 0; i < pages.length; i++)
                   MoeNavigationScrollObserver(
+                    hint: _hint,
                     controller: i == _tabIndex && !prefs.keepBar
                         ? _compact
                         : null,
@@ -205,7 +217,8 @@ class _MainShellState extends ConsumerState<MainShell> {
                   selected: _tabIndex,
                   onSelected: _selectTab,
                   compact: compact && !prefs.keepBar,
-                  onExpand: () => _compact.value = false,
+                  hint: _hint,
+                  onExpand: _expand,
                   avatar: avatar!,
                   profileLabel: s.profile,
                   onProfile: () => Navigator.push(

@@ -1,9 +1,26 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yumehub/ui/widgets/moe_segmented.dart';
 import 'fixture.dart';
 
 void main() {
+  testWidgets('Prebuilt segments can unmount without ever running layout', (
+    t,
+  ) async {
+    await mount(
+      t,
+      const _SkipLayout(
+        child: MoeSegmented<int>(
+          items: {0: 'a', 1: 'b'},
+          selected: 0,
+          onSelected: null,
+        ),
+      ),
+    );
+    await t.pumpWidget(const SizedBox.shrink());
+    expect(t.takeException(), isNull);
+  });
   final indicator = find.byKey(const ValueKey('moe-segment-indicator'));
   late int selected;
   late List<int> changes;
@@ -112,4 +129,22 @@ void main() {
     await t.pumpAndSettle();
     expect(changes, isEmpty);
   });
+}
+
+// Like a transient offscreen PageView slot: build the element, skip layout.
+class _SkipLayout extends SingleChildRenderObjectWidget {
+  const _SkipLayout({required super.child});
+  @override
+  RenderBox createRenderObject(BuildContext context) => _NoLayoutBox();
+}
+
+class _NoLayoutBox extends RenderBox
+    with RenderObjectWithChildMixin<RenderBox> {
+  @override
+  void performLayout() {
+    size = constraints.smallest;
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {}
 }

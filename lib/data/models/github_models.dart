@@ -104,6 +104,7 @@ class RepoItem {
     this.updatedAt,
     this.ownerAvatar,
     this.viewerHasStarred = false,
+    this.coverUrl,
   });
 
   final int id;
@@ -126,6 +127,7 @@ class RepoItem {
   final DateTime? updatedAt;
   final String? ownerAvatar;
   final bool viewerHasStarred;
+  final String? coverUrl;
 
   RepoItem copyWith({bool? viewerHasStarred, int? stars}) => RepoItem(
     id: id,
@@ -151,6 +153,7 @@ class RepoItem {
     updatedAt: updatedAt,
     ownerAvatar: ownerAvatar,
     viewerHasStarred: viewerHasStarred ?? this.viewerHasStarred,
+    coverUrl: coverUrl,
   );
 
   factory RepoItem.fromJson(Map<String, dynamic> json) {
@@ -389,6 +392,7 @@ class NotificationItem {
     this.draft = false,
     this.stateReason,
     this.avatar,
+    this.authorLogin,
     this.preview,
     this.status,
     required this.reason,
@@ -402,7 +406,7 @@ class NotificationItem {
 
   final bool graph, draft;
   final String? stateReason;
-  final String? avatar, preview, status;
+  final String? avatar, authorLogin, preview, status;
   final String id;
   factory NotificationItem.fromGraph(Map<String, dynamic> data) {
     final subject = data['subject'];
@@ -428,6 +432,7 @@ class NotificationItem {
           ? ''
           : '${repo['owner']['login']}/${repo['name']}',
       avatar: data['summaryItemAuthor']?['avatarUrl'],
+      authorLogin: data['summaryItemAuthor']?['login'],
       preview: (data['summaryItemBody'] as String?)
           ?.replaceAll(RegExp(r'\s+'), ' ')
           .trim(),
@@ -457,6 +462,7 @@ class NotificationItem {
     draft: draft,
     stateReason: stateReason,
     avatar: avatar,
+    authorLogin: authorLogin,
     preview: preview,
     status: status,
     id: id,

@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -113,7 +114,11 @@ class _PullChangesState extends ConsumerState<PullChanges> {
                 itemCount: rows.length + 1,
                 itemBuilder: (context, i) {
                   if (i == rows.length) {
-                    if (loading) return const LoadingView();
+                    if (loading) {
+                      return widget.files
+                          ? const CardSkeleton(CardShape.code)
+                          : const SkeletonRow(size: 24);
+                    }
                     if (more) {
                       return TextButton(
                         onPressed: load,

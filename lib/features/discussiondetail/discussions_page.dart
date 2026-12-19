@@ -1,3 +1,5 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/ui/widgets/refreshable_list.dart';
 import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
@@ -12,104 +14,57 @@ import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/markdown_view.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
-class DiscussionsPage extends ConsumerStatefulWidget {
+class DiscussionsPage extends ConsumerWidget {
   const DiscussionsPage({super.key, required this.owner, required this.repo});
 
   final String owner;
   final String repo;
 
   @override
-  ConsumerState<DiscussionsPage> createState() => _DiscussionsPageState();
-}
-
-class _DiscussionsPageState extends ConsumerState<DiscussionsPage> {
-  List<DiscussionItem> _items = const [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await ref
-          .read(githubClientProvider)
-          .getDiscussions(widget.owner, widget.repo);
-      if (mounted) {
-        setState(() {
-          _items = list;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appPreferencesProvider).strings;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
       appBar: MoeBar(title: s.discussions),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-          ? ErrorRetryView(
-              message: _error!,
-              retryLabel: s.retry,
-              onRetry: _load,
-            )
-          : _items.isEmpty
-          ? EmptyStateView(message: s.noData)
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                children: [
-                  YumehubGroupedSection(
-                    children: [
-                      for (final d in _items)
-                        YumehubListRow(
-                          leading: YumehubIconBadge(
-                            icon: d.isAnswered
-                                ? CupertinoIcons.checkmark_seal_fill
-                                : CupertinoIcons.chat_bubble_2_fill,
-                            color: d.isAnswered
-                                ? YumehubColors.openGreen(isDark)
-                                : YumehubColors.mergedPurple(
-                                    Theme.of(context).brightness ==
-                                        Brightness.dark,
-                                  ),
-                          ),
-                          title: d.title,
-                          subtitle:
-                              '${d.categoryName} · ${d.authorLogin} · ${formatRelativeTime(d.createdAt, isZh: s.isZh)}',
-                          trailingText: '${d.commentsCount}',
-                          onTap: () => Navigator.of(context).push(
-                            MoePageRoute(
-                              builder: (_) => DiscussionDetailPage(item: d),
+      body: RefreshableList<DiscussionItem>(
+        load: () => ref.read(githubClientProvider).getDiscussions(owner, repo),
+        error: s.loadFailed,
+        retry: s.retry,
+        empty: EmptyStateView(message: s.noData),
+        builder: (items) => ListView(
+          physics: const MoeRefreshPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          children: [
+            YumehubGroupedSection(
+              children: [
+                for (final d in items)
+                  YumehubListRow(
+                    leading: YumehubIconBadge(
+                      icon: d.isAnswered
+                          ? CupertinoIcons.checkmark_seal_fill
+                          : CupertinoIcons.chat_bubble_2_fill,
+                      color: d.isAnswered
+                          ? YumehubColors.openGreen(isDark)
+                          : YumehubColors.mergedPurple(
+                              Theme.of(context).brightness == Brightness.dark,
                             ),
-                          ),
-                        ),
-                    ],
+                    ),
+                    title: d.title,
+                    subtitle:
+                        '${d.categoryName} · ${d.authorLogin} · ${formatRelativeTime(d.createdAt, isZh: s.isZh)}',
+                    trailingText: '${d.commentsCount}',
+                    onTap: () => Navigator.of(context).push(
+                      MoePageRoute(
+                        builder: (_) => DiscussionDetailPage(item: d),
+                      ),
+                    ),
                   ),
-                ],
-              ),
+              ],
             ),
+          ],
+        ),
+      ),
     );
   }
 }

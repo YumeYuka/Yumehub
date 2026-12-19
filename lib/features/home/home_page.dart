@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
@@ -324,7 +325,8 @@ class _EditHomeState extends ConsumerState<_EditHome> {
                         const SizedBox(height: 16),
                         group(favorites, zh ? '已固定' : 'Pinned'),
                         const SizedBox(height: 20),
-                        if (loading) const CupertinoActivityIndicator(),
+                        if (loading && results.isEmpty)
+                          const SkeletonRows(subtitle: false, size: 22),
                         if (failed)
                           TextButton(
                             onPressed: () => search(query),

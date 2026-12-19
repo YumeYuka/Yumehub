@@ -1,3 +1,7 @@
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
+import 'package:yumehub/ui/widgets/moe_selection_sheet.dart';
+import 'notification_sheet.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:yumehub/ui/widgets/empty_scene.dart';
 import 'package:flutter/cupertino.dart';
@@ -36,7 +40,7 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
   final rows = <NotificationItem>[];
   final repos = <String>{}, reasons = <String>{}, pending = <String>{};
   int request = 0;
-  bool loading = false, failed = false, searching = false;
+  bool appending = false, loading = false, failed = false, searching = false;
   final searchInput = TextEditingController();
   final searchFocus = FocusNode();
   String get query => searchInput.text.trim();
@@ -67,6 +71,7 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
     final id = ++request;
     setState(() {
       loading = true;
+      appending = more;
       failed = false;
       if (reset) {
         rows.clear();
@@ -89,9 +94,16 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
         cursor = result.cursor;
         loading = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted && id == request) {
         setState(() {
+          if (accessLost(error)) {
+            rows.clear();
+            repos.clear();
+            reasons.clear();
+            cursor = null;
+            appending = false;
+          }
           failed = true;
           loading = false;
         });
@@ -112,7 +124,7 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
             action == ThreadAction.read && folder == InboxFolder.unread) {
           rows.removeAt(i);
         } else {
-          rows[i] = item.copyWith(unread: action == ThreadAction.unread);
+          rows[i] = rows[i].copyWith(unread: action == ThreadAction.unread);
         }
       });
     } catch (_) {
@@ -159,131 +171,101 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
     Navigator.push(context, MoePageRoute(builder: (_) => target));
   }
 
-  void threadActions(NotificationItem item, bool zh) {
-    final done = folder == InboxFolder.done;
-    showCupertinoModalPopup<void>(
+  Future<void> threadActions(NotificationItem item) async {
+    final session = ref.read(authProvider).session;
+    final currentFolder = folder;
+    final action = await showMoePanel<ThreadAction>(
       context: context,
-      builder: (c) => CupertinoActionSheet(
-        title: Text(item.title),
-        message: Text(item.repoFullName),
-        actions: [
-          if (item.unread || item.graph)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(c);
-                mutate(
-                  item,
-                  item.unread ? ThreadAction.read : ThreadAction.unread,
-                );
-              },
-              child: Text(
-                item.unread
-                    ? (zh ? '标为已读' : 'Mark as read')
-                    : (zh ? '标为未读' : 'Mark as unread'),
-              ),
-            ),
-          if (item.graph)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(c);
-                mutate(item, done ? ThreadAction.undone : ThreadAction.done);
-              },
-              child: Text(
-                done
-                    ? (zh ? '移入收件箱' : 'Move to inbox')
-                    : (zh ? '标为完成' : 'Mark as done'),
-              ),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(c),
-          child: Text(zh ? '取消' : 'Cancel'),
-        ),
+      builder: (_) => NotificationSheet(
+        item,
+        done: currentFolder == InboxFolder.done,
+        pending: pending.contains(item.id),
       ),
     );
+    if (!mounted ||
+        action == null ||
+        currentFolder != folder ||
+        session != ref.read(authProvider).session) {
+      return;
+    }
+    await mutate(item, action);
   }
 
   Future<void> filters(bool zh) async {
+    final s = ref.read(appPreferencesProvider).strings;
+    final session = ref.read(authProvider).session;
     var repo = repository, why = reason;
     final ok = await showMoePanel<bool>(
       context: context,
-      showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => SafeArea(
-          child: FractionallySizedBox(
-            heightFactor: .61,
-            child: ListView(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        builder: (ctx, update) => MoeSelectionSheet(
+          title: zh ? '筛选通知' : 'Filter notifications',
+          closeLabel: s.cancel,
+          saveLabel: s.confirm,
+          onSave: () => Navigator.pop(ctx, true),
+          sections: (term) {
+            final groups = <Widget>[];
+            for (final byRepo in [true, false]) {
+              final options = <String?, String>{
+                null: byRepo
+                    ? (zh ? '全部仓库' : 'All repositories')
+                    : (zh ? '全部原因' : 'All reasons'),
+                if (byRepo)
+                  for (final value in repos) value: value
+                else
+                  for (final value in {..._reasons.keys, ...reasons})
+                    value: reasonTitle(value, zh),
+              };
+              final matches = options.entries.where(
+                (e) => e.value.toLowerCase().contains(term),
+              );
+              if (matches.isEmpty) continue;
+              groups.add(
+                YumehubGroupedSection(
+                  dividerIndent: 20,
+                  header: byRepo
+                      ? (zh ? '仓库' : 'Repository')
+                      : (zh ? '通知原因' : 'Reason'),
                   children: [
-                    MoeAction(
-                      LucideIcons.x,
-                      zh ? '关闭' : 'Close',
-                      () => Navigator.pop(ctx),
-                    ),
-                    Text(
-                      zh ? '筛选通知' : 'Filter notifications',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 17,
+                    for (final entry in matches)
+                      MoeChoiceRow(
+                        entry.value,
+                        selected: entry.key == (byRepo ? repo : why),
+                        onTap: () => update(() {
+                          if (byRepo) {
+                            repo = entry.key;
+                          } else {
+                            why = entry.key;
+                          }
+                        }),
                       ),
-                    ),
-                    MoeAction(
-                      LucideIcons.check,
-                      zh ? '确认' : 'Confirm',
-                      () => Navigator.pop(ctx, true),
-                    ),
                   ],
                 ),
-                for (final byRepo in [true, false])
-                  YumehubGroupedSection(
-                    header: byRepo
-                        ? (zh ? '仓库' : 'Repository')
-                        : (zh ? '通知原因' : 'Reason'),
-                    children: [
-                      for (final value in <String?>[
-                        null,
-                        ...byRepo ? repos : reasons,
-                      ])
-                        YumehubListRow(
-                          title: value == null
-                              ? (zh ? '全部' : 'All')
-                              : byRepo
-                              ? value
-                              : reasonTitle(value, zh),
-                          trailing: value == (byRepo ? repo : why)
-                              ? const Icon(LucideIcons.check)
-                              : null,
-                          showChevron: false,
-                          onTap: () => update(() {
-                            if (byRepo) {
-                              repo = value;
-                            } else {
-                              why = value;
-                            }
-                          }),
-                        ),
-                    ],
-                  ),
+              );
+            }
+            if (term.isEmpty) {
+              groups.add(
                 TextButton(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    await markAll();
-                  },
-                  child: Text(zh ? '全部标为已读' : 'Mark all as read'),
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(s.markAllRead),
                 ),
-              ],
-            ),
-          ),
+              );
+            }
+            return groups;
+          },
         ),
       ),
     );
-    if (ok == true && mounted) {
+    if (!mounted || session != ref.read(authProvider).session || ok == null) {
+      return;
+    }
+    if (!ok) return markAll();
+    final reload = repository != repo;
+    setState(() {
       repository = repo;
       reason = why;
-      await load(reset: true);
-    }
+    });
+    if (reload) await load(reset: true);
   }
 
   Future<void> markAll() async {
@@ -366,15 +348,19 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
                 ),
               ),
             ),
-            SliverList.builder(
-              itemCount: visible.length,
+            SkeletonSliver.cards(
+              key: ValueKey((folder, repository, reason, query)),
+              ids: [for (final item in visible) item.id],
+              loading: loading && (appending || rows.isEmpty),
+              appending: appending,
+              shape: CardShape.notification,
               itemBuilder: (context, i) {
                 final item = visible[i];
                 return _NotificationCard(
                   item,
                   zh: zh,
                   onTap: () => open(item),
-                  onHold: () => threadActions(item, zh),
+                  onHold: () => threadActions(item),
                 );
               },
             ),
@@ -382,12 +368,12 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 28),
                 child: loading
-                    ? const LoadingView()
+                    ? const SizedBox.shrink()
                     : failed
                     ? ErrorRetryView(
                         message: s.loadFailed,
                         retryLabel: s.retry,
-                        onRetry: load,
+                        onRetry: () => load(more: appending),
                       )
                     : cursor != null
                     ? TextButton(
@@ -396,12 +382,16 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
                       )
                     : visible.isEmpty
                     ? SceneMessage(
-                        query.isNotEmpty
+                        query.isNotEmpty || reason != null
                             ? EmptyScene.search
                             : folder == InboxFolder.done
                             ? EmptyScene.done
                             : EmptyScene.inbox,
-                        zh ? '暂无通知' : 'No notifications',
+                        query.isNotEmpty || reason != null
+                            ? (zh
+                                  ? '已加载通知中没有匹配项'
+                                  : 'No matching notifications loaded')
+                            : (zh ? '暂无通知' : 'No notifications'),
                       )
                     : const SizedBox.shrink(),
               ),
@@ -430,23 +420,29 @@ class NotificationsPageState extends ConsumerState<NotificationsPage>
   }
 }
 
-String reasonTitle(String value, bool zh) => zh
-    ? const {
-            'mention': '提到了你',
-            'team_mention': '提到了团队',
-            'review_requested': '请求评审',
-            'assign': '被指派',
-            'comment': '有新评论',
-            'author': '你创建的',
-            'subscribed': '已订阅',
-            'state_change': '状态变更',
-            'ci_activity': 'CI 活动',
-            'security_alert': '安全警报',
-            'invitation': '收到邀请',
-            'manual': '手动订阅',
-          }[value] ??
-          value
-    : value.replaceAll('_', ' ');
+const _reasons = {
+  'mention': ('提到了你', 'Mentioned you'),
+  'team_mention': ('提到了团队', 'Mentioned your team'),
+  'review_requested': ('请求评审', 'Review requested'),
+  'assign': ('被指派', 'Assigned'),
+  'comment': ('有新评论', 'Commented'),
+  'author': ('你创建的', 'Created by you'),
+  'subscribed': ('已订阅', 'Subscribed'),
+  'state_change': ('状态变更', 'State changed'),
+  'ci_activity': ('CI 活动', 'CI activity'),
+  'approval_requested': ('请求批准部署', 'Deployment approval requested'),
+  'security_alert': ('安全警报', 'Security alert'),
+  'invitation': ('收到邀请', 'Invitation'),
+  'manual': ('手动订阅', 'Manually subscribed'),
+};
+String reasonTitle(String value, bool zh) {
+  final label = _reasons[value];
+  return label == null
+      ? value.replaceAll('_', ' ')
+      : zh
+      ? label.$1
+      : label.$2;
+}
 
 class _NotificationCard extends StatelessWidget {
   const _NotificationCard(
@@ -516,109 +512,101 @@ class _NotificationCard extends StatelessWidget {
     final repository = item.repoFullName.isEmpty
         ? (zh ? '仓库' : 'Repository')
         : item.repoFullName;
-    return YumehubGroupedSection(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          // Finish the source gesture before the modal takes over the pointer.
-          onLongPressUp: onHold,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      // Finish the source gesture before the modal takes over the pointer.
+      onLongPressUp: onHold,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Column(
               children: [
-                Column(
-                  children: [
-                    SizedBox.square(
-                      dimension: slot,
-                      child: Center(child: status(dark)),
+                SizedBox.square(
+                  dimension: slot,
+                  child: Center(child: status(dark)),
+                ),
+                if (item.unread)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Semantics(
+                      label: zh ? '未读' : 'Unread',
+                      child: CircleAvatar(
+                        radius: 5,
+                        backgroundColor: YumehubColors.activityAccent(dark),
+                      ),
                     ),
-                    if (item.unread)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Semantics(
-                          label: zh ? '未读' : 'Unread',
-                          child: CircleAvatar(
-                            radius: 5,
-                            backgroundColor: YumehubColors.activityAccent(dark),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(height: (slot - titleHeight) / 2),
-                      Text(
-                        item.title.trim().isEmpty
-                            ? (zh ? '无标题通知' : 'Untitled notification')
-                            : item.title,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w500,
-                          fontSize: 16,
-                          height: 22 / 16,
-                          letterSpacing: -.43,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              number == null
-                                  ? repository
-                                  : '$repository #$number',
-                              style: style,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (item.updatedAt != null) ...[
-                            const SizedBox(width: 8),
-                            Text(
-                              formatRelativeTime(item.updatedAt, isZh: zh),
-                              style: style,
-                            ),
-                          ],
-                        ],
-                      ),
-                      if (item.avatar != null ||
-                          item.preview?.isNotEmpty == true)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: Row(
-                            children: [
-                              if (item.avatar != null) ...[
-                                UserAvatar(url: item.avatar, size: 16),
-                                const SizedBox(width: 6),
-                              ],
-                              if (item.preview?.isNotEmpty == true)
-                                Expanded(
-                                  child: Text(
-                                    item.preview!,
-                                    style: style,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                    ],
                   ),
-                ),
               ],
             ),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(height: (slot - titleHeight) / 2),
+                  Text(
+                    item.title.trim().isEmpty
+                        ? (zh ? '无标题通知' : 'Untitled notification')
+                        : item.title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w500,
+                      fontSize: 16,
+                      height: 22 / 16,
+                      letterSpacing: -.43,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          number == null ? repository : '$repository #$number',
+                          style: style,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (item.updatedAt != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          formatRelativeTime(item.updatedAt, isZh: zh),
+                          style: style,
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (item.avatar != null || item.preview?.isNotEmpty == true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Row(
+                        children: [
+                          if (item.avatar != null) ...[
+                            UserAvatar(url: item.avatar, size: 16),
+                            const SizedBox(width: 6),
+                          ],
+                          if (item.preview?.isNotEmpty == true)
+                            Expanded(
+                              child: Text(
+                                item.preview!,
+                                style: style,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

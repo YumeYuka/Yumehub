@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yumehub/data/api/github_client.dart';
 import 'package:yumehub/data/models/github_models.dart';
@@ -65,6 +66,30 @@ class _RepoApi extends FixtureClient {
 
 const repo = RepositoryPage(owner: 'sample', repo: 'demo');
 void main() {
+  testWidgets(
+    'Metadata pills keep full labels on wide screens and counts on narrow screens',
+    (t) async {
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      t.view.devicePixelRatio = 1;
+      for (final width in [800.0, 320.0]) {
+        t.view.physicalSize = Size(width, 900);
+        await mount(t, repo, client: _RepoApi());
+        for (final label
+            in width == 320 ? ['152', '15'] : ['152 星标', '15 复刻']) {
+          expect(find.text(label), findsOneWidget, reason: label);
+          final box = t.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.text(label),
+              matching: find.byType(RichText),
+            ),
+          );
+          expect(box.didExceedMaxLines, isFalse, reason: label);
+        }
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
   test('REST single-item page count uses the last relation not next', () {
     expect(
       repositoryPageCount(

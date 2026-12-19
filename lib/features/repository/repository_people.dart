@@ -1,3 +1,5 @@
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -21,7 +23,11 @@ class RepositoryPeople extends ConsumerStatefulWidget {
 
 class _PeopleState extends ConsumerState<RepositoryPeople> {
   final people = <String, UserProfile>{};
-  bool more = true, loading = false, failed = false, search = false;
+  bool refreshing = false,
+      more = true,
+      loading = false,
+      failed = false,
+      search = false;
   String filter = '';
   int page = 1;
   @override
@@ -34,6 +40,7 @@ class _PeopleState extends ConsumerState<RepositoryPeople> {
     if (loading) return;
     setState(() {
       loading = true;
+      refreshing = refresh;
       failed = false;
     });
     final next = refresh ? 1 : page;
@@ -56,10 +63,14 @@ class _PeopleState extends ConsumerState<RepositoryPeople> {
         page = next + 1;
         loading = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           loading = false;
+          if (accessLost(error)) {
+            people.clear();
+            page = 1;
+          }
           failed = true;
         });
       }
@@ -93,39 +104,32 @@ class _PeopleState extends ConsumerState<RepositoryPeople> {
               ),
             ),
           ),
-        SliverList.builder(
-          itemCount: rows.length,
+        SkeletonSliver.cards(
+          ids: [for (final user in rows) user.login],
+          loading: loading && (people.isEmpty || !refreshing),
+          appending: people.isNotEmpty && !refreshing,
+          shape: CardShape.person,
           itemBuilder: (context, i) {
             final u = rows[i];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: YumehubGroupedSection(
-                children: [
-                  YumehubListRow(
-                    leading: UserAvatar(
-                      url: u.avatarUrl,
-                      name: u.login,
-                      size: 32,
-                    ),
-                    title: u.login,
-                    onTap: () => Navigator.push(
-                      context,
-                      MoePageRoute(builder: (_) => ProfilePage(login: u.login)),
-                    ),
-                  ),
-                ],
+            return YumehubListRow(
+              leading: UserAvatar(url: u.avatarUrl, name: u.login, size: 32),
+              title: u.login,
+              subtitle: u.name == u.login ? null : u.name,
+              onTap: () => Navigator.push(
+                context,
+                MoePageRoute(builder: (_) => ProfilePage(login: u.login)),
               ),
             );
           },
         ),
         SliverToBoxAdapter(
           child: loading
-              ? const LoadingView()
+              ? null
               : failed
               ? ErrorRetryView(
                   message: s.loadFailed,
                   retryLabel: s.retry,
-                  onRetry: load,
+                  onRetry: () => load(refresh: refreshing),
                 )
               : more
               ? TextButton(

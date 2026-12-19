@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_switch.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:dio/dio.dart';
@@ -293,7 +294,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 ),
               ),
               if (loading)
-                const LoadingView()
+                const SkeletonRows(count: 5, size: 20)
               else if (user == null)
                 ErrorRetryView(
                   message: s.loadFailed,
@@ -507,8 +508,10 @@ class _SocialLinksPageState extends ConsumerState<SocialLinksPage> {
                     ),
                 ],
               ),
-            if (busy)
-              const LoadingView()
+            if (busy && links == null)
+              const SkeletonRows(count: 3, subtitle: false, size: 20)
+            else if (busy)
+              const CupertinoActivityIndicator()
             else if (error != null)
               ErrorRetryView(
                 message: error!,

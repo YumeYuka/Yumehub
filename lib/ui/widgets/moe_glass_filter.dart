@@ -8,10 +8,14 @@ class MoeGlassFilter extends StatefulWidget {
     super.key,
     required this.radius,
     required this.hdr,
+    this.pressure = 0,
+    this.contact,
     required this.child,
   });
   final double radius;
   final bool hdr;
+  final double pressure;
+  final Offset? contact;
   final Widget child;
 
   static Future<ui.FragmentProgram?>? _program;
@@ -49,7 +53,10 @@ class _MoeGlassFilterState extends State<MoeGlassFilter> {
   @override
   void didUpdateWidget(MoeGlassFilter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.radius != oldWidget.radius || widget.hdr != oldWidget.hdr) {
+    if (widget.radius != oldWidget.radius ||
+        widget.hdr != oldWidget.hdr ||
+        widget.pressure != oldWidget.pressure ||
+        widget.contact != oldWidget.contact) {
       _filter = null;
     }
   }
@@ -60,7 +67,13 @@ class _MoeGlassFilterState extends State<MoeGlassFilter> {
     shader
       ..setFloat(2, widget.radius * density)
       ..setFloat(3, density)
-      ..setFloat(4, widget.hdr ? .78 : .43);
+      ..setFloat(4, widget.hdr ? .78 : .43)
+      ..setFloat(5, (widget.contact?.dx ?? 0) * density)
+      ..setFloat(6, (widget.contact?.dy ?? 0) * density)
+      ..setFloat(
+        7,
+        widget.contact == null ? 0 : widget.pressure.clamp(0.0, 1.0),
+      );
     final sigma = 5 * density;
     return ui.ImageFilter.compose(
       inner: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),

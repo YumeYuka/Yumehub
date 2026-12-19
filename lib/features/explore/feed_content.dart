@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_animated_icon.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -209,19 +210,12 @@ class FeedContent extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (!_detail) ...[
-                  TweenAnimationBuilder<Color?>(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    tween: ColorTween(end: tint),
-                    curve: Curves.fastOutSlowIn,
-                    builder: (_, color, _) => Icon(
-                      _user
-                          ? (filled ? LucideIcons.check : LucideIcons.plus)
-                          : (filled ? Icons.star : LucideIcons.star),
-                      size: 20,
-                      color: color,
-                    ),
+                  MoeAnimatedIcon(
+                    _user
+                        ? (filled ? LucideIcons.check : LucideIcons.plus)
+                        : (filled ? Icons.star : LucideIcons.star),
+                    size: 20,
+                    color: tint,
                   ),
                   const SizedBox(width: 8),
                 ],

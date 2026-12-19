@@ -1,0 +1,146 @@
+{
+  "projects": [
+    {
+      "name": "Glasmio",
+      "url": "https://github.com/YumeYuka/Glasmio",
+      "license": "Apache-2.0",
+      "notice": "glasmio",
+      "zh": "NEORUAA · 玻璃界面与交互动效",
+      "en": "NEORUAA · Glass UI and motion"
+    },
+    {
+      "name": "AndroidLiquidGlass",
+      "url": "https://github.com/Kyant0/AndroidLiquidGlass",
+      "license": "Apache-2.0",
+      "notice": "liquid",
+      "zh": "Kyant · Glasmio 玻璃折射效果",
+      "en": "Kyant · Glass refraction in Glasmio"
+    }
+  ],
+  "assets": [
+    {
+      "name": "Hairline UI",
+      "url": "https://hairlineui.com/license#components",
+      "license": "MIT",
+      "notice": "hairline",
+      "zh": "空状态插图路径改编",
+      "en": "Adapted empty-state illustrations"
+    },
+    {
+      "name": "GitHub gemoji",
+      "url": "https://github.com/github/gemoji",
+      "license": "MIT",
+      "notice": "gemoji",
+      "zh": "状态表情与别名数据",
+      "en": "Status emoji and aliases"
+    },
+    {
+      "name": "Lucide",
+      "url": "https://github.com/lucide-icons/lucide",
+      "license": "ISC + MIT",
+      "notice": "lucide",
+      "zh": "界面图标",
+      "en": "Interface icons"
+    },
+    {
+      "name": "Feather",
+      "url": "https://github.com/feathericons/feather",
+      "license": "MIT",
+      "notice": "lucide",
+      "zh": "部分 Lucide 图标的来源",
+      "en": "Source of some Lucide icons"
+    }
+  ],
+  "android": [
+    {
+      "name": "AndroidX",
+      "url": "https://android.googlesource.com/platform/frameworks/support",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0"
+    },
+    {
+      "name": "Kotlin stdlib",
+      "url": "https://github.com/JetBrains/kotlin",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "2.3.20"
+    },
+    {
+      "name": "kotlinx.coroutines",
+      "url": "https://github.com/Kotlin/kotlinx.coroutines",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "1.9.0"
+    },
+    {
+      "name": "kotlinx.serialization",
+      "url": "https://github.com/Kotlin/kotlinx.serialization",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "1.7.3"
+    },
+    {
+      "name": "JetBrains Annotations",
+      "url": "https://github.com/JetBrains/java-annotations",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "23.0.0"
+    },
+    {
+      "name": "ReLinker",
+      "url": "https://github.com/KeepSafe/ReLinker",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "1.4.5"
+    },
+    {
+      "name": "Gson",
+      "url": "https://github.com/google/gson",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "2.10.1"
+    },
+    {
+      "name": "Tink Android",
+      "url": "https://github.com/tink-crypto/tink-java",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "1.9.0"
+    },
+    {
+      "name": "Okio",
+      "url": "https://github.com/square/okio",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "3.9.1"
+    },
+    {
+      "name": "Guava · ListenableFuture",
+      "url": "https://github.com/google/guava",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "1.0"
+    },
+    {
+      "name": "Error Prone annotations",
+      "url": "https://github.com/google/error-prone",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "2.18.0"
+    },
+    {
+      "name": "JSpecify",
+      "url": "https://github.com/jspecify/jspecify",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "1.0.0"
+    },
+    {
+      "name": "JSR 305",
+      "url": "https://central.sonatype.com/artifact/com.google.code.findbugs/jsr305/3.0.2",
+      "license": "Apache-2.0",
+      "notice": "apache-2.0",
+      "version": "3.0.2"
+    }
+  ]
+}

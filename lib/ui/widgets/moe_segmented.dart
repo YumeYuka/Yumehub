@@ -28,10 +28,18 @@ class _MoeSegmentedState<T extends Object>
     extends ConsumerState<MoeSegmented<T>>
     with SingleTickerProviderStateMixin {
   int get _index => widget.items.keys.toList().indexOf(widget.selected);
-  late final _position = AnimationController.unbounded(
-    vsync: this,
-    value: _index.toDouble(),
-  );
+  late final AnimationController _position;
+
+  @override
+  void initState() {
+    super.initState();
+    // A prebuilt PageView page can be disposed before LayoutBuilder runs.
+    _position = AnimationController.unbounded(
+      vsync: this,
+      value: _index.toDouble(),
+    );
+  }
+
   bool _reduced = false;
   int? _pressed;
   double? _anchor;

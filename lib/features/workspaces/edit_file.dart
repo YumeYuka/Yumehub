@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -257,7 +258,7 @@ class _EditFilePageState extends ConsumerState<EditFilePage>
         body: SafeArea(
           top: false,
           child: !ready
-              ? const Center(child: CircularProgressIndicator())
+              ? const SkeletonPage(child: SourceSkeleton())
               : Column(
                   children: [
                     if (saveFailed || stale || !active)

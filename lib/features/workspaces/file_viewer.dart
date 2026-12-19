@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_menu.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/material.dart';
@@ -171,7 +172,11 @@ class _FileViewerPageState extends ConsumerState<FileViewerPage> {
                   },
                 );
               }
-              if (!state.hasData) return const LoadingView();
+              if (!state.hasData) {
+                return const SkeletonPage(
+                  child: CardSkeleton(CardShape.comment),
+                );
+              }
               final origin = state.data!.at(line);
               if (origin == null) return Center(child: Text(s.noData));
               return ListView(
@@ -376,26 +381,33 @@ class _FileViewerPageState extends ConsumerState<FileViewerPage> {
                 retryLabel: s.retry,
                 onRetry: _load,
               )
-            : content == null
-            ? const LoadingView()
-            : preview
-            ? SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: YumehubMarkdownView(
-                  data: content,
-                  baseUri: base,
-                  onLinkTap: _link,
-                  anchors: anchors,
+            : SkeletonSwap(
+                placeholder: SkeletonPage(
+                  child: preview
+                      ? const MarkdownSkeleton()
+                      : const SourceSkeleton(),
                 ),
-              )
-            : SourceView(
-                content: content,
-                zh: zh,
-                initialMatch: widget.initialMatch,
-                initialLine: widget.initialLine,
-                lineUrl: base,
-                permalink: revision == null ? null : url(revision!),
-                blame: revision == null ? null : _blame,
+                child: content == null
+                    ? null
+                    : preview
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: YumehubMarkdownView(
+                          data: content,
+                          baseUri: base,
+                          onLinkTap: _link,
+                          anchors: anchors,
+                        ),
+                      )
+                    : SourceView(
+                        content: content,
+                        zh: zh,
+                        initialMatch: widget.initialMatch,
+                        initialLine: widget.initialLine,
+                        lineUrl: base,
+                        permalink: revision == null ? null : url(revision!),
+                        blame: revision == null ? null : _blame,
+                      ),
               ),
       ),
     );

@@ -1,3 +1,5 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/core/theme/yumehub_theme.dart';
 import 'package:yumehub/ui/widgets/moe_menu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,8 +9,12 @@ import 'package:yumehub/data/models/github_models.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
+const _cell = 13.0, _monthHeight = 22.0;
+const _gridHeight = _monthHeight + 7 * _cell;
+
 class Contributions extends ConsumerStatefulWidget {
-  const Contributions(this.login, {super.key});
+  const Contributions(this.login, {super.key, this.refresh = 0});
+  final int refresh;
   final String login;
   @override
   ConsumerState<Contributions> createState() => _ContributionsState();
@@ -22,6 +28,17 @@ class _ContributionsState extends ConsumerState<Contributions> {
   void initState() {
     super.initState();
     load();
+  }
+
+  @override
+  void didUpdateWidget(Contributions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.login != widget.login) {
+      year = null;
+      load();
+    } else if (oldWidget.refresh != widget.refresh) {
+      load();
+    }
   }
 
   void load() {
@@ -38,7 +55,7 @@ class _ContributionsState extends ConsumerState<Contributions> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final colors = dark
         ? const [
-            Color(0xff161b22),
+            Color(0xff30363d),
             Color(0xff0e4429),
             Color(0xff006d32),
             Color(0xff26a641),
@@ -52,18 +69,37 @@ class _ContributionsState extends ConsumerState<Contributions> {
             Color(0xff216e39),
           ];
     final small = TextStyle(
-      color: dark ? Colors.white60 : Colors.black54,
+      color: YumehubColors.secondaryText(dark),
       fontSize: 10,
     );
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final caption = small.copyWith(fontSize: 11);
     return YumehubGroupedSection(
       children: [
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: FutureBuilder<ContributionCalendar?>(
+            key: ValueKey((widget.login, year)),
             future: future,
             builder: (context, snap) {
-              if (snap.connectionState != ConnectionState.done) {
-                return const SizedBox(height: 214, child: LoadingView());
+              if (!snap.hasData &&
+                  snap.connectionState != ConnectionState.done) {
+                // Moe reserves the whole calendar, not a generic document skeleton.
+                return SizedBox(
+                  height: 244,
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: 22,
+                      child: MoeProgressRing(
+                        size: 22,
+                        color: accent,
+                        semanticsLabel: zh
+                            ? '正在加载贡献记录'
+                            : 'Loading contributions',
+                      ),
+                    ),
+                  ),
+                );
               }
               final data = snap.data;
               if (data == null) {
@@ -84,6 +120,11 @@ class _ContributionsState extends ConsumerState<Contributions> {
                 (data.pulls, s.pullRequests),
                 (data.reviews, zh ? '审查' : 'Reviews'),
               ];
+              final summary = selected == null
+                  ? (zh
+                        ? '活跃 ${streak.active} 天 · 最长连续 ${streak.longest} 天'
+                        : '${streak.active} active days · ${streak.longest} day streak')
+                  : '${selected!.date} · ${selected!.count} ${zh ? '次贡献' : 'contributions'}';
               return Column(
                 children: [
                   Row(
@@ -95,14 +136,22 @@ class _ContributionsState extends ConsumerState<Contributions> {
                               : '${data.totalContributions} contributions',
                           style: const TextStyle(
                             fontWeight: FontWeight.w600,
-                            fontSize: 15,
+                            fontSize: 17,
+                            height: 22 / 17,
                           ),
                         ),
                       ),
                       if (data.years.isEmpty)
-                        Text(
-                          recent,
-                          style: TextStyle(color: accent, fontSize: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Text(
+                            recent,
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 13,
+                              height: 18 / 13,
+                            ),
+                          ),
                         )
                       else
                         MoeMenuButton<int>(
@@ -117,25 +166,29 @@ class _ContributionsState extends ConsumerState<Contributions> {
                               MoeMenuEntry(value: y, title: '$y'),
                           ],
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
                             child: Text(
                               '${year ?? recent}  ▾',
-                              style: TextStyle(fontSize: 12, color: accent),
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 18 / 13,
+                                color: accent,
+                              ),
                             ),
                           ),
                         ),
                     ],
                   ),
-                  const SizedBox(height: 8),
                   SingleChildScrollView(
                     key: ValueKey(year),
                     scrollDirection: Axis.horizontal,
                     reverse: true,
                     child: GestureDetector(
                       onTapUp: (details) {
-                        final week = details.localPosition.dx ~/ 13;
-                        final day = ((details.localPosition.dy - 18) / 13)
-                            .floor();
+                        final week = details.localPosition.dx ~/ _cell;
+                        final day =
+                            ((details.localPosition.dy - _monthHeight) / _cell)
+                                .floor();
                         if (week >= data.weeks.length || day < 0 || day >= 7) {
                           return;
                         }
@@ -147,31 +200,33 @@ class _ContributionsState extends ConsumerState<Contributions> {
                           }
                         }
                       },
-                      child: CustomPaint(
-                        size: Size(data.weeks.length * 13, 109),
-                        painter: _CalendarPainter(
-                          data,
-                          colors,
-                          small,
-                          zh,
-                          selected,
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: reduced ? 1 : 0, end: 1),
+                        duration: reduced
+                            ? Duration.zero
+                            : const Duration(milliseconds: 340),
+                        curve: Curves.fastOutSlowIn,
+                        builder: (context, opacity, child) =>
+                            Opacity(opacity: opacity, child: child),
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            size: Size(data.weeks.length * _cell, _gridHeight),
+                            painter: _CalendarPainter(
+                              data,
+                              colors,
+                              caption,
+                              zh,
+                              selected,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
-                      Expanded(
-                        child: Text(
-                          selected == null
-                              ? (zh
-                                    ? '活跃 ${streak.active} 天 · 最长连续 ${streak.longest} 天'
-                                    : '${streak.active} active days · ${streak.longest} day streak')
-                              : '${selected!.date} · ${selected!.count} ${zh ? '次贡献' : 'contributions'}',
-                          style: small,
-                        ),
-                      ),
+                      Expanded(child: Text(summary, style: caption)),
                       Text(zh ? '少' : 'Less', style: small),
                       for (final c in colors)
                         Container(
@@ -186,7 +241,7 @@ class _ContributionsState extends ConsumerState<Contributions> {
                       Text(zh ? '多' : 'More', style: small),
                     ],
                   ),
-                  if (data.hasBreakdown) const SizedBox(height: 13),
+                  if (data.hasBreakdown) const SizedBox(height: 12),
                   if (data.hasBreakdown)
                     Row(
                       children: [
@@ -198,13 +253,12 @@ class _ContributionsState extends ConsumerState<Contributions> {
                                   '${stat.$1}',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w600,
-                                    fontSize: 14,
+                                    fontSize: 16,
                                   ),
                                 ),
-                                const SizedBox(height: 4),
                                 Text(
                                   stat.$2,
-                                  style: small.copyWith(fontSize: 11),
+                                  style: small.copyWith(fontSize: 12),
                                   textAlign: TextAlign.center,
                                 ),
                               ],
@@ -212,6 +266,7 @@ class _ContributionsState extends ConsumerState<Contributions> {
                           ),
                       ],
                     ),
+                  if (data.hasBreakdown) const SizedBox(height: 4),
                 ],
               );
             },
@@ -242,7 +297,7 @@ class _CalendarPainter extends CustomPainter {
       for (final day in days) {
         final date = DateTime.tryParse(day.date);
         if (date == null) continue;
-        final x = w * 13.0, y = 18 + date.weekday % 7 * 13.0;
+        final x = w * _cell, y = _monthHeight + date.weekday % 7 * _cell;
         if (date.day == 1 && x < size.width - 22) {
           final label = TextPainter(
             text: TextSpan(
@@ -255,7 +310,7 @@ class _CalendarPainter extends CustomPainter {
           label.dispose();
         }
         final cell = RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, y, 11, 11),
+          Rect.fromLTWH(x + 1, y + 1, _cell - 2, _cell - 2),
           const Radius.circular(2),
         );
         canvas.drawRRect(
@@ -282,5 +337,6 @@ class _CalendarPainter extends CustomPainter {
       old.data != data ||
       old.zh != zh ||
       old.selected != selected ||
+      old.style != style ||
       old.colors != colors;
 }

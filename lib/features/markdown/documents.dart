@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -40,7 +41,7 @@ class _OfflineLibraryState extends ConsumerState<OfflineLibrary> {
                   onRetry: () => setState(() => future = store.list()),
                 );
               }
-              if (!snap.hasData) return const LoadingView();
+              if (!snap.hasData) return const SkeletonRows(size: 22);
               final rows = snap.data!;
               if (rows.isEmpty) {
                 return EmptyStateView(

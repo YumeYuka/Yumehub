@@ -50,10 +50,17 @@ class WorkStatusIcon extends StatelessWidget {
 }
 
 class WorkCard extends StatelessWidget {
-  const WorkCard(this.item, {super.key, required this.zh, required this.onTap});
+  const WorkCard(
+    this.item, {
+    super.key,
+    required this.zh,
+    required this.onTap,
+    this.embedded = false,
+  });
+  final bool embedded;
   final WorkItem item;
   final bool zh;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -73,116 +80,118 @@ class WorkCard extends StatelessWidget {
         Text(value, style: TextStyle(fontSize: 13, color: muted)),
       ],
     );
-    return Material(
-      color: YumehubColors.elevatedBackground(dark),
-      clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(27),
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  UserAvatar(
-                    url: item.authorAvatar,
-                    name: item.authorLogin,
-                    size: 34,
+    final content = InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                UserAvatar(
+                  url: item.authorAvatar,
+                  name: item.authorLogin,
+                  size: 34,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.authorLogin,
+                        style: const TextStyle(fontSize: 15, height: 1.26),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        meta,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.32,
+                          color: muted,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
+                ),
+                const SizedBox(width: 10),
+                WorkStatusIcon(item, zh: zh),
+              ],
+            ),
+            const SizedBox(height: 13),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Text(
+                item.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  height: 22 / 16,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            const SizedBox(height: 13),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 24),
+              child: Row(
+                children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Wrap(
+                      spacing: 16,
+                      runSpacing: 8,
                       children: [
-                        Text(
-                          item.authorLogin,
-                          style: const TextStyle(fontSize: 15, height: 1.26),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        stat(
+                          LucideIcons.messageSquare,
+                          zh
+                              ? '${item.commentsCount} 条评论'
+                              : '${item.commentsCount} comments',
                         ),
-                        Text(
-                          meta,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.32,
-                            color: muted,
+                        if (count != null)
+                          stat(
+                            LucideIcons.usersRound,
+                            zh ? '$count 位参与者' : '$count participants',
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        if (item.subIssuesTotal > 0)
+                          stat(
+                            LucideIcons.listChecks,
+                            '${item.subIssuesDone}/${item.subIssuesTotal}',
+                          ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  WorkStatusIcon(item, zh: zh),
-                ],
-              ),
-              const SizedBox(height: 13),
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 44),
-                child: Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    height: 22 / 16,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 13),
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 24),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: 16,
-                        runSpacing: 8,
+                  if (avatars.isNotEmpty && (count ?? avatars.length) > 1)
+                    SizedBox(
+                      height: 24,
+                      width: 24 + (avatars.length - 1) * 16.0,
+                      child: Stack(
                         children: [
-                          stat(
-                            LucideIcons.messageSquare,
-                            zh
-                                ? '${item.commentsCount} 条评论'
-                                : '${item.commentsCount} comments',
-                          ),
-                          if (count != null)
-                            stat(
-                              LucideIcons.usersRound,
-                              zh ? '$count 位参与者' : '$count participants',
-                            ),
-                          if (item.subIssuesTotal > 0)
-                            stat(
-                              LucideIcons.listChecks,
-                              '${item.subIssuesDone}/${item.subIssuesTotal}',
+                          for (final (i, url) in avatars.indexed)
+                            Positioned(
+                              left: i * 16.0,
+                              child: UserAvatar(url: url, size: 24),
                             ),
                         ],
                       ),
                     ),
-                    if (avatars.isNotEmpty && (count ?? avatars.length) > 1)
-                      SizedBox(
-                        height: 24,
-                        width: 24 + (avatars.length - 1) * 16.0,
-                        child: Stack(
-                          children: [
-                            for (final (i, url) in avatars.indexed)
-                              Positioned(
-                                left: i * 16.0,
-                                child: UserAvatar(url: url, size: 24),
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
+    );
+    if (embedded) return content;
+    return Material(
+      color: YumehubColors.elevatedBackground(dark),
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(27),
+      child: content,
     );
   }
 }

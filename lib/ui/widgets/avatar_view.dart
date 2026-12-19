@@ -1,3 +1,4 @@
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -19,7 +20,7 @@ class UserAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius ?? size / 2);
     final fallbackLetter = (name != null && name!.isNotEmpty)
-        ? name!.substring(0, 1).toUpperCase()
+        ? name!.characters.first.toUpperCase()
         : '?';
 
     if (url == null || url!.isEmpty) {
@@ -37,10 +38,16 @@ class UserAvatar extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
-        placeholder: (_, _) => _FallbackAvatar(
-          letter: fallbackLetter,
-          size: size,
-          borderRadius: borderRadius,
+        fadeInDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
+        fadeOutDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        placeholder: (_, _) => SkeletonBlock(
+          width: size,
+          height: size,
+          radius: radius ?? size / 2,
         ),
         errorWidget: (_, _, _) => _FallbackAvatar(
           letter: fallbackLetter,

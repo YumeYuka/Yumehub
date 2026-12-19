@@ -5,6 +5,8 @@ uniform vec2 uSize;
 uniform float uRadius;
 uniform float uDensity;
 uniform float uLight;
+uniform vec2 uContact;
+uniform float uPressure;
 uniform sampler2D uBackdrop;
 out vec4 fragColor;
 
@@ -21,13 +23,15 @@ void main() {
     float t = clamp(inset / band, 0.0, 1.0);
     // Two opposing bends taper to a flat, frosted central reading area.
     float bend = (1.0 - t) * (1.0 - t) * (0.86 - 2.5 * t);
-    vec2 uv = clamp((p - normal * bend * band) / uSize, vec2(0.0), vec2(1.0));
+    vec2 off = p - clamp(uContact, vec2(0.0), uSize);
+    float contact = uPressure * (1.0 - smoothstep(0.0, 64.0 * uDensity, length(off)));
+    vec2 uv = clamp((p - off * contact * 0.12 - normal * bend * band) / uSize, vec2(0.0), vec2(1.0));
 #ifdef IMPELLER_TARGET_OPENGLES
     uv.y = 1.0 - uv.y;
 #endif
     vec4 sampleColor = texture(uBackdrop, uv);
     float facing = abs(dot(normal, vec2(-0.56, -0.8285)));
     float rim = 1.0 - smoothstep(0.0, uDensity * 1.4, inset);
-    float glint = rim * (0.12 + uLight * facing * facing);
+    float glint = min(1.0, rim * (0.12 + uLight * facing * facing) + contact * (0.18 + rim * 0.24));
     fragColor = vec4(mix(sampleColor.rgb, vec3(sampleColor.a), glint), sampleColor.a);
 }

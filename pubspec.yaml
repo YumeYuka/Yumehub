@@ -45,5 +45,6 @@ flutter:
   shaders:
     - shaders/moe_glass.frag
   assets:
+    - assets/open_source/
     - assets/status_emoji_aliases.json
     - assets/status_emojis.json

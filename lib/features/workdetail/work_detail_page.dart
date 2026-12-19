@@ -1,3 +1,6 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/core/network/access_error.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -99,7 +102,6 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
       more = true;
       commentsOnly = false;
       loadingEvents = false;
-      events.clear();
     });
     await Future.wait([_details(id), _activity(id)]);
   }
@@ -120,9 +122,14 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
           /* Read-only REST content stays available. */
         }
       }
-    } catch (_) {
+    } catch (error) {
       if (active && id == generation) {
         setState(() {
+          if (accessLost(error)) {
+            item = null;
+            events.clear();
+            sent.clear();
+          }
           loading = false;
           failed = true;
         });
@@ -160,6 +167,7 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
           .whereType<WorkEvent>()
           .toList();
       setState(() {
+        if (current == 1) events.clear();
         commentsOnly = fallback;
         for (final e in decoded) {
           events[e.key] = e;
@@ -169,9 +177,14 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
         page++;
         loadingEvents = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (active && id == generation) {
         setState(() {
+          if (accessLost(error)) {
+            events.clear();
+            sent.clear();
+            page = 1;
+          }
           loadingEvents = false;
           eventError = true;
         });
@@ -613,11 +626,11 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
         ],
       ),
       bottomNavigationBar: w == null ? null : toolbar(w, s, canComment),
-      body: RefreshIndicator(
+      body: MoeRefresh(
         onRefresh: _load,
         child: ListView(
           controller: scroll,
-          physics: const AlwaysScrollableScrollPhysics(),
+          physics: const MoeRefreshPhysics(),
           padding: const EdgeInsets.only(bottom: 40),
           children: [
             Padding(
@@ -651,9 +664,13 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
                 retryLabel: s.retry,
                 onRetry: _load,
               ),
-            if (w == null && !failed) const LoadingView(),
+            if (w != null || !failed)
+              SkeletonSwap(
+                placeholder: const WorkHeaderSkeleton(),
+                child: w == null ? null : header(w, s),
+              ),
+            if (w == null && !failed) const CardSkeleton(CardShape.comment),
             if (w != null) ...[
-              header(w, s),
               const SizedBox(height: 12),
               DiscussionCard(
                 author: w.authorLogin,
@@ -710,9 +727,9 @@ class _WorkDetailPageState extends ConsumerState<WorkDetailPage> {
                   quote: canComment ? reply : null,
                 ),
               ),
-              if (loadingEvents)
-                const LoadingView()
-              else if (more)
+              if (loadingEvents && (rows.isEmpty || page > 1))
+                const CardSkeleton(CardShape.comment)
+              else if (!loadingEvents && more)
                 TextButton(
                   onPressed: () => _activity(generation),
                   child: Text(

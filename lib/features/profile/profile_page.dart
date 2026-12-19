@@ -1,3 +1,5 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/ui/widgets/moe_skeleton.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -299,84 +301,106 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: MoeRefresh(
         onRefresh: load,
         child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
+          physics: const MoeRefreshPhysics(),
           padding: const EdgeInsets.only(top: 15, bottom: 60),
           children: [
-            Center(
-              child: UserAvatar(
-                url: user?.avatarUrl ?? fallback?.avatarUrl,
-                name: login,
-                size: 100,
-                radius: org ? 20 : 50,
-              ),
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 28,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Flexible(
-                    child: Text(
-                      name.isEmpty ? login : name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 20,
-                        height: 26 / 20,
-                      ),
-                    ),
-                  ),
-                  if (self)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: InkWell(
-                        onTap: () async {
-                          final saved = await showMoeSheet<bool>(
-                            context,
-                            StatusSheet(status),
-                            height: 1,
-                          );
-                          if (saved == true && mounted) load();
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.all(3),
-                          child: status?['emoji'] == null
-                              ? const Icon(LucideIcons.smile, size: 20)
-                              : StatusEmoji(status!['emoji']),
+            SkeletonSwap(
+              placeholder: const HeaderSkeleton(profile: true),
+              child: loading && user == null && fallback == null
+                  ? null
+                  : Column(
+                      children: [
+                        Center(
+                          child: UserAvatar(
+                            url: user?.avatarUrl ?? fallback?.avatarUrl,
+                            name: login,
+                            size: 100,
+                            radius: org ? 20 : 50,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          height: 28,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  name.isEmpty ? login : name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w500,
+                                    fontSize: 20,
+                                    height: 26 / 20,
+                                  ),
+                                ),
+                              ),
+                              if (self)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: InkWell(
+                                    onTap: () async {
+                                      final saved = await showMoeSheet<bool>(
+                                        context,
+                                        StatusSheet(status),
+                                        height: 1,
+                                      );
+                                      if (saved == true && mounted) load();
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(3),
+                                      child: status?['emoji'] == null
+                                          ? const Icon(
+                                              LucideIcons.smile,
+                                              size: 20,
+                                            )
+                                          : StatusEmoji(status!['emoji']),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (!org)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: SkeletonSwap(
+                              placeholder: const AudienceSkeleton(),
+                              child: loading && user == null
+                                  ? null
+                                  : Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        InkWell(
+                                          onTap: () => collection(
+                                            CollectionKind.followers,
+                                          ),
+                                          child: Text(
+                                            '${user?.followers ?? '–'} ${zh ? '个关注者' : 'followers'}',
+                                            style: sub,
+                                          ),
+                                        ),
+                                        Text(' · ', style: sub),
+                                        InkWell(
+                                          onTap: () => collection(
+                                            CollectionKind.following,
+                                          ),
+                                          child: Text(
+                                            '${user?.following ?? '–'} ${zh ? '关注' : 'following'}',
+                                            style: sub,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
-              ),
             ),
-            if (!org)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    InkWell(
-                      onTap: () => collection(CollectionKind.followers),
-                      child: Text(
-                        '${user?.followers ?? '–'} ${zh ? '个关注者' : 'followers'}',
-                        style: sub,
-                      ),
-                    ),
-                    Text(' · ', style: sub),
-                    InkWell(
-                      onTap: () => collection(CollectionKind.following),
-                      child: Text(
-                        '${user?.following ?? '–'} ${zh ? '关注' : 'following'}',
-                        style: sub,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             if (self)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 32, 12, 12),
@@ -404,129 +428,152 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 ),
               ),
             if (!self) const SizedBox(height: 32),
-            YumehubGroupedSection(
-              dividerIndent: 62,
-              children: [
-                if (bio?.trim().isNotEmpty == true)
-                  ProfileDetailRow(
-                    title: bio!.trim(),
-                    subtitle: zh ? '个人简介' : 'Bio',
-                    icon: LucideIcons.user,
-                    multiline: true,
-                  ),
-                field(zh ? '用户名' : 'Username', login, LucideIcons.atSign),
-                if (user?.company?.isNotEmpty == true)
-                  field(
-                    zh ? '公司' : 'Company',
-                    user!.company!,
-                    LucideIcons.building,
-                  ),
-                if (user?.location?.isNotEmpty == true)
-                  field(
-                    zh ? '地点' : 'Location',
-                    user!.location!,
-                    LucideIcons.mapPin,
-                  ),
-                if (user?.hireable == true)
-                  ProfileDetailRow(
-                    title: zh ? '接受工作机会' : 'Available for hire',
-                    icon: LucideIcons.briefcase,
-                  ),
-                if (user?.email?.isNotEmpty == true)
-                  field(
-                    zh ? '公开邮箱' : 'Email',
-                    user!.email!,
-                    LucideIcons.mail,
-                    tap: () => web('mailto:${user!.email}'),
-                  ),
-                if (user?.blog?.isNotEmpty == true)
-                  field(
-                    zh ? '个人网站' : 'Website',
-                    user!.blog!,
-                    LucideIcons.globe,
-                    tap: () => web(
-                      user!.blog!.contains('://')
-                          ? user!.blog!
-                          : 'https://${user!.blog}',
+            SkeletonSwap(
+              placeholder: const ProfileDetailsSkeleton(),
+              child: loading && user == null
+                  ? null
+                  : YumehubGroupedSection(
+                      dividerIndent: 62,
+                      children: [
+                        if (bio?.trim().isNotEmpty == true)
+                          ProfileDetailRow(
+                            title: bio!.trim(),
+                            subtitle: zh ? '个人简介' : 'Bio',
+                            icon: LucideIcons.user,
+                            multiline: true,
+                          ),
+                        field(
+                          zh ? '用户名' : 'Username',
+                          login,
+                          LucideIcons.atSign,
+                        ),
+                        if (user?.company?.isNotEmpty == true)
+                          field(
+                            zh ? '公司' : 'Company',
+                            user!.company!,
+                            LucideIcons.building,
+                          ),
+                        if (user?.location?.isNotEmpty == true)
+                          field(
+                            zh ? '地点' : 'Location',
+                            user!.location!,
+                            LucideIcons.mapPin,
+                          ),
+                        if (user?.hireable == true)
+                          ProfileDetailRow(
+                            title: zh ? '接受工作机会' : 'Available for hire',
+                            icon: LucideIcons.briefcase,
+                          ),
+                        if (user?.email?.isNotEmpty == true)
+                          field(
+                            zh ? '公开邮箱' : 'Email',
+                            user!.email!,
+                            LucideIcons.mail,
+                            tap: () => web('mailto:${user!.email}'),
+                          ),
+                        if (user?.blog?.isNotEmpty == true)
+                          field(
+                            zh ? '个人网站' : 'Website',
+                            user!.blog!,
+                            LucideIcons.globe,
+                            tap: () => web(
+                              user!.blog!.contains('://')
+                                  ? user!.blog!
+                                  : 'https://${user!.blog}',
+                            ),
+                          ),
+                        if (RegExp(
+                          r'^[A-Za-z0-9_]{1,15}$',
+                        ).hasMatch(user?.twitterUsername ?? ''))
+                          field(
+                            'Twitter',
+                            '@${user!.twitterUsername}',
+                            LucideIcons.atSign,
+                            tap: () =>
+                                web('https://x.com/${user!.twitterUsername}'),
+                          ),
+                        for (final url in info.links)
+                          field(
+                            zh ? '社交链接' : 'Social link',
+                            url,
+                            LucideIcons.link,
+                            tap: () => web(url),
+                          ),
+                      ],
                     ),
-                  ),
-                if (RegExp(
-                  r'^[A-Za-z0-9_]{1,15}$',
-                ).hasMatch(user?.twitterUsername ?? ''))
-                  field(
-                    'Twitter',
-                    '@${user!.twitterUsername}',
-                    LucideIcons.atSign,
-                    tap: () => web('https://x.com/${user!.twitterUsername}'),
-                  ),
-                for (final url in info.links)
-                  field(
-                    zh ? '社交链接' : 'Social link',
-                    url,
-                    LucideIcons.link,
-                    tap: () => web(url),
-                  ),
-              ],
             ),
             space,
-            YumehubGroupedSection(
-              children: [
-                link(
-                  s.repositories,
-                  info.repos ?? user?.publicRepos,
-                  LucideIcons.bookMarked,
-                  YumehubColors.repositoryIcon,
-                  () => push(RepositoriesPage(login: self ? null : login)),
-                ),
-                if (!org) ...[
-                  link(
-                    s.starred,
-                    info.stars,
-                    CupertinoIcons.star_fill,
-                    YumehubColors.starredIcon,
-                    () => push(
-                      RepositoriesPage(
-                        login: self ? null : login,
-                        starredOnly: true,
-                      ),
+            SkeletonSwap(
+              placeholder: const EntrySkeleton(profile: true),
+              child: loading && user == null
+                  ? null
+                  : YumehubGroupedSection(
+                      children: [
+                        link(
+                          s.repositories,
+                          info.repos ?? user?.publicRepos,
+                          LucideIcons.bookMarked,
+                          YumehubColors.repositoryIcon,
+                          () => push(
+                            RepositoriesPage(login: self ? null : login),
+                          ),
+                        ),
+                        if (!org) ...[
+                          link(
+                            s.starred,
+                            info.stars,
+                            CupertinoIcons.star_fill,
+                            YumehubColors.starredIcon,
+                            () => push(
+                              RepositoriesPage(
+                                login: self ? null : login,
+                                starredOnly: true,
+                              ),
+                            ),
+                          ),
+                          link(
+                            zh ? '组织' : 'Organizations',
+                            info.organizations,
+                            LucideIcons.building2,
+                            YumehubColors.organizationIcon,
+                            () => collection(CollectionKind.organizations),
+                          ),
+                        ],
+                      ],
                     ),
-                  ),
-                  link(
-                    zh ? '组织' : 'Organizations',
-                    info.organizations,
-                    LucideIcons.building2,
-                    YumehubColors.organizationIcon,
-                    () => collection(CollectionKind.organizations),
-                  ),
-                ],
-              ],
             ),
             space,
-            if (loading && user == null)
-              const LoadingView()
-            else if (failed)
+            if (failed)
               ErrorRetryView(
                 message: s.loadFailed,
                 retryLabel: s.retry,
                 onRetry: load,
               ),
             if (user != null && !org) ...[
-              Contributions(login, key: ValueKey(generation)),
+              Contributions(login, key: ValueKey(login), refresh: generation),
               space,
             ],
-            if (readme?.trim().isNotEmpty == true)
+            if ((loading && user == null) ||
+                reading ||
+                readme?.trim().isNotEmpty == true)
               YumehubGroupedSection(
+                key: const ValueKey('profile-readme'),
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: YumehubMarkdownView(
-                      data: readme!,
-                      baseUri: readmeUri,
-                    ),
+                  SkeletonSwap(
+                    placeholder: const MarkdownSkeleton(compact: true),
+                    child: readme?.trim().isNotEmpty != true
+                        ? null
+                        : Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: YumehubMarkdownView(
+                              data: readme!,
+                              baseUri: readmeUri,
+                            ),
+                          ),
                   ),
                 ],
               ),
-            if (readmeFailed && readme?.trim().isNotEmpty != true)
+            if (readmeFailed && !reading && readme?.trim().isNotEmpty != true)
               YumehubGroupedSection(
                 children: [
                   YumehubListRow(

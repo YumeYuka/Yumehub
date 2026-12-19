@@ -1,4 +1,5 @@
 import 'accent_picker.dart';
+import 'open_source_page.dart';
 import 'package:yumehub/ui/widgets/moe_slider.dart';
 import 'package:yumehub/ui/widgets/moe_switch.dart';
 import 'package:yumehub/ui/widgets/moe_menu.dart';
@@ -81,26 +82,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       T selected,
       Map<T, String> choices,
       ValueChanged<T> update,
-    ) => Builder(
-      builder: (anchor) => YumehubListRow(
+    ) => MoeMenuButton<T>(
+      tooltip: title,
+      entries: [
+        for (final entry in choices.entries)
+          MoeMenuEntry(
+            value: entry.key,
+            title: entry.value,
+            checked: entry.key == selected,
+          ),
+      ],
+      onSelected: update,
+      child: YumehubListRow(
         leading: icon(symbol),
         title: title,
         showChevron: false,
         trailing: selector(choices[selected]!),
-        onTap: () async {
-          final result = await showMoeMenu<T>(
-            context: anchor,
-            entries: [
-              for (final entry in choices.entries)
-                MoeMenuEntry(
-                  value: entry.key,
-                  title: entry.value,
-                  checked: entry.key == selected,
-                ),
-            ],
-          );
-          if (mounted && result != null) update(result);
-        },
       ),
     );
     Widget toggle(
@@ -397,6 +394,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 LucideIcons.activity,
                 prefs.fpsCounter,
                 n.setFpsCounter,
+              ),
+            ]),
+            group(zh ? '关于' : 'About', [
+              YumehubListRow(
+                title: zh ? '开源说明' : 'Open source',
+                subtitle: zh
+                    ? '第三方项目、资源与许可证'
+                    : 'Third-party projects, assets and licenses',
+                leading: icon(LucideIcons.bookOpen),
+                onTap: () => Navigator.push(
+                  context,
+                  MoePageRoute(builder: (_) => const OpenSourcePage()),
+                ),
               ),
             ]),
             group(zh ? '账户操作' : 'Account actions', [

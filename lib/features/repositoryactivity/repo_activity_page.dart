@@ -1,3 +1,5 @@
+import 'package:yumehub/ui/widgets/moe_refresh.dart';
+import 'package:yumehub/ui/widgets/refreshable_list.dart';
 import 'package:yumehub/ui/widgets/moe_scaffold.dart';
 import 'package:yumehub/ui/widgets/moe_route.dart';
 import 'package:flutter/material.dart';
@@ -10,97 +12,48 @@ import 'package:yumehub/ui/widgets/avatar_view.dart';
 import 'package:yumehub/ui/widgets/grouped_list.dart';
 import 'package:yumehub/ui/widgets/state_views.dart';
 
-class RepoActivityPage extends ConsumerStatefulWidget {
+class RepoActivityPage extends ConsumerWidget {
   const RepoActivityPage({super.key, required this.owner, required this.repo});
 
   final String owner;
   final String repo;
 
   @override
-  ConsumerState<RepoActivityPage> createState() => _RepoActivityPageState();
-}
-
-class _RepoActivityPageState extends ConsumerState<RepoActivityPage> {
-  List<FeedEventItem> _events = const [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await ref
-          .read(githubClientProvider)
-          .getRepoEvents(widget.owner, widget.repo);
-      if (mounted) {
-        setState(() {
-          _events = list;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appPreferencesProvider).strings;
     return Scaffold(
       appBar: MoeBar(title: s.activity),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-          ? ErrorRetryView(
-              message: _error!,
-              retryLabel: s.retry,
-              onRetry: _load,
-            )
-          : _events.isEmpty
-          ? EmptyStateView(message: s.noData)
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                children: [
-                  YumehubGroupedSection(
-                    children: [
-                      for (final ev in _events)
-                        YumehubListRow(
-                          leading: UserAvatar(
-                            url: ev.actorAvatar,
-                            name: ev.actorLogin,
-                            size: 32,
-                          ),
-                          title: '${ev.actorLogin} ${ev.actionText}',
-                          subtitle: formatRelativeTime(
-                            ev.createdAt,
-                            isZh: s.isZh,
-                          ),
-                          onTap: () => Navigator.of(context).push(
-                            MoePageRoute(
-                              builder: (_) => ProfilePage(login: ev.actorLogin),
-                            ),
-                          ),
-                        ),
-                    ],
+      body: RefreshableList<FeedEventItem>(
+        load: () => ref.read(githubClientProvider).getRepoEvents(owner, repo),
+        error: s.loadFailed,
+        retry: s.retry,
+        empty: EmptyStateView(message: s.noData),
+        builder: (items) => ListView(
+          physics: const MoeRefreshPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          children: [
+            YumehubGroupedSection(
+              children: [
+                for (final ev in items)
+                  YumehubListRow(
+                    leading: UserAvatar(
+                      url: ev.actorAvatar,
+                      name: ev.actorLogin,
+                      size: 32,
+                    ),
+                    title: '${ev.actorLogin} ${ev.actionText}',
+                    subtitle: formatRelativeTime(ev.createdAt, isZh: s.isZh),
+                    onTap: () => Navigator.of(context).push(
+                      MoePageRoute(
+                        builder: (_) => ProfilePage(login: ev.actorLogin),
+                      ),
+                    ),
                   ),
-                ],
-              ),
+              ],
             ),
+          ],
+        ),
+      ),
     );
   }
 }

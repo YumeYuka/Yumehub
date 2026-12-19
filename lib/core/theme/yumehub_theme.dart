@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PredictiveBackEvent;
 
 /// Accent seeds offered in Settings -> Accent Color (matches Moe YumehubTheme.kt).
 const List<Color> kAccentPalette = [
@@ -54,6 +55,9 @@ class YumehubColors {
 
   static Color raisedBackground(bool isDark) =>
       isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE8E8ED);
+
+  static Color skeleton(bool isDark) =>
+      (isDark ? Colors.white : Colors.black).withValues(alpha: .08);
 
   static Color separator(bool isDark) =>
       isDark ? const Color(0x2BFFFFFF) : const Color(0xFFE6E6E6);
@@ -211,6 +215,16 @@ class MoePageTransitionsBuilder extends PageTransitionsBuilder {
   ) {
     final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (reduced) return child;
+    return _layers(context, animation, secondaryAnimation, child);
+  }
+
+  Widget _layers(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child, {
+    bool tracking = false,
+  }) {
     // Decompose moves both pages by their full measured width. Each tween
     // starts at the beginning of the push or pop, including the shorter fade.
     Widget layer(
@@ -218,9 +232,11 @@ class MoePageTransitionsBuilder extends PageTransitionsBuilder {
       required bool front,
       required Widget content,
     }) {
-      final slide = clock.drive(_MoeProgress(.8));
-      final fade = clock.drive(_MoeProgress(.6));
-      final scale = clock.drive(_MoeProgress(1));
+      // A finger is already a clock: applying a second easing would cause
+      // the page to stick at the edge during the first part of the drag.
+      final slide = tracking ? clock : clock.drive(_MoeProgress(.8));
+      final fade = tracking ? clock : clock.drive(_MoeProgress(.6));
+      final scale = tracking ? clock : clock.drive(_MoeProgress(1));
       return SlideTransition(
         textDirection: Directionality.of(context),
         position: Tween<Offset>(
@@ -294,7 +310,9 @@ Color languageColorFor(String? lang) {
   return kGithubLanguageColors[lang] ?? const Color(0xFF8E8E93);
 }
 
-class _BackTransition extends PredictiveBackPageTransitionsBuilder {
+/// Opting in to predictive back must not replace ordinary navigation with
+/// Material's FadeForwards transition. Keep both pages on the same timeline.
+class _BackTransition extends MoePageTransitionsBuilder {
   const _BackTransition(this.progress);
   final double progress;
   @override
@@ -305,15 +323,120 @@ class _BackTransition extends PredictiveBackPageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final scaled = animation.drive(
-      Tween<double>(begin: 1 - progress.clamp(.01, 1), end: 1),
-    );
-    return super.buildTransitions(
-      route,
-      context,
-      route.popGestureInProgress ? scaled : animation,
-      secondaryAnimation,
-      child,
+    final navigator = route.navigator;
+    if (navigator == null || MediaQuery.disableAnimationsOf(context)) {
+      return super.buildTransitions(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    return _BackGesture(
+      route: route,
+      amplitude: progress,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: navigator.userGestureInProgressNotifier,
+        child: child,
+        builder: (context, tracking, body) => _layers(
+          context,
+          animation,
+          secondaryAnimation,
+          body!,
+          tracking: tracking,
+        ),
+      ),
     );
   }
+}
+
+class _BackGesture extends StatefulWidget {
+  const _BackGesture({
+    required this.route,
+    required this.amplitude,
+    required this.child,
+  });
+  final PageRoute<dynamic> route;
+  final double amplitude;
+  final Widget child;
+  @override
+  State<_BackGesture> createState() => _BackGestureState();
+}
+
+class _BackGestureState extends State<_BackGesture>
+    with WidgetsBindingObserver {
+  double? _amplitude;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent event) {
+    final route = widget.route;
+    if (event.isButtonEvent ||
+        !route.isCurrent ||
+        !route.popGestureEnabled ||
+        route.popGestureInProgress) {
+      return false;
+    }
+    _amplitude = widget.amplitude.clamp(.01, 1.0);
+    route.handleStartBackGesture(progress: 1 - event.progress * _amplitude!);
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent event) {
+    if (!mounted || _amplitude == null) return;
+    widget.route.handleUpdateBackGestureProgress(
+      progress: 1 - event.progress * _amplitude!,
+    );
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!mounted || _amplitude == null) return;
+    _amplitude = null;
+    widget.route.handleCancelBackGesture();
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (!mounted || _amplitude == null) return;
+    _amplitude = null;
+    final route = widget.route;
+    final navigator = route.navigator;
+    if (navigator == null) return;
+    if (!route.isCurrent ||
+        route.popDisposition == RoutePopDisposition.doNotPop) {
+      route.handleCancelBackGesture();
+      return;
+    }
+    // The stock commit restarts the animation from 1. Continue from the last
+    // dragged frame instead and release the navigator only after dismissal.
+    navigator.pop();
+    final animation = route.animation;
+    if (animation == null || !animation.isAnimating) {
+      navigator.didStopUserGesture();
+      return;
+    }
+    void settled(AnimationStatus status) {
+      if (status.isAnimating) return;
+      animation.removeStatusListener(settled);
+      if (navigator.mounted) navigator.didStopUserGesture();
+    }
+
+    animation.addStatusListener(settled);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
