@@ -76,6 +76,7 @@ private fun rememberScopedNativeMarkdownBlockDocument(
             repository = repository,
             isCurrentAccount = isCurrentAccount,
             requestEnabled = routeReady && active,
+            virtualized = true,
         )
     val document = state.document
     val style =
@@ -121,6 +122,7 @@ private fun rememberScopedNativeMarkdownBlockDocument(
                     mediaActive = binding.allowsInteraction() && state.mediaActive,
                     resourceRevision = document.revision,
                     cacheNamespace = document.cacheNamespace,
+                    viewport = document.viewport,
                 )
             val anchoredActions =
                 remember(binding.actions, document.request.pageUrl) {

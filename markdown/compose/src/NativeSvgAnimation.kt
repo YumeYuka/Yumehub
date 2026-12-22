@@ -20,22 +20,83 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import moe.yumeyuka.markdown.core.SvgMotion
 import moe.yumeyuka.markdown.core.SvgRectAnimation
 import moe.yumeyuka.markdown.core.SvgTyping
 
-/** Only draw/layer scopes read the clock. Resume the same cycle after a pause. */
-@Composable
-private fun svgClock(duration: Long, active: Boolean): FloatState {
-    val phase = remember(duration) { mutableFloatStateOf(0f) }
-    LaunchedEffect(duration, active) {
-        if (!active) return@LaunchedEffect
-        val start = withFrameMillis { it } - (phase.floatValue * duration).toLong()
-        while (true) withFrameMillis { time ->
-            phase.floatValue = ((time - start) % duration).toFloat() / duration
+/**
+ * One frame source per mounted Markdown document. Individual SVGs only subscribe while they are
+ * visible, so a document with no visible animation does not keep a frame loop alive.
+ */
+@Stable
+internal class NativeSvgAnimationClock(private val scope: CoroutineScope) {
+    private var subscribers = 0
+    private var ticker: Job? = null
+    var timeMillis by mutableLongStateOf(0L)
+        private set
+
+    // Subscriptions and callbacks run on the composition's main thread.
+    fun subscribe(): AutoCloseable {
+        if (++subscribers == 1) {
+            ticker = scope.launch {
+                var previous = withFrameMillis { it }
+                while (isActive) withFrameMillis { now ->
+                    timeMillis += (now - previous).coerceAtLeast(0L)
+                    previous = now
+                }
+            }
+        }
+        var closed = false
+        return AutoCloseable {
+            if (!closed && --subscribers == 0) {
+                ticker?.cancel()
+                ticker = null
+            }
+            closed = true
         }
     }
-    return phase
+}
+
+internal val LocalNativeSvgAnimationClock =
+    staticCompositionLocalOf<NativeSvgAnimationClock?> { null }
+
+@Composable
+internal fun rememberNativeSvgAnimationClock(): NativeSvgAnimationClock {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { NativeSvgAnimationClock(scope) }
+}
+
+/**
+ * Read only in draw/layer scopes or snapshotFlow. Freeze each image independently even when another
+ * subscriber keeps the document ticker alive.
+ */
+@Composable
+fun rememberNativeSvgElapsed(playing: Boolean): () -> Long {
+    val clock = LocalNativeSvgAnimationClock.current ?: rememberNativeSvgAnimationClock()
+    var paused by remember(clock) { mutableLongStateOf(0L) }
+    var start by remember(clock) { mutableLongStateOf(0L) }
+    DisposableEffect(clock, playing) {
+        if (!playing) return@DisposableEffect onDispose {}
+        start = clock.timeMillis - paused
+        val subscription = clock.subscribe()
+        onDispose {
+            paused = clock.timeMillis - start
+            subscription.close()
+        }
+    }
+    return remember(clock, playing) { { if (playing) clock.timeMillis - start else paused } }
+}
+
+@Composable
+private fun rememberSvgPhase(duration: Long, active: Boolean, visible: Boolean): () -> Float {
+    val elapsed = rememberNativeSvgElapsed(active && visible && duration > 0L)
+    return remember(elapsed, duration) {
+        { if (duration > 0L) (elapsed() % duration).toFloat() / duration else 0f }
+    }
 }
 
 /** Play a single layer without decoding its SVG again on each frame. */
@@ -48,7 +109,7 @@ fun NativeSvgMotion(
     modifier: Modifier = Modifier,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val phase = svgClock(motion.durationMillis, active && visible)
+    val phase = rememberSvgPhase(motion.durationMillis, active, visible)
     Box(
         modifier.clipToBounds().onGloballyPositioned { visible = !it.boundsInWindow().isEmpty },
         contentAlignment = Alignment.Center,
@@ -57,7 +118,7 @@ fun NativeSvgMotion(
             bitmap,
             alt,
             Modifier.aspectRatio(bitmap.width.toFloat() / bitmap.height).graphicsLayer {
-                val t = phase.floatValue
+                val t = phase()
                 translationX = size.width * motion.dx * t
                 translationY = size.height * motion.dy * t
                 rotationZ = motion.rotation * t
@@ -77,7 +138,7 @@ fun NativeSvgRectAnimation(
     modifier: Modifier = Modifier,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val phase = svgClock(animation.durationMillis, active && visible)
+    val phase = rememberSvgPhase(animation.durationMillis, active, visible)
     val box = animation.viewport
     val grid = remember(animation) { GridLayer(animation) }
     Canvas(
@@ -96,7 +157,7 @@ fun NativeSvgRectAnimation(
         )
         canvas.scale(scale, scale)
         canvas.translate(-box.x, -box.y)
-        grid.draw(canvas, phase.floatValue)
+        grid.draw(canvas, phase())
         canvas.restoreToCount(saved)
     }
 }
@@ -212,7 +273,7 @@ fun NativeSvgTyping(
     modifier: Modifier = Modifier,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val phase = svgClock(typing.lineMillis * typing.lines.size, active && visible)
+    val phase = rememberSvgPhase(typing.lineMillis * typing.lines.size, active, visible)
     val box = typing.viewport
     val paint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -226,7 +287,7 @@ fun NativeSvgTyping(
             .onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
             .semantics { contentDescription = alt ?: typing.lines.first().text },
     ) {
-        val time = phase.floatValue * typing.lines.size
+        val time = phase() * typing.lines.size
         val index = time.toInt().coerceAtMost(typing.lines.lastIndex)
         val line = typing.lines[index]
         val t = time - index

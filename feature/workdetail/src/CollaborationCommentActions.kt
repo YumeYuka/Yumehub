@@ -27,7 +27,7 @@ import moe.yumeyuka.yumehub.ui.platform.rememberCopyText
 import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 
 @Composable
-internal fun WorkDescriptionContent(
+internal fun WorkDescriptionHeader(
     entry: CollaborationItemDto,
     state: CollaborationDetailUiState,
     viewModel: CollaborationDetailViewModel,
@@ -83,14 +83,16 @@ internal fun WorkDescriptionContent(
         menuItems = menuItems,
         menuEnabled = enabled,
     )
-    CollaborationText(
-        entry.body,
-        work.NoDescription,
-        url,
-        html = entry.bodyHtml,
-        nodeId = entry.nodeId,
-        inCommentCard = true,
-    )
+}
+
+@Composable
+internal fun WorkDescriptionFooter(
+    entry: CollaborationItemDto,
+    state: CollaborationDetailUiState,
+    viewModel: CollaborationDetailViewModel,
+) {
+    val navigationEnabled = LocalAppPageHost.current?.navigationEnabled == true
+    val enabled = navigationEnabled && (!state.submitting || state.sendingInBackground)
     val subjectId = entry.nodeId
     if (subjectId != null)
         ReadingFooter {

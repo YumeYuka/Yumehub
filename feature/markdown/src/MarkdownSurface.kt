@@ -66,6 +66,7 @@ internal fun MarkdownSurface(
             repository,
             isCurrentAccount,
             requestEnabled = routeReady && visible && active,
+            virtualized = viewport,
         )
     val strings = LocalAppStrings.current
     val density = LocalDensity.current

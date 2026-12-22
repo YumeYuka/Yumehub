@@ -10,13 +10,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -37,6 +36,7 @@ import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +47,7 @@ import moe.yumeyuka.markdown.compose.NativeSvgMotion
 import moe.yumeyuka.markdown.compose.NativeSvgRectAnimation
 import moe.yumeyuka.markdown.compose.NativeSvgScene
 import moe.yumeyuka.markdown.compose.NativeSvgTyping
+import moe.yumeyuka.markdown.compose.rememberNativeSvgElapsed
 import moe.yumeyuka.markdown.core.SvgTimeline
 import moe.yumeyuka.markdown.core.resolveSvgIntrinsicDimensions
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
@@ -57,6 +58,8 @@ internal object SvgBitmapCache {
             override fun sizeOf(key: String, value: ImageBitmap): Int =
                 value.width * value.height * 4
         }
+
+    fun trim(clear: Boolean) = bitmaps.trimToSize(if (clear) 0 else bitmaps.size() / 2)
 
     fun get(key: String): ImageBitmap? = bitmaps.get(key)
 
@@ -267,19 +270,21 @@ private fun TimelineImage(
     modifier: Modifier,
 ) {
     var visible by remember { mutableStateOf(false) }
-    var elapsed by remember { mutableLongStateOf(0L) }
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var finished by remember { mutableStateOf(false) }
     var vector by remember { mutableStateOf<NativeSvgScene?>(null) }
-    LaunchedEffect(active, visible) {
-        if (!active || !visible || finished) return@LaunchedEffect
+    var prepared by remember { mutableStateOf(timeline.scene == null) }
+    val playing = active && visible && !finished
+    val elapsed = rememberNativeSvgElapsed(playing && prepared)
+    LaunchedEffect(playing, prepared) {
+        if (!playing) return@LaunchedEffect
         val w = poster.width.toFloat()
         val h = poster.height.toFloat()
         val target = svgPixelSize(w, h, minOf(1f, 1024f / maxOf(w, h)))
         val scene = timeline.scene
-        if (scene != null && vector == null) {
-            val prepared = withContext(Dispatchers.Default) { NativeSvgScene.prepare(scene) }
-            if (prepared != null) {
+        if (scene != null && !prepared) {
+            val commands = withContext(Dispatchers.Default) { NativeSvgScene.prepare(scene) }
+            if (commands != null) {
                 val background =
                     SvgBitmapCache.background(
                         hash,
@@ -288,14 +293,25 @@ private fun TimelineImage(
                     )
                 if (background != null) {
                     frame = background
-                    vector = prepared
+                    vector = commands
                 }
             }
+            prepared = true
+            return@LaunchedEffect
         }
-        val start = withFrameMillis { it } - elapsed
-        while (elapsed < timeline.durationMillis) {
-            if (vector == null) frame = SvgBitmapCache.frame(timeline, elapsed, target) ?: break
-            elapsed = withFrameMillis { it } - start
+        if (vector != null) {
+            snapshotFlow { elapsed() >= timeline.durationMillis }.first { it }
+        } else {
+            // Only rasterize the latest bucket. Slow renders skip intermediate frames.
+            snapshotFlow { elapsed() / 33L }
+                .first { bucket ->
+                    val time = bucket * 33L
+                    if (time >= timeline.durationMillis) true
+                    else {
+                        frame = SvgBitmapCache.frame(timeline, time, target)
+                        frame == null
+                    }
+                }
         }
         finished = true
         frame = null
@@ -336,10 +352,10 @@ private fun TimelineImage(
                             canvas.scale(factor, factor)
                             canvas.translate(-box.x, -box.y)
                             canvas.clipRect(box.x, box.y, box.x + box.width, box.y + box.height)
-                            commands.draw(canvas, elapsed)
+                            commands.draw(canvas, elapsed())
                             canvas.restoreToCount(saved)
                         }
-                } else if (finished || !active) drawContent()
+                } else drawContent()
             },
         contentScale = ContentScale.Fit,
     )

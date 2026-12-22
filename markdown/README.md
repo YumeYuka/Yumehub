@@ -12,6 +12,14 @@ Yumehub 从 GitHub 读取 README、Issue 和评论的 HTML。原始 Markdown 预
 - CSS 关键帧和 SMIL 支持部分数值、颜色、位移、缩放、描边、透明度和多边形动画。可拆分的图形复用底图并按显示帧时钟绘制。其余可插值的图形在后台生成帧，复杂文件的帧率取决于设备。未支持的效果尽量保留可读的静态画面。
 - SVG 文字使用系统字体。嵌入的网页字体、复杂 `foreignObject` 布局、脚本、任意路径变形和完整浏览器 CSS 级联均未实现。
 
+## 长文档与资源调度
+
+- 普通文档和懒列表中的同一份文档各自共享一个 SVG 帧时钟。可见动画可独立暂停和继续，最后一个订阅退出后停止请求帧。矢量场景按显示帧绘制，复杂光栅场景按 33 ms 分桶，只处理最新进度，准备和失败时显示静态底图。
+- 长 Issue、PR 描述和 Discussion 主帖与评论共用外层列表。含远程图的虚拟化文档优先加载在屏图片，滚动停稳再预取后续块；快速跳转会取消过时的预取。短正文、纯文本和仅含内联 SVG 的文档不启动额外的预取任务。
+- 应用侧按内存压力缩减文档、布局和图片缓存。允许持久缓存的会话可在应用缓存目录短期复用清洗过的远程 SVG，按会话、主题和地址隔离，限 16 MiB、256 项，读取时重新校验和清洗。这不是永久离线副本。
+
 ## 回归验证
 
 运行 `:markdown:core:test`、`:markdown:compose:testDebugUnitTest`、`:feature:markdown:testDebugUnitTest`。在 Android 设备上运行 `NativeMarkdownSvgRenderingTest` 和 `NativeMarkdownBlocksTest`，检查动画进度、暂停续播、静态文字、代码换行与表格滚动。性能检查时分别采集滚动与持续播放的 `dumpsys gfxinfo`，避免将截图耗时混进播放采样。
+
+冷启动、探索页、固定长文档与联网主页的复测步骤见 [Android 阅读性能测试](../benchmark/README.md)。

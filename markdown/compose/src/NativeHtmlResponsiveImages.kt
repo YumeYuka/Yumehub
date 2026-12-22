@@ -27,6 +27,22 @@ fun collectNativeHtmlImageCandidates(
     pixelRatio: Float,
     viewportWidthCssPx: Float,
     limit: Int = Int.MAX_VALUE,
+): List<NativeHtmlImageCandidate> =
+    collectNativeHtmlImageCandidates(
+        document.children,
+        dark,
+        pixelRatio,
+        viewportWidthCssPx,
+        limit,
+    )
+
+/** Select only the slices adjacent to the viewport, without walking the whole document. */
+fun collectNativeHtmlImageCandidates(
+    nodes: List<HtmlNode>,
+    dark: Boolean,
+    pixelRatio: Float,
+    viewportWidthCssPx: Float,
+    limit: Int,
 ): List<NativeHtmlImageCandidate> {
     if (limit <= 0) return emptyList()
     val seen = LinkedHashSet<String>()
@@ -57,7 +73,7 @@ fun collectNativeHtmlImageCandidates(
         }
     }
 
-    for (node in document.children) {
+    for (node in nodes) {
         visit(node, picture = null)
         if (result.size >= limit) break
     }

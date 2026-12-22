@@ -257,7 +257,9 @@ internal fun NativeHtmlText(
                         }
                     } else null
                 val intrinsicState =
-                    context.layoutCache.imageSizeState("inline:${item.id}", prefetched)
+                    remember(context.layoutCache, item.id) {
+                        context.layoutCache.imageSizeState("inline:${item.id}", prefetched)
+                    }
                 val cachedIntrinsic =
                     (intrinsicState.value ?: prefetched)?.let {
                         InlineIntrinsicImage(it.width, it.height)

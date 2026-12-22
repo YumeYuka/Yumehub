@@ -71,13 +71,14 @@ internal fun rememberNativeMarkdownSlots(
     mediaActive: Boolean,
     resourceRevision: Any? = null,
     cacheNamespace: String? = null,
+    viewport: MarkdownImageViewport? = null,
 ): NativeHtmlSlots {
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val interactive by rememberUpdatedState(isInteractive)
     val latestMediaActive by rememberUpdatedState(mediaActive)
     val resourceNamespace =
         cacheNamespace ?: remember(resourceRevision) { UUID.randomUUID().toString() }
-    return remember(resourceRevision, resourceNamespace) {
+    return remember(resourceRevision, resourceNamespace, viewport) {
         NativeHtmlSlots(
             image = { request, modifier ->
                 NativeMarkdownImage(
@@ -106,6 +107,7 @@ internal fun rememberNativeMarkdownSlots(
                     BasicText(request.label, style = GlasmioTheme.textStyles.footnote)
                 }
             },
+            onBlockVisibility = viewport?.let { it::update },
             peekImageIntrinsicSize = { url ->
                 NativeMarkdownImageMetaCache.peekIntrinsicSize(resourceNamespace, url)
             },
@@ -298,6 +300,7 @@ private fun NativeMarkdownImageContent(
                             imageNamespace,
                             primaryUrl,
                             fallbackUrl,
+                            context.applicationContext,
                         )
                 }
             value = resolved

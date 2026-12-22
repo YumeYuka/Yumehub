@@ -13,15 +13,19 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import moe.yumeyuka.markdown.compose.NativeHtmlBlockSlice
 import moe.yumeyuka.markdown.compose.NativeHtmlImageCandidate
 import moe.yumeyuka.markdown.compose.collectNativeHtmlImageCandidates
-import moe.yumeyuka.markdown.core.HtmlDocument
 import moe.yumeyuka.markdown.core.resolveSvgIntrinsicDimensions
 import okhttp3.OkHttpClient
 
@@ -41,6 +45,12 @@ internal object NativeMarkdownImageMetaCache {
         }
     private val resolvedUrls = LruCache<String, String>(256)
     private val bitmapSizes = LruCache<String, IntSize>(512)
+
+    fun trim(clear: Boolean) {
+        sources.trimToSize(if (clear) 0 else sources.size() / 2)
+        resolvedUrls.trimToSize(if (clear) 0 else resolvedUrls.size() / 2)
+        bitmapSizes.trimToSize(if (clear) 0 else bitmapSizes.size() / 2)
+    }
 
     fun remoteSourceKey(namespace: String, url: String): String = "remote:$namespace:$url"
 
@@ -108,6 +118,7 @@ internal object NativeMarkdownImageCoordinator {
         namespace: String,
         primaryUrl: String,
         fallbackUrl: String? = null,
+        context: Context? = null,
     ): NativeMarkdownImageSource {
         val primaryKey = NativeMarkdownImageMetaCache.remoteSourceKey(namespace, primaryUrl)
         NativeMarkdownImageMetaCache.getSource(primaryKey)?.let {
@@ -118,7 +129,16 @@ internal object NativeMarkdownImageCoordinator {
                 if (nativeMarkdownHttpsUri(primaryUrl) == null) {
                     NativeMarkdownImageSource.Failed
                 } else {
-                    val primaryResult = probeNativeMarkdownImageSource(client, primaryUrl)
+                    val disk =
+                        if (
+                            context != null &&
+                                namespace.startsWith("persist:") &&
+                                !isKnownBitmapImageUrl(primaryUrl)
+                        )
+                            MarkdownSvgDiskCache(context.cacheDir.resolve("markdown-svg"))
+                        else null
+                    val primaryResult =
+                        probeNativeMarkdownImageSource(client, primaryUrl, namespace, disk)
                     if (primaryResult !== NativeMarkdownImageSource.Failed) {
                         NativeMarkdownImageMetaCache.putSource(primaryKey, primaryResult)
                         primaryResult
@@ -131,7 +151,12 @@ internal object NativeMarkdownImageCoordinator {
                                 NativeMarkdownImageMetaCache.remoteSourceKey(namespace, fallback)
                             val fallbackResult =
                                 NativeMarkdownImageMetaCache.getSource(fallbackKey)
-                                    ?: probeNativeMarkdownImageSource(client, fallback)
+                                    ?: probeNativeMarkdownImageSource(
+                                        client,
+                                        fallback,
+                                        namespace,
+                                        disk,
+                                    )
                             if (fallbackResult !== NativeMarkdownImageSource.Failed) {
                                 NativeMarkdownImageMetaCache.putSource(fallbackKey, fallbackResult)
                                 NativeMarkdownImageMetaCache.putSource(primaryKey, fallbackResult)
@@ -186,48 +211,97 @@ internal object NativeMarkdownImageCoordinator {
 
 private const val PrefetchLimit = 32
 private val prefetchPermits = Semaphore(6)
+// Reserve one of the two native render permits for actual images and timeline frames.
+private val speculativeRenders = Semaphore(1)
 
-/** One bounded walk per document. Visible image requests never queue behind speculative work. */
+internal class MarkdownImageViewport {
+    class Window(val slices: List<NativeHtmlBlockSlice>, val first: Int, val last: Int)
+
+    private val visible = sortedSetOf<Int>()
+    val window = MutableStateFlow<Window?>(null)
+
+    fun update(slices: List<NativeHtmlBlockSlice>, index: Int, shown: Boolean) {
+        val previous = window.value
+        if (previous != null && previous.slices !== slices) {
+            if (!shown) return
+            visible.clear()
+        }
+        if (shown) visible.add(index) else visible.remove(index)
+        if (visible.isEmpty()) window.value = null
+        else if (
+            previous?.slices !== slices ||
+                previous.first != visible.first() ||
+                previous.last != visible.last()
+        ) {
+            window.value = Window(slices, visible.first(), visible.last())
+        }
+    }
+}
+
+/**
+ * Visible slots load directly, without waiting for permits. Only speculate once scrolling settles.
+ * A plain Column already mounts every image and therefore needs no second request pass.
+ */
 internal suspend fun prefetchMarkdownImages(
     context: Context,
     client: OkHttpClient,
     cacheNamespace: String,
-    document: HtmlDocument,
+    viewport: MarkdownImageViewport,
     dark: Boolean,
     density: Float,
     viewportWidthCssPx: Float,
-) =
+): Unit =
     withContext(Dispatchers.IO) {
-        val candidates =
-            collectNativeHtmlImageCandidates(
-                document,
-                dark,
-                density,
-                viewportWidthCssPx,
-                limit = PrefetchLimit,
-            )
-        val cursor = AtomicInteger()
-        repeat(minOf(3, candidates.size)) {
-            launch {
-                while (true) {
-                    ensureActive()
-                    val image = candidates.getOrNull(cursor.getAndIncrement()) ?: break
-                    prefetchPermits.withPermit {
-                        try {
-                            prefetchOneMarkdownImage(
-                                context,
-                                client,
-                                cacheNamespace,
-                                image,
-                                density,
-                            )
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // A visible slot owns the error UI and retry for its image.
+        viewport.window.collectLatest { window ->
+            if (window == null) return@collectLatest
+            delay(80)
+            val seen = mutableSetOf<String>()
+            suspend fun prefetch(range: IntRange) {
+                val candidates = mutableListOf<NativeHtmlImageCandidate>()
+                for (index in range) {
+                    val block = window.slices.getOrNull(index) ?: continue
+                    val images =
+                        collectNativeHtmlImageCandidates(
+                            block.nodes,
+                            dark,
+                            density,
+                            viewportWidthCssPx,
+                            PrefetchLimit - seen.size,
+                        )
+                    candidates += images.filter { seen.add(it.url) }
+                    if (seen.size >= PrefetchLimit) break
+                }
+                val cursor = AtomicInteger()
+                coroutineScope {
+                    repeat(minOf(3, candidates.size)) {
+                        launch {
+                            while (true) {
+                                ensureActive()
+                                val image = candidates.getOrNull(cursor.getAndIncrement()) ?: break
+                                prefetchPermits.withPermit {
+                                    try {
+                                        prefetchOneMarkdownImage(
+                                            context,
+                                            client,
+                                            cacheNamespace,
+                                            image,
+                                            density,
+                                        )
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        // Visible slots own errors and retries.
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            }
+            prefetch(window.last + 1..window.last + 2)
+            if (seen.size < PrefetchLimit) {
+                delay(300)
+                prefetch(window.last + 3..window.last + 10)
             }
         }
     }
@@ -247,6 +321,7 @@ private suspend fun prefetchOneMarkdownImage(
             cacheNamespace,
             primaryUrl,
             fallbackUrl,
+            appContext,
         )
     when (source) {
         is NativeMarkdownImageSource.Svg -> {
@@ -259,9 +334,11 @@ private suspend fun prefetchOneMarkdownImage(
                         density,
                         appContext.resources.displayMetrics.widthPixels,
                     )
-                SvgBitmapCache.load(source, pixels)
-                source.document.timeline?.scene?.let { scene ->
-                    SvgBitmapCache.background(source.contentHash, scene.background, pixels)
+                speculativeRenders.withPermit {
+                    SvgBitmapCache.load(source, pixels)
+                    source.document.timeline?.scene?.let { scene ->
+                        SvgBitmapCache.background(source.contentHash, scene.background, pixels)
+                    }
                 }
             }
         }

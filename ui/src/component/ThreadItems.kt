@@ -1,11 +1,13 @@
 package moe.yumeyuka.yumehub.ui.component
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,10 +59,18 @@ fun ThreadContentPlaceholder(showTitle: Boolean = false) {
     }
 }
 
+/** Thread pages use zero list spacing so virtualized post slices meet without seams. */
+fun LazyListScope.threadSection(key: String, content: @Composable LazyItemScope.() -> Unit) {
+    item(key = key) {
+        val scope = this
+        Box(Modifier.padding(top = 12.dp)) { content(scope) }
+    }
+}
+
 /** The pending thread occupies one passive reading slot. */
 fun LazyListScope.threadPlaceholder(placeholder: @Composable () -> Unit) {
     readingItem(key = "thread-initial") {
-        Column(Modifier.clearAndSetSemantics {}) { placeholder() }
+        Column(Modifier.padding(top = 12.dp).clearAndSetSemantics {}) { placeholder() }
     }
 }
 
@@ -118,7 +128,7 @@ private fun LazyListScope.threadRows(
     content: @Composable (Int) -> Unit,
 ) {
     fun boundary(direction: ThreadDirection) {
-        item(key = "thread-page-$direction") {
+        threadSection(key = "thread-page-$direction") {
             val strings = LocalAppStrings.current
             val host = requireNotNull(LocalAppPageHost.current)
             val loading = state.loading == direction
@@ -129,7 +139,7 @@ private fun LazyListScope.threadRows(
             val onClick = { if (host.isCurrent && host.navigationEnabled) load(direction) }
             if (pageControl != null) {
                 pageControl(loading, enabled, label, onClick)
-                return@item
+                return@threadSection
             }
             GlasmioButton(enabled = enabled, onClick = onClick) {
                 LoadingContent(
@@ -153,7 +163,7 @@ private fun LazyListScope.threadRows(
         threadPlaceholder(placeholder)
     }
     readingItems(count = count, key = key, contentType = { "thread-item" }) { index ->
-        content(index)
+        Box(Modifier.padding(top = 12.dp)) { content(index) }
     }
     if (state.after != null) boundary(ThreadDirection.Newer)
 }

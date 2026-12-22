@@ -59,6 +59,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
     private val urls = HtmlUrlResolver(options)
     private val ancestorStack = ArrayList<String>()
     private var taskCount = 0
+    private var hasRemoteImages = false
 
     fun parse(html: String): HtmlDocument {
         val document = Jsoup.parseBodyFragment(html)
@@ -79,6 +80,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
             plainText = HtmlPlainText.project(children),
             taskCount = taskCount,
             diagnostics = freeze(diagnostics),
+            hasRemoteImages = hasRemoteImages,
         )
     }
 
@@ -321,6 +323,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
                 val url = element.attr("src").ifBlank { candidates.firstOrNull()?.url }
                 url?.let { HtmlMedia(it, urls.imageFallback(it), candidates) }
             } else null
+        if (media != null) hasRemoteImages = true
         val kind =
             when {
                 special?.math != null -> HtmlSemanticKind.MATH

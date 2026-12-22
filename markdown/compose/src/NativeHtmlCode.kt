@@ -80,8 +80,12 @@ internal fun NativeHtmlCode(
     val style = context.style
     val palette = style.palette
     val strings = style.strings
-    val scroll = context.layoutCache.scrollState("code:${element.key}")
-    var wrapped by context.layoutCache.wrapCode(element.key)
+    val scroll =
+        remember(context.layoutCache, element.key) {
+            context.layoutCache.scrollState("code:${element.key}")
+        }
+    var wrapped by
+        remember(context.layoutCache, element.key) { context.layoutCache.wrapCode(element.key) }
     val code =
         context.copy(
             textStyle = context.cssTypography.codeStyle(),

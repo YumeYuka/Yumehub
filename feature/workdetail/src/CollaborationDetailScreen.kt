@@ -18,15 +18,20 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.ListSection
+import moe.yumeyuka.yumehub.ui.component.MarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.MarkdownBody
 import moe.yumeyuka.yumehub.ui.component.MutationRecoveryRow
 import moe.yumeyuka.yumehub.ui.component.OfflineEmptyState
 import moe.yumeyuka.yumehub.ui.component.ReadingGroup
 import moe.yumeyuka.yumehub.ui.component.SectionHeader
+import moe.yumeyuka.yumehub.ui.component.ThreadBodyPadding
 import moe.yumeyuka.yumehub.ui.component.ThreadContentPlaceholder
 import moe.yumeyuka.yumehub.ui.component.isEmptyStateNetworkFailure
+import moe.yumeyuka.yumehub.ui.component.markdownReadingGroup
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
+import moe.yumeyuka.yumehub.ui.component.placeholders.MarkdownPlaceholder
 import moe.yumeyuka.yumehub.ui.component.threadGroupedItems
+import moe.yumeyuka.yumehub.ui.component.threadSection
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.readingItem
 
@@ -35,6 +40,7 @@ internal fun LazyListScope.CollaborationDetailScreen(
     timeline: ThreadWindowState<WorkTimelineEntry>,
     activityGroups: List<List<WorkTimelineEntry>>,
     viewModel: CollaborationDetailViewModel,
+    post: MarkdownBlockDocument?,
     onOpenFiles: () -> Unit,
     onOpenCommits: () -> Unit,
     onOpenCommitGroup: (List<RepositoryActivityEntry>) -> Unit,
@@ -57,11 +63,11 @@ internal fun LazyListScope.CollaborationDetailScreen(
         return
     }
     if (state.submitting)
-        item(key = "collaboration-submission-progress") {
+        threadSection(key = "collaboration-submission-progress") {
             GlasmioListRow(title = LocalAppStrings.current.Common.MutationPending)
         }
     if (state.uncertainOperations.isNotEmpty()) {
-        item(key = "collaboration-submission-recovery") {
+        threadSection(key = "collaboration-submission-recovery") {
             val strings = LocalAppStrings.current
             ListSection(strings.WorkDetail.RecoveryTitle) {
                 GlasmioListRow(
@@ -85,22 +91,51 @@ internal fun LazyListScope.CollaborationDetailScreen(
         }
     }
 
-    readingItem(key = "collaboration-detail-description") {
-        ReadingGroup(
-            documentKey =
-                entry?.bodyHtml?.takeIf(String::isNotBlank)
-                    ?: entry?.body?.takeIf(String::isNotBlank),
-        ) {
-            LoadingContent(
-                loading = entry == null,
-                placeholder = { ThreadContentPlaceholder() },
+    if (entry != null && post != null) {
+        markdownReadingGroup(
+            keyPrefix = "thread-post",
+            document = post,
+            topSpacing = 12.dp,
+            bodyPadding = ThreadBodyPadding,
+            header = { WorkDescriptionHeader(entry, state, viewModel) },
+            footer =
+                if (entry.nodeId == null) null
+                else {
+                    { WorkDescriptionFooter(entry, state, viewModel) }
+                },
+            placeholder = {
+                MarkdownPlaceholder(Modifier.padding(ThreadBodyPadding), compact = true)
+            },
+        )
+    } else
+        readingItem(key = "collaboration-detail-description") {
+            ReadingGroup(
+                modifier = Modifier.padding(top = 12.dp),
+                documentKey =
+                    entry?.bodyHtml?.takeIf(String::isNotBlank)
+                        ?: entry?.body?.takeIf(String::isNotBlank),
             ) {
-                if (entry != null) WorkDescriptionContent(entry, state, viewModel)
+                LoadingContent(
+                    loading = entry == null,
+                    placeholder = { ThreadContentPlaceholder() },
+                ) {
+                    if (entry != null) {
+                        WorkDescriptionHeader(entry, state, viewModel)
+                        CollaborationText(
+                            entry.body,
+                            LocalAppStrings.current.WorkDetail.NoDescription,
+                            entry.htmlUrl ?: state.browserUrl,
+                            html = entry.bodyHtml,
+                            nodeId = entry.nodeId,
+                            inCommentCard = true,
+                        )
+                        WorkDescriptionFooter(entry, state, viewModel)
+                    }
+                }
             }
         }
-    }
     if (viewModel.kind == CollaborationKind.PullRequest) {
-        item(key = "collaboration-discussion-summary") {
+        threadSection(key = "collaboration-discussion-summary") {
             val host = requireNotNull(LocalAppPageHost.current)
             WorkDiscussionSummary(
                 item = entry,
@@ -111,7 +146,7 @@ internal fun LazyListScope.CollaborationDetailScreen(
             )
         }
     }
-    item(key = "collaboration-activity-heading") {
+    threadSection(key = "collaboration-activity-heading") {
         SectionHeader(LocalAppStrings.current.WorkDetail.Activity)
     }
     threadGroupedItems(

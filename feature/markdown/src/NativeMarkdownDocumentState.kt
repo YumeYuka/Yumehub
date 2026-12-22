@@ -44,6 +44,7 @@ internal data class NativeMarkdownDocument(
     val content: HtmlDocument,
     val geometry: DocumentGeometry,
     val cacheNamespace: String,
+    val viewport: MarkdownImageViewport? = null,
 )
 
 internal enum class NativeMarkdownFailure {
@@ -69,6 +70,7 @@ internal data class NativeMarkdownDocumentState(
         requestEnabled && owns(document) && !loading && failure == null
 }
 
+private val processId = java.util.UUID.randomUUID().toString()
 private const val MaxRetainedMarkdownDocuments = 6
 private const val MaxRetainedMarkdownHtmlCharacters = 4 * 1024 * 1024
 
@@ -94,6 +96,15 @@ internal class NativeMarkdownDocumentCacheViewModel : ViewModel() {
     private var cachedLogin: String? = null
     private var cachedSession: Long? = null
     private var cachedHtmlCharacters = 0
+
+    init {
+        NativeMarkdownResources.register(this)
+    }
+
+    @Synchronized
+    fun trim(clear: Boolean) {
+        evictOldDocuments(if (clear) 0 else documents.size / 2)
+    }
 
     @Synchronized
     fun bindSession(session: Long) {
@@ -141,11 +152,8 @@ internal class NativeMarkdownDocumentCacheViewModel : ViewModel() {
         cachedLogin = viewerLogin
     }
 
-    private fun evictOldDocuments() {
-        while (
-            documents.size > MaxRetainedMarkdownDocuments ||
-                cachedHtmlCharacters > MaxRetainedMarkdownHtmlCharacters
-        ) {
+    private fun evictOldDocuments(limit: Int = MaxRetainedMarkdownDocuments) {
+        while (documents.size > limit || cachedHtmlCharacters > MaxRetainedMarkdownHtmlCharacters) {
             val oldest = documents.entries.iterator()
             val entry = oldest.next()
             cachedHtmlCharacters -= entry.value.html.length
@@ -161,44 +169,42 @@ internal fun rememberNativeMarkdownDocument(
     repository: GithubMarkdownRepository,
     isCurrentAccount: () -> Boolean,
     requestEnabled: Boolean = true,
+    virtualized: Boolean = false,
 ): NativeMarkdownDocumentState {
     val request = content.copy(scrollToAnchor = null)
     val viewerLogin = repository.viewerLogin
-    val context = LocalContext.current.applicationContext
-    val client: OkHttpClient = koinInject()
     val dark = GlasmioTheme.colors.isDark
-    val density = LocalDensity.current.density
-    val viewportWidthCssPx = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
     val documentCache: NativeMarkdownDocumentCacheViewModel =
         viewModel(key = "github-markdown-document-cache")
     val session = repository.sessionRevision.value
     var retry by remember(request) { mutableIntStateOf(0) }
-    val revision = remember(request, retry, viewerLogin) { NativeMarkdownRevision() }
+    val revision =
+        remember(request, retry, viewerLogin, dark, session, virtualized) {
+            NativeMarkdownRevision()
+        }
     val cacheNamespace =
-        remember(session, retry) {
-            if (retry == 0) "session:$session" else "session:$session:r$retry"
+        remember(session, retry, dark, viewerLogin) {
+            val partition = repository.offlineNamespace
+            if (retry == 0 && partition != null) "persist:$partition:$session:$dark"
+            else "volatile:$session:$dark:$retry:$processId"
         }
     val cachedDocument =
         remember(request, viewerLogin, retry, documentCache, session) {
             documentCache.bindSession(session)
             if (retry == 0) documentCache.get(request, viewerLogin) else null
         }
+    fun CachedNativeMarkdownDocument.mount() =
+        NativeMarkdownDocument(
+            request,
+            revision,
+            this.content,
+            geometry,
+            cacheNamespace,
+            if (virtualized && this.content.hasRemoteImages) MarkdownImageViewport() else null,
+        )
     val latestRevision = rememberUpdatedState(revision)
     val latestAccount = rememberUpdatedState(isCurrentAccount)
-    var document by
-        remember(revision) {
-            mutableStateOf(
-                cachedDocument?.let {
-                    NativeMarkdownDocument(
-                        request,
-                        revision,
-                        it.content,
-                        it.geometry,
-                        cacheNamespace,
-                    )
-                },
-            )
-        }
+    var document by remember(revision) { mutableStateOf(cachedDocument?.mount()) }
     var loading by remember(revision) { mutableStateOf(cachedDocument == null) }
     var failure by remember(revision) { mutableStateOf<NativeMarkdownFailure?>(null) }
     var finished by remember(revision) { mutableStateOf(cachedDocument != null) }
@@ -255,15 +261,7 @@ internal fun rememberNativeMarkdownDocument(
             }
             ensureActive()
             if (latestAccount.value() && latestRevision.value === revision) {
-                val cached = documentCache.put(request, viewerLogin, html, parsed)
-                document =
-                    NativeMarkdownDocument(
-                        request,
-                        revision,
-                        parsed,
-                        cached.geometry,
-                        cacheNamespace,
-                    )
+                document = documentCache.put(request, viewerLogin, html, parsed).mount()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -286,18 +284,24 @@ internal fun rememberNativeMarkdownDocument(
         }
     }
     val mediaActive = requestEnabled && rememberNativeMarkdownResumed()
-    LaunchedEffect(revision, document, dark, density, viewportWidthCssPx, mediaActive) {
-        val current = document ?: return@LaunchedEffect
-        if (!mediaActive || !latestAccount.value()) return@LaunchedEffect
-        prefetchMarkdownImages(
-            context = context,
-            client = client,
-            cacheNamespace = cacheNamespace,
-            document = current.content,
-            dark = dark,
-            density = density,
-            viewportWidthCssPx = viewportWidthCssPx,
-        )
+    val viewport = document?.viewport
+    if (viewport != null && mediaActive) {
+        val context = LocalContext.current.applicationContext
+        val client: OkHttpClient = koinInject()
+        val density = LocalDensity.current.density
+        val width = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
+        LaunchedEffect(viewport, dark, density, width) {
+            if (latestAccount.value())
+                prefetchMarkdownImages(
+                    context,
+                    client,
+                    cacheNamespace,
+                    viewport,
+                    dark,
+                    density,
+                    width,
+                )
+        }
     }
     val onRetry: () -> Unit = remember(request) { { retry++ } }
     return remember(

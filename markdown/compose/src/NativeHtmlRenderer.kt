@@ -15,6 +15,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -34,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntSize
+import java.util.WeakHashMap
 import moe.yumeyuka.markdown.core.HtmlDocument
 import moe.yumeyuka.markdown.core.HtmlElement
 
@@ -58,17 +60,20 @@ fun NativeHtmlDocument(
         } else {
             modifier
         }
-    NativeHtmlContainer(
-        content = content,
-        style = style,
-        modifier = documentModifier,
-        actions = actions,
-        slots = slots,
-        scrollToAnchor = scrollToAnchor,
-        contentPadding = PaddingValues(),
-        documentRevision = documentRevision,
-        hostedSelection = hostedSelection,
-    )
+    val clock = rememberNativeSvgAnimationClock()
+    CompositionLocalProvider(LocalNativeSvgAnimationClock provides clock) {
+        NativeHtmlContainer(
+            content = content,
+            style = style,
+            modifier = documentModifier,
+            actions = actions,
+            slots = slots,
+            scrollToAnchor = scrollToAnchor,
+            contentPadding = PaddingValues(),
+            documentRevision = documentRevision,
+            hostedSelection = hostedSelection,
+        )
+    }
 }
 
 /** 预览的高度由宿主固定，正文在视口内按顶层块虚拟化滚动，避免长文档触及单节点高度限制。 */
@@ -236,16 +241,48 @@ private fun NativeHtmlContainer(
     }
 }
 
+private val layoutCaches = WeakHashMap<NativeHtmlLayoutCache, Unit>()
+
+/** Called by the host on the main thread. Mounted nodes retain their own state references. */
+fun trimNativeHtmlLayoutCaches(clear: Boolean) {
+    layoutCaches.keys.toList().forEach { it.trim(clear) }
+}
+
+internal class LayoutLru<V>(private val limit: Int) : LinkedHashMap<String, V>(16, .75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>): Boolean =
+        size > limit
+
+    fun trim(clear: Boolean) {
+        val target = if (clear) 0 else size / 2
+        val iterator = entries.iterator()
+        while (size > target) {
+            iterator.next()
+            iterator.remove()
+        }
+    }
+}
+
 /** 文档级缓存：跨 LazyColumn 回收保留图片固有尺寸、横滑位置与制表符宽度，且按 key 隔离状态通知。 */
 @Stable
 internal class NativeHtmlLayoutCache {
-    private val imageSizes = HashMap<String, MutableState<IntSize?>>()
-    private val wrappedCode = HashMap<String, MutableState<Boolean>>()
+    private val imageSizes = LayoutLru<MutableState<IntSize?>>(512)
+    private val wrappedCode = LayoutLru<MutableState<Boolean>>(128)
 
     fun wrapCode(key: String) = wrappedCode.getOrPut(key) { mutableStateOf(false) }
 
-    private val scrollStates = HashMap<String, ScrollState>()
-    private val tabWidthMaps = HashMap<String, SnapshotStateMap<String, Float>>()
+    private val scrollStates = LayoutLru<ScrollState>(128)
+    private val tabWidthMaps = LayoutLru<SnapshotStateMap<String, Float>>(64)
+
+    init {
+        layoutCaches[this] = Unit
+    }
+
+    fun trim(clear: Boolean) {
+        imageSizes.trim(clear)
+        wrappedCode.trim(clear)
+        scrollStates.trim(clear)
+        tabWidthMaps.trim(clear)
+    }
 
     fun imageSizeState(key: String, initial: IntSize? = null): MutableState<IntSize?> =
         imageSizes.getOrPut(key) { mutableStateOf(initial) }

@@ -5,6 +5,8 @@ import java.util.WeakHashMap
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import moe.yumeyuka.markdown.core.SanitizedSvgDocument
@@ -49,9 +51,20 @@ internal fun isKnownBitmapImageUrl(url: String): Boolean {
 internal suspend fun probeNativeMarkdownImageSource(
     client: OkHttpClient,
     url: String,
+    namespace: String,
+    disk: MarkdownSvgDiskCache?,
 ): NativeMarkdownImageSource {
     if (isKnownBitmapImageUrl(url)) return NativeMarkdownImageSource.Bitmap
-    return loadNativeMarkdownImageSource(client, url)
+    disk?.read(namespace, url)?.let {
+        return NativeMarkdownImageSource.Svg(it)
+    }
+    var ttlMillis = 0L
+    val source = loadNativeMarkdownImageSource(client, url) { ttlMillis = it }
+    currentCoroutineContext().ensureActive()
+    if (source is NativeMarkdownImageSource.Svg && ttlMillis > 0L) {
+        disk?.write(namespace, url, source.document, ttlMillis)
+    }
+    return source
 }
 
 private val BitmapExtensions =
@@ -72,10 +85,22 @@ private fun noSslRedirectClient(base: OkHttpClient): OkHttpClient =
         }
     }
 
+private fun Response.svgTtlMillis(): Long {
+    val policy = cacheControl
+    if (policy.noStore || policy.noCache || priorResponse != null || header("Vary") == "*")
+        return 0L
+    val lifetime =
+        if (policy.maxAgeSeconds >= 0) policy.maxAgeSeconds * 1000L
+        else headers.getDate("Expires")?.let { it.time - System.currentTimeMillis() } ?: 300_000L
+    val age = header("Age")?.toLongOrNull()?.coerceIn(0L, 3600L) ?: 0L
+    return lifetime.coerceIn(0L, 3_600_000L) - age * 1000L
+}
+
 /** The probe owns the same call/body that supplies an SVG; no second SVG request or URL cache. */
 internal suspend fun loadNativeMarkdownImageSource(
     client: OkHttpClient,
     url: String,
+    allowDisk: (Long) -> Unit = {},
 ): NativeMarkdownImageSource {
     val call =
         noSslRedirectClient(client)
@@ -130,6 +155,7 @@ internal suspend fun loadNativeMarkdownImageSource(
                                                 body.contentType()?.charset(Charsets.UTF_8)
                                                     ?: Charsets.UTF_8,
                                             )
+                                        allowDisk(it.svgTtlMillis())
                                         sanitizeSvgDocument(markup)
                                             ?.let(NativeMarkdownImageSource::Svg)
                                             ?: NativeMarkdownImageSource.Failed

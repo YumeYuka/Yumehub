@@ -59,6 +59,13 @@ internal fun NativeHtmlFloatFlow(
 ) {
     val isDark = context.style.palette.isDark
     val floats = remember(groups, isDark) { groups.map { nativeHtmlFloatImages(it, isDark) } }
+    val naturalSizes =
+        remember(context.layoutCache, floats) {
+            floats.flatten().associate { image ->
+                image.element.key to
+                    context.layoutCache.imageSizeState("float:${image.element.key}")
+            }
+        }
     val excluded = remember(floats) { floats.flatten().mapTo(HashSet()) { it.element.key } }
     val textContext = context.copy(excludedImageKeys = context.excludedImageKeys + excluded)
     val margins = groups.map { group ->
@@ -119,8 +126,7 @@ internal fun NativeHtmlFloatFlow(
                             )
                         } else null
                     }
-                val naturalSizeState =
-                    context.layoutCache.imageSizeState("float:${image.element.key}", prefetched)
+                val naturalSizeState = naturalSizes.getValue(image.element.key)
                 val imageWidth =
                     (requested?.dp?.roundToPx()
                             ?: percentage?.let { (width * it / 100f).toInt() }

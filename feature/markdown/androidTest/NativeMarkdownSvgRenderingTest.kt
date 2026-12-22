@@ -31,12 +31,16 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import moe.yumeyuka.markdown.compose.HtmlPalette
 import moe.yumeyuka.markdown.compose.HtmlStyles
 import moe.yumeyuka.markdown.compose.NativeHtmlDocument
 import moe.yumeyuka.markdown.compose.NativeHtmlImageRequest
 import moe.yumeyuka.markdown.compose.NativeHtmlSlots
+import moe.yumeyuka.markdown.compose.nativeHtmlBlockSlices
 import moe.yumeyuka.markdown.core.GithubHtmlParser
 import okhttp3.Call
 import okhttp3.EventListener
@@ -535,6 +539,87 @@ class NativeMarkdownSvgRenderingTest {
         assertSame(NativeMarkdownImageSource.Failed, load("image/svg+xml", "<svg>"))
         assertSame(NativeMarkdownImageSource.Failed, load("image/svg+xml", "x".repeat(1_000_001)))
         assertSame(NativeMarkdownImageSource.Failed, load("image/svg+xml", fixture(), 500))
+    }
+
+    @Test
+    fun validatedDiskHitSurvivesMemoryEvictionButNotNoStoreOrAccountChange() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val requests = AtomicInteger()
+        val namespace = "persist:" + System.nanoTime()
+        val client =
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    requests.incrementAndGet()
+                    val policy =
+                        if (chain.request().url.encodedPath == "/private") "no-store"
+                        else "max-age=120"
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Cache-Control", policy)
+                        .body(fixture().toResponseBody("image/svg+xml".toMediaType()))
+                        .build()
+                }
+                .build()
+        suspend fun request(partition: String, path: String) {
+            val source =
+                NativeMarkdownImageCoordinator.resolveRemoteSource(
+                    client,
+                    partition,
+                    "https://fixture.invalid/$path",
+                    context = context,
+                )
+            assertTrue(source is NativeMarkdownImageSource.Svg)
+            compose.runOnIdle { NativeMarkdownResources.clear() }
+        }
+        request(namespace, "badge")
+        request(namespace, "badge")
+        assertEquals(1, requests.get())
+        request("$namespace-next", "badge")
+        request(namespace, "private")
+        request(namespace, "private")
+        assertEquals(4, requests.get())
+    }
+
+    @Test
+    fun quickJumpSkipsOldPrefetchWindowAndPrioritizesNextTwoBlocks() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val client =
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    paths.add(chain.request().url.encodedPath)
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("fixture")
+                        .body("".toResponseBody())
+                        .build()
+                }
+                .build()
+        val html =
+            (0..60).joinToString("") { "<p><img src='https://fixture.invalid/$it.svg'/></p>" }
+        val slices = nativeHtmlBlockSlices(GithubHtmlParser.parse(html), false)
+        val viewport = MarkdownImageViewport()
+        val worker = launch {
+            prefetchMarkdownImages(context, client, "preview", viewport, false, 1f, 400f)
+        }
+        try {
+            viewport.update(slices, 0, true)
+            delay(20)
+            viewport.update(slices, 0, false)
+            viewport.update(slices, 45, true)
+            withTimeout(5000) { while (paths.size < 2) delay(10) }
+            assertEquals(setOf("/46.svg", "/47.svg"), paths.toSet())
+            viewport.update(slices, 45, false)
+            delay(450)
+            assertEquals(2, paths.size)
+        } finally {
+            worker.cancelAndJoin()
+        }
     }
 
     private fun showFixture(

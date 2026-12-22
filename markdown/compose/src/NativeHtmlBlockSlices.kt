@@ -7,11 +7,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -163,6 +167,7 @@ internal constructor(
     val slices: List<NativeHtmlBlockSlice>,
     internal val baseContext: NativeHtmlRenderContext,
     internal val expandedDetails: MutableMap<String, Boolean>,
+    internal val animationClock: NativeSvgAnimationClock,
 ) {
     fun resolveAnchorIndex(anchor: String): Int? =
         resolveNativeHtmlAnchorSliceIndex(document, slices, anchor)
@@ -198,6 +203,7 @@ fun rememberNativeHtmlBlocksState(
     onOpenAnchor: (String) -> Unit = {},
     documentRevision: Any? = null,
 ): NativeHtmlBlocksState {
+    val animationClock = rememberNativeSvgAnimationClock()
     val density = LocalDensity.current
     val viewportWidthCssPx = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
     val expanded = remember(content, documentRevision) { mutableStateMapOf<String, Boolean>() }
@@ -235,13 +241,14 @@ fun rememberNativeHtmlBlocksState(
                 layoutCache = layoutCache,
             )
         }
-    return remember(content, style, slices, baseContext, expanded) {
+    return remember(content, style, slices, baseContext, expanded, animationClock) {
         NativeHtmlBlocksState(
             document = content,
             style = style,
             slices = slices,
             baseContext = baseContext,
             expandedDetails = expanded,
+            animationClock = animationClock,
         )
     }
 }
@@ -295,8 +302,25 @@ fun NativeHtmlBlockItem(
             val currentTop = slice.sliceMargins(sliceContext).first
             maxOf(previousBottom, currentTop)
         }
+    val observer = baseContext.slots.onBlockVisibility
+    val visibility =
+        if (observer == null) Modifier
+        else {
+            val report =
+                remember(state.slices, index, observer) {
+                    var previous = false
+                    { visible: Boolean ->
+                        if (previous != visible) {
+                            previous = visible
+                            observer(state.slices, index, visible)
+                        }
+                    }
+                }
+            DisposableEffect(report) { onDispose { report(false) } }
+            Modifier.onGloballyPositioned { report(!it.boundsInWindow().isEmpty) }
+        }
     val blockContent: @Composable (Modifier) -> Unit = { columnModifier ->
-        Column(columnModifier.fillMaxWidth()) {
+        Column(columnModifier.fillMaxWidth().then(visibility)) {
             if (topGap > 0.dp) Spacer(Modifier.height(topGap))
             if (slice.floatGroup) {
                 val floatGroups = remember(slice.nodes) { htmlFlowGroups(slice.nodes) }
@@ -316,10 +340,12 @@ fun NativeHtmlBlockItem(
             }
         }
     }
-    if (hostedSelection) {
-        blockContent(modifier)
-    } else {
-        SelectionContainer(modifier = modifier.fillMaxWidth()) { blockContent(Modifier) }
+    CompositionLocalProvider(LocalNativeSvgAnimationClock provides state.animationClock) {
+        if (hostedSelection) {
+            blockContent(modifier)
+        } else {
+            SelectionContainer(modifier = modifier.fillMaxWidth()) { blockContent(Modifier) }
+        }
     }
 }
 

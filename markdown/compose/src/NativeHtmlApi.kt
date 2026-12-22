@@ -117,4 +117,7 @@ class NativeHtmlSlots(
     val icon: (@Composable (NativeHtmlIconRequest, Modifier) -> Unit)? = null,
     val actionButton: (@Composable (NativeHtmlActionRequest, Modifier) -> Unit)? = null,
     val peekImageIntrinsicSize: ((url: String) -> IntSize?)? = null,
+    val onBlockVisibility:
+        ((slices: List<NativeHtmlBlockSlice>, index: Int, visible: Boolean) -> Unit)? =
+        null,
 )

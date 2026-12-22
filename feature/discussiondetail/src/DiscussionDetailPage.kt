@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.feature.discussiondetail
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -42,6 +43,7 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.*
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
+import moe.yumeyuka.yumehub.ui.component.placeholders.MarkdownPlaceholder
 import moe.yumeyuka.yumehub.ui.navigation.*
 import moe.yumeyuka.yumehub.ui.platform.rememberCopyText
 import moe.yumeyuka.yumehub.ui.theme.detailTitleStyle
@@ -91,11 +93,19 @@ fun DiscussionDetailPage(
     val window = comments?.state?.collectAsStateWithLifecycle()?.value
     if (state.actionFailed) LoadFailureToast(Unit, strings.Activity.ActionFailed)
     DiscussionReactionFailureToast(viewModel, strings.Activity.ActionFailed)
+    val list = LocalAppPageState.current?.listState ?: rememberLazyListState()
+    val post =
+        state.detail
+            ?.takeIf { it.parent == null }
+            ?.let {
+                rememberLongThreadPost(list, null, it.bodyHtml, it.url, discussion = true)
+            }
     AppPage(
+        listState = list,
         title =
             if (route.parentId == null) strings.Repository.Discussions else strings.Activity.Reply,
         titleSuffix = "#${route.number}",
-        itemSpacing = 12.dp,
+        itemSpacing = 0.dp,
         bottomContent = {
             GlasmioButton(
                 onClick = openComposer,
@@ -124,7 +134,7 @@ fun DiscussionDetailPage(
         val phases =
             listOf(state.answerPhase, state.upvotePhase, state.pollPhase, state.commentPhase)
         if (phases.any { it != WritePhase.IDLE })
-            item(key = "discussion-write-phase") {
+            threadSection(key = "discussion-write-phase") {
                 val uncertain = WritePhase.UNCERTAIN in phases
                 GlasmioListRow(
                     title =
@@ -144,14 +154,14 @@ fun DiscussionDetailPage(
             }
         val submissionId = state.uncertainCommentSubmissionId
         if (detail != null && submissionId != null && host.navigationEnabled) {
-            item(key = "discussion-comment-recovery") {
+            threadSection(key = "discussion-comment-recovery") {
                 MutationRecoveryRow(submissionId, strings.WorkDetail.RecoveryMessage) { id ->
                     if (host.navigationEnabled) viewModel.acknowledgeComment(id)
                 }
             }
         }
         if (state.failed)
-            item(key = "discussion-detail-retry") {
+            threadSection(key = "discussion-detail-retry") {
                 if (detail == null) {
                     ReadFailureState(
                         offline = state.failure?.isEmptyStateNetworkFailure() == true,
@@ -163,9 +173,41 @@ fun DiscussionDetailPage(
                     ReadFailureRow(strings.Activity.LoadFailed, viewModel::load)
                 }
             }
-        if (detail != null || !state.failed) {
+        val bodySpacing =
+            if (
+                phases.any { it != WritePhase.IDLE } ||
+                    state.failed ||
+                    (submissionId != null && host.navigationEnabled)
+            )
+                12.dp
+            else 0.dp
+        val postFooter: @Composable () -> Unit = {
+            if (detail != null)
+                DiscussionPostFooter(
+                    detail,
+                    host.navigationEnabled,
+                    state.upvotePhase != WritePhase.UNCERTAIN,
+                    viewModel.reactionUpdates,
+                    { content, reacted -> viewModel.toggleReaction(detail.id, content, reacted) },
+                    viewModel::toggleUpvote,
+                )
+        }
+        if (post != null && detail != null) {
+            markdownReadingGroup(
+                keyPrefix = "thread-post",
+                document = post,
+                bodyPadding = ThreadBodyPadding,
+                topSpacing = bodySpacing,
+                header = { DiscussionPostHeader(detail, host.navigationEnabled) },
+                footer = postFooter,
+                placeholder = {
+                    MarkdownPlaceholder(Modifier.padding(ThreadBodyPadding), compact = true)
+                },
+            )
+        } else if (detail != null || !state.failed) {
             readingItem(key = "discussion-body") {
                 LoadingContent(
+                    modifier = Modifier.padding(top = bodySpacing),
                     loading = detail == null,
                     placeholder = {
                         ReadingGroup {
@@ -194,23 +236,18 @@ fun DiscussionDetailPage(
                             },
                         )
                     } else {
-                        DiscussionPostCard(
-                            detail = detail,
-                            enabled = host.navigationEnabled,
-                            upvoteEnabled = state.upvotePhase != WritePhase.UNCERTAIN,
-                            reactionUpdates = viewModel.reactionUpdates,
-                            onToggleReaction = { content, reacted ->
-                                viewModel.toggleReaction(detail.id, content, reacted)
-                            },
-                            onUpvote = viewModel::toggleUpvote,
-                        )
+                        ReadingGroup(documentKey = detail.bodyHtml.takeIf(String::isNotBlank)) {
+                            DiscussionPostHeader(detail, host.navigationEnabled)
+                            DiscussionBody(detail.bodyHtml, detail.url, post = true)
+                            postFooter()
+                        }
                     }
                 }
             }
         }
         val poll = detail?.poll
         if (poll != null && route.parentId == null) {
-            item(key = "discussion-poll") {
+            threadSection(key = "discussion-poll") {
                 ListSection(poll.question) {
                     GlasmioListRow(
                         title = strings.Activity.PollVotes(poll.totalVoteCount),
@@ -283,14 +320,7 @@ private fun DiscussionReactionFailureToast(viewModel: DiscussionDetailViewModel,
 }
 
 @Composable
-private fun DiscussionPostCard(
-    detail: GithubDiscussionDetail,
-    enabled: Boolean,
-    upvoteEnabled: Boolean,
-    reactionUpdates: GithubReactionUpdates,
-    onToggleReaction: (GithubReactionContent, Boolean) -> Unit,
-    onUpvote: () -> Unit,
-) {
+private fun DiscussionPostHeader(detail: GithubDiscussionDetail, enabled: Boolean) {
     val strings = LocalAppStrings.current
     val colors = GlasmioTheme.colors
     val copy = rememberCopyText()
@@ -302,66 +332,73 @@ private fun DiscussionPostCard(
                 )
                 .joinToString(" · ")
         }
-    ReadingGroup(documentKey = detail.bodyHtml.takeIf(String::isNotBlank)) {
-        CommentAuthorHeader(
-            author = detail.author,
-            avatarUrl = detail.avatarUrl,
-            metadata = metadata,
-            role = detail.authorAssociation?.let(strings.Activity.DiscussionAuthorRole),
-            menuEnabled = enabled,
-            menuItems =
-                listOf(
-                    GlasmioCascadingMenuItem(
-                        title = strings.WorkDetail.CopyLink,
-                        onClick = { copy(strings.WorkDetail.CopyLink, detail.url) },
-                    ),
+    CommentAuthorHeader(
+        author = detail.author,
+        avatarUrl = detail.avatarUrl,
+        metadata = metadata,
+        role = detail.authorAssociation?.let(strings.Activity.DiscussionAuthorRole),
+        menuEnabled = enabled,
+        menuItems =
+            listOf(
+                GlasmioCascadingMenuItem(
+                    title = strings.WorkDetail.CopyLink,
+                    onClick = { copy(strings.WorkDetail.CopyLink, detail.url) },
                 ),
-        )
-        Text(
-            detail.title,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            style = detailTitleStyle(FontWeight.Bold),
-            color = colors.content,
-        )
-        DiscussionBody(detail.bodyHtml, detail.url, post = true)
-        val showVote = detail.canUpvote || detail.upvoted || detail.upvotes > 0
-        if (showVote || detail.canReact || detail.reactions.any { it.count > 0 })
-            ReadingFooter {
-                Row(
-                    modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showVote) {
-                        GlasmioButton(
-                            onClick = onUpvote,
-                            enabled =
-                                enabled && upvoteEnabled && (detail.canUpvote || detail.upvoted),
-                            modifier = Modifier.padding(start = 16.dp),
-                            size = GlasmioButtonSize.Small,
-                            sampleBackdrop = false,
-                            emphasis =
-                                if (detail.upvoted) GlassEmphasis.Prominent
-                                else GlassEmphasis.Regular,
-                        ) {
-                            Text(
-                                strings.Activity.Upvote(detail.upvotes),
-                                style = GlasmioTheme.textStyles.footnote,
-                            )
-                        }
+            ),
+    )
+    Text(
+        detail.title,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        style = detailTitleStyle(FontWeight.Bold),
+        color = colors.content,
+    )
+}
+
+@Composable
+private fun DiscussionPostFooter(
+    detail: GithubDiscussionDetail,
+    enabled: Boolean,
+    upvoteEnabled: Boolean,
+    reactionUpdates: GithubReactionUpdates,
+    onToggleReaction: (GithubReactionContent, Boolean) -> Unit,
+    onUpvote: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val showVote = detail.canUpvote || detail.upvoted || detail.upvotes > 0
+    if (showVote || detail.canReact || detail.reactions.any { it.count > 0 })
+        ReadingFooter {
+            Row(
+                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showVote) {
+                    GlasmioButton(
+                        onClick = onUpvote,
+                        enabled = enabled && upvoteEnabled && (detail.canUpvote || detail.upvoted),
+                        modifier = Modifier.padding(start = 16.dp),
+                        size = GlasmioButtonSize.Small,
+                        sampleBackdrop = false,
+                        emphasis =
+                            if (detail.upvoted) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+                    ) {
+                        Text(
+                            strings.Activity.Upvote(detail.upvotes),
+                            style = GlasmioTheme.textStyles.footnote,
+                        )
                     }
-                    ReactionBar(
-                        subjectKey = detail.id,
-                        sourceReactions = detail.reactions,
-                        canReact = detail.canReact,
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        updates = reactionUpdates,
-                        onToggle = onToggleReaction,
-                    )
                 }
+                ReactionBar(
+                    subjectKey = detail.id,
+                    sourceReactions = detail.reactions,
+                    canReact = detail.canReact,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    updates = reactionUpdates,
+                    onToggle = onToggleReaction,
+                )
             }
-    }
+        }
 }
 
 @Composable

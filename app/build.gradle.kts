@@ -76,6 +76,25 @@ android {
         }
     }
 
+    if (providers.gradleProperty("performanceTests").isPresent) {
+        buildTypes.create("benchmark") {
+            initWith(buildTypes.getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = buildTypes.getByName("debug").signingConfig
+            isDebuggable = false
+            isProfileable = true
+            // Profile collection needs original method names, not obfuscated ones.
+            if (providers.gradleProperty("collectProfile").isPresent) {
+                isShrinkResources = false
+                isMinifyEnabled = false
+            }
+        }
+        sourceSets.getByName("benchmark") {
+            manifest.srcFile("benchmark/AndroidManifest.xml")
+            kotlin.directories += "benchmark/kotlin"
+        }
+    }
+
     androidResources { localeFilters += listOf("en", "zh") }
 
     packaging {

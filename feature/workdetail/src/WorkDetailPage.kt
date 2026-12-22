@@ -30,6 +30,7 @@ import moe.yumeyuka.yumehub.data.repository.ThreadWindowState
 import moe.yumeyuka.yumehub.data.repository.WorkTimelineEntry
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
+import moe.yumeyuka.yumehub.ui.component.rememberLongThreadPost
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
@@ -122,6 +123,16 @@ fun WorkDetailPage(
     val timeline: ThreadWindowState<WorkTimelineEntry> =
         if (kind == CollaborationKind.Issue && state.item == null) ThreadWindowState()
         else viewModel.timeline.state.collectAsStateWithLifecycle().value
+    val post =
+        state.item?.let { entry ->
+            rememberLongThreadPost(
+                listState,
+                entry.body,
+                entry.bodyHtml,
+                entry.htmlUrl ?: state.browserUrl,
+                entry.nodeId,
+            )
+        }
     val activityGroups = remember(timeline.items) { groupWorkActivities(timeline.items) }
     LoadFailureToast(state.error, state.error.orEmpty())
     LoadFailureToast(timeline.error, LocalAppStrings.current.Activity.LoadFailed)
@@ -141,7 +152,7 @@ fun WorkDetailPage(
             } else null,
         back = true,
         listState = listState,
-        itemSpacing = 12.dp,
+        itemSpacing = 0.dp,
         contentHeader = {
             if (state.item != null || state.error == null)
                 WorkDetailHeader(
@@ -222,6 +233,7 @@ fun WorkDetailPage(
             timeline,
             activityGroups,
             viewModel,
+            post,
             onOpenFiles = onOpenFiles,
             onOpenCommits = onOpenCommits,
             onOpenCommitGroup = onOpenCommitGroup,

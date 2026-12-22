@@ -144,3 +144,6 @@ include(":markdown:compose")
 include(":pack")
 
 include(":app")
+
+// Keep the device test APK and its dependencies out of ordinary builds.
+if (providers.gradleProperty("performanceTests").isPresent) include(":benchmark")

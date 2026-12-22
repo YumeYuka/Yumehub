@@ -22,6 +22,7 @@ import moe.yumeyuka.markdown.compose.NativeHtmlDocument
 import moe.yumeyuka.markdown.compose.NativeHtmlSlots
 import moe.yumeyuka.markdown.compose.NativeHtmlViewport
 import moe.yumeyuka.markdown.compose.nativeHtmlHeadings
+import moe.yumeyuka.markdown.compose.rememberNativeSvgElapsed
 import moe.yumeyuka.markdown.core.GithubHtmlParser
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import org.junit.Assert.assertEquals
@@ -36,6 +37,51 @@ class NativeMarkdownBlocksTest {
             HtmlPalette(Color.Black, Color.Gray, Color.White, Color.Blue, Color.Gray, Color.White),
             strings = HtmlStrings(copyCode = "Copy", wrapCode = "Wrap", unwrapCode = "Unwrap"),
         )
+
+    @Test
+    fun visibleSubscribersPauseIndependentlyAndResumeOnLifecycleChange() {
+        val doc =
+            GithubHtmlParser.parse(
+                "<p><img src='https://fixture.invalid/a.svg'/></p><p><img src='https://fixture.invalid/b.svg'/></p>",
+            )
+        val first = mutableStateOf(true)
+        val clocks = mutableMapOf<String, () -> Long>()
+        val slots =
+            NativeHtmlSlots(
+                image = { request, modifier ->
+                    val resumed = rememberNativeMarkdownResumed()
+                    val name = request.url.substringAfterLast('/')
+                    val time = rememberNativeSvgElapsed(resumed && (name != "a.svg" || first.value))
+                    SideEffect { clocks[name] = time }
+                    Box(modifier.width(50.dp))
+                },
+            )
+        compose.mainClock.autoAdvance = false
+        compose.setContent { NativeHtmlViewport(doc, style, slots = slots) }
+        compose.mainClock.advanceTimeBy(300)
+        fun elapsed(name: String) = compose.runOnIdle { clocks.getValue(name).invoke() }
+        assertTrue(elapsed("a.svg") > 0)
+        compose.runOnIdle { first.value = false }
+        compose.mainClock.advanceTimeBy(50)
+        val frozen = elapsed("a.svg")
+        val running = elapsed("b.svg")
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(frozen, elapsed("a.svg"))
+        assertTrue(elapsed("b.svg") > running)
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        compose.mainClock.advanceTimeBy(64)
+        val paused = elapsed("b.svg")
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(paused, elapsed("b.svg"))
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.runOnIdle { first.value = true }
+        compose.mainClock.advanceTimeBy(160)
+        assertTrue(elapsed("a.svg") in (frozen + 1)..(frozen + 200))
+        assertTrue(elapsed("b.svg") > paused)
+        compose.runOnIdle { first.value = false }
+        compose.mainClock.autoAdvance = true
+    }
 
     @Test
     fun restoresEditedPageByHeadingAndDoesNotReplayAnchorOnStyleChange() {

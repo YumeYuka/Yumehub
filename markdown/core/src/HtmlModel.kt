@@ -38,6 +38,7 @@ internal constructor(
     val plainText: String,
     val taskCount: Int,
     val diagnostics: List<HtmlDiagnostic>,
+    val hasRemoteImages: Boolean,
 ) {
     /** 与官方锚点行为一致：只解码一次，并兼容 user-content 前缀。 */
     fun resolveAnchor(raw: String): HtmlAnchor? {

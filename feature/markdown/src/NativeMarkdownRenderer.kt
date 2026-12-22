@@ -148,6 +148,7 @@ internal fun NativeMarkdownBoundContent(
             mediaActive = binding.allowsInteraction() && state.mediaActive,
             resourceRevision = document.revision,
             cacheNamespace = document.cacheNamespace,
+            viewport = document.viewport,
         )
     if (viewport) {
         val listState = rememberLazyListState()
