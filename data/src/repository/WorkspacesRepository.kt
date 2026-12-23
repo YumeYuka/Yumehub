@@ -103,7 +103,7 @@ class WorkspacesRepository(
         name: String,
         ref: String,
         path: String,
-        originalBlob: String,
+        originalBlob: String?,
         text: String,
         headline: String,
         body: String,
@@ -894,7 +894,7 @@ internal suspend fun prepareWorkspaceFileCommit(
     name: String,
     ref: String,
     path: String,
-    originalBlob: String,
+    originalBlob: String?,
     text: String,
     headline: String,
     body: String,
@@ -902,6 +902,12 @@ internal suspend fun prepareWorkspaceFileCommit(
 ): suspend () -> String {
     require(ref.startsWith("refs/heads/") && ref.length > 11 && isRepositoryContentPath(path))
     require(headline.isNotBlank() && headline.none { it == '\n' || it == '\r' })
+    require(text.utf8Size() <= 4L * 1024 * 1024 && '\u0000' !in text)
+    if (originalBlob == null)
+        require(
+            newWorkspacePath(path.substringBeforeLast('/', ""), path.substringAfterLast('/')) ==
+                path,
+        )
     val base =
         execute(
                 """query WorkspaceEditBase(${'$'}owner:String!,${'$'}name:String!,${'$'}ref:String!,${'$'}path:String!) {
@@ -921,7 +927,10 @@ internal suspend fun prepareWorkspaceFileCommit(
             as? JsonObject ?: throw WorkspaceFileConflict()
     val commit = base.graphObject("target")
     val entry = commit["file"] as? JsonObject
-    if (entry?.graphText("oid") != originalBlob || entry.graphText("type") != "blob") {
+    // A create must observe an explicit absence at the same head used for the conditional write.
+    if (originalBlob == null) {
+        if (commit["file"] != kotlinx.serialization.json.JsonNull) throw WorkspaceFileConflict()
+    } else if (entry?.graphText("oid") != originalBlob || entry.graphText("type") != "blob") {
         throw WorkspaceFileConflict()
     }
     val addition = buildJsonObject {

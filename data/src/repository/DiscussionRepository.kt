@@ -26,6 +26,8 @@ data class GithubDiscussionComment(
     val canUnmarkAsAnswer: Boolean = false,
     val canReact: Boolean = false,
     val reactions: List<GithubReactionGroup> = emptyList(),
+    val url: String? = null,
+    val recentReplyAnchors: List<String> = emptyList(),
 )
 
 @Serializable
@@ -327,7 +329,7 @@ class DiscussionRepository(
         val field = if (replies) "replies" else "comments"
         val replySummary =
             if (replies) ""
-            else "replies(last: 3) { totalCount nodes { author { login avatarUrl } } }"
+            else "replies(last: 3) { totalCount nodes { url author { login avatarUrl } } }"
         return ThreadWindow(scope, GithubDiscussionComment::id) { _, before ->
             val data =
                 session.execute(
@@ -472,6 +474,12 @@ private fun JsonObject.commentWithReplySummary(): GithubDiscussionComment {
             )
         }
     return comment(replies.replyCount(), authors)
+        .copy(
+            recentReplyAnchors =
+                replies.graphNodes().mapNotNull {
+                    it.graphText("url")?.substringAfter('#', "")?.takeIf(String::isNotBlank)
+                },
+        )
 }
 
 private fun JsonObject.comment(
@@ -492,12 +500,13 @@ private fun JsonObject.comment(
         graphRequiredText("viewerCanUnmarkAsAnswer").toBooleanStrict(),
         graphRequiredText("viewerCanReact").toBooleanStrict(),
         reactionGroups(),
+        graphText("url"),
     )
 }
 
 private const val CommentFields =
     """
-    id bodyHTML(unfurlReferences: true) createdAt
+    id url bodyHTML(unfurlReferences: true) createdAt
     isAnswer viewerCanMarkAsAnswer viewerCanUnmarkAsAnswer
     viewerCanReact $ReactionFragment
     author { login avatarUrl }

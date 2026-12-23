@@ -59,38 +59,50 @@ private fun WorkTimelineEventKind.isCoreTimelineEvent(): Boolean =
         else -> false
     }
 
-internal fun groupWorkActivities(entries: List<WorkTimelineEntry>): List<List<WorkTimelineEntry>> =
-    buildList {
-        var start = 0
-        while (start < entries.size) {
-            val first = entries[start]
-            var end = start + 1
-            val family = first.activityFamily()
-            if (family != null) {
-                // 评论与评审正文限制分组长度；连续事件或提交使用同一张紧凑卡片。
-                while (
-                    end < entries.size &&
-                        (first is WorkTimelineEntry.Commit ||
-                            first is WorkTimelineEntry.Event ||
-                            end - start < 6) &&
-                        entries[end].activityFamily() == family
-                ) {
-                    end++
-                }
-            }
-            // 先按原始顺序确定边界，避免隐藏事件后将两组提交合成一组。
-            val group = entries.subList(start, end)
-            if (first is WorkTimelineEntry.Event) {
-                val visible = group.filter {
-                    (it as WorkTimelineEntry.Event).kind.isCoreTimelineEvent()
-                }
-                if (visible.isNotEmpty()) add(visible)
-            } else {
-                add(group)
-            }
-            start = end
-        }
+internal fun WorkTimelineEntry.commentAnchor() =
+    when (this) {
+        is WorkTimelineEntry.Comment -> "issuecomment-${value.id}"
+        is WorkTimelineEntry.Review -> "pullrequestreview-${value.id}"
+        else -> null
     }
+
+internal fun groupWorkActivities(
+    entries: List<WorkTimelineEntry>,
+    anchor: String? = null,
+): List<List<WorkTimelineEntry>> = buildList {
+    var start = 0
+    while (start < entries.size) {
+        val first = entries[start]
+        var end = start + 1
+        val family = first.activityFamily()
+        if (family != null) {
+            // 评论与评审正文限制分组长度；连续事件或提交使用同一张紧凑卡片。
+            while (
+                end < entries.size &&
+                    (anchor == null ||
+                        first.commentAnchor() != anchor &&
+                            entries[end].commentAnchor() != anchor) &&
+                    (first is WorkTimelineEntry.Commit ||
+                        first is WorkTimelineEntry.Event ||
+                        end - start < 6) &&
+                    entries[end].activityFamily() == family
+            ) {
+                end++
+            }
+        }
+        // 先按原始顺序确定边界，避免隐藏事件后将两组提交合成一组。
+        val group = entries.subList(start, end)
+        if (first is WorkTimelineEntry.Event) {
+            val visible = group.filter {
+                (it as WorkTimelineEntry.Event).kind.isCoreTimelineEvent()
+            }
+            if (visible.isNotEmpty()) add(visible)
+        } else {
+            add(group)
+        }
+        start = end
+    }
+}
 
 private fun WorkTimelineEntry.activityFamily() =
     when (this) {

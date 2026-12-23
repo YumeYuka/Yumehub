@@ -49,8 +49,10 @@ fun MessageBodyField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     enabled: Boolean,
+    repository: Pair<String, String>? = null,
 ) {
     CommitTextField(
+        repository = repository,
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,
@@ -69,6 +71,7 @@ private fun CommitTextField(
     singleLine: Boolean = false,
     minLines: Int = 1,
     maxLines: Int = 1,
+    repository: Pair<String, String>? = null,
 ) {
     val colors = GlasmioTheme.colors
     val field = rememberFormTextFieldState(value, onValueChange)
@@ -104,4 +107,5 @@ private fun CommitTextField(
             },
         )
     }
+    if (enabled && repository != null) CommentAssist(repository.first, repository.second, field)
 }

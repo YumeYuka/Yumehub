@@ -1,6 +1,16 @@
 package moe.yumeyuka.yumehub.locale
 
 public data class RepositoryStrings(
+    val NewRepository: String,
+    val RepoName: String,
+    val TemplateRepo: String,
+    val IncludeBranches: String,
+    val InitReadme: String,
+    val IgnoreTemplate: String,
+    val NoTemplate: String,
+    val CreateFailed: String,
+    val CreateInvalid: String,
+    val CreateUncertain: String,
     val Code: String,
     val Public: String,
     val Private: String,
@@ -120,6 +130,16 @@ public data class RepositoryStrings(
 
 internal val ZhHansRepositoryStrings: RepositoryStrings =
     RepositoryStrings(
+        NewRepository = "新建仓库",
+        RepoName = "仓库名称",
+        TemplateRepo = "模板仓库（可选，所有者/仓库）",
+        IncludeBranches = "包含模板的所有分支",
+        InitReadme = "添加 README",
+        IgnoreTemplate = "添加 .gitignore",
+        NoTemplate = "不添加",
+        CreateFailed = "未能创建，请检查仓库名称、模板及权限",
+        CreateInvalid = "请检查仓库名称或模板格式",
+        CreateUncertain = "创建结果未确认，请先到「首页」核对，勿重复提交",
         Code = "代码",
         Public = "公开",
         Private = "私有",
@@ -239,6 +259,16 @@ internal val ZhHansRepositoryStrings: RepositoryStrings =
 
 internal val EnRepositoryStrings: RepositoryStrings =
     RepositoryStrings(
+        NewRepository = "Create repository",
+        RepoName = "Repository name",
+        TemplateRepo = "Template (optional, owner/repository)",
+        IncludeBranches = "Include all template branches",
+        InitReadme = "Add a README",
+        IgnoreTemplate = "Add .gitignore",
+        NoTemplate = "None",
+        CreateFailed = "Could not create repository. Check name, template and permissions.",
+        CreateInvalid = "Check the repository name or template format",
+        CreateUncertain = "Creation unconfirmed. Check Home before trying again.",
         Code = "Code",
         Public = "Public",
         Private = "Private",

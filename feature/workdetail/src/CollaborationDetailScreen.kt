@@ -39,6 +39,7 @@ internal fun LazyListScope.CollaborationDetailScreen(
     state: CollaborationDetailUiState,
     timeline: ThreadWindowState<WorkTimelineEntry>,
     activityGroups: List<List<WorkTimelineEntry>>,
+    highlight: String?,
     viewModel: CollaborationDetailViewModel,
     post: MarkdownBlockDocument?,
     onOpenFiles: () -> Unit,
@@ -152,6 +153,7 @@ internal fun LazyListScope.CollaborationDetailScreen(
     threadGroupedItems(
         state = timeline,
         groups = activityGroups,
+        highlight = highlight,
         key = { it.first().key },
         load = { viewModel.timeline.load(it) },
         placeholder = { WorkTimelinePlaceholder() },

@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yumeyucca.lucide.ListFilter
 import io.github.yumeyucca.lucide.Lucide
+import io.github.yumeyucca.lucide.Plus
 import io.github.yumeyucca.lucide.Search
 import kotlinx.coroutines.delay
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
@@ -51,6 +52,13 @@ fun MyRepositoriesPage(login: String, onOpenRepository: (RepositoryDto) -> Unit)
     val languages by viewModel.languages.collectAsStateWithLifecycle()
     if (languages == RepositoryLanguages.Failed)
         LoadFailureToast(Unit, LocalAppStrings.current.Activity.LoadFailed)
+    var creating by rememberSaveable(login) { mutableStateOf(false) }
+    if (creating)
+        moe.yumeyuka.yumehub.ui.component.NewRepositorySheet(
+            login,
+            { creating = false },
+            onOpenRepository,
+        )
     var searching by remember { mutableStateOf(false) }
     var query by
         rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -100,6 +108,12 @@ fun MyRepositoriesPage(login: String, onOpenRepository: (RepositoryDto) -> Unit)
                 itemSpacing = 12.dp,
                 actions = {
                     moe.yumeyuka.yumehub.ui.component.ToolbarActions(
+                        moe.yumeyuka.yumehub.ui.component.toolbarIcon(
+                            Lucide.Plus,
+                            LocalAppStrings.current.Repository.NewRepository,
+                        ) {
+                            creating = true
+                        },
                         moe.yumeyuka.yumehub.ui.component.toolbarIcon(
                             Lucide.Search,
                             strings.Search,

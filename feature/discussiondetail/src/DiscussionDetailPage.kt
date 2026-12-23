@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -58,13 +59,14 @@ data class DiscussionDetailRoute(
     val name: String,
     val number: Int,
     val parentId: String? = null,
+    val anchor: String? = null,
 ) : AppRoute
 
 @Composable
 fun DiscussionDetailPage(
     route: DiscussionDetailRoute,
     account: String,
-    onOpenReplies: (String) -> Unit,
+    onOpenReplies: (String, String?) -> Unit,
 ) {
     val viewModel: DiscussionDetailViewModel =
         koinViewModel(
@@ -87,7 +89,7 @@ fun DiscussionDetailPage(
     }
     val openReplies: ((String) -> Unit)? =
         if (route.parentId == null) {
-            { id -> if (host.navigationEnabled) onOpenReplies(id) }
+            { id -> if (host.navigationEnabled) onOpenReplies(id, null) }
         } else null
     val comments = state.comments
     val window = comments?.state?.collectAsStateWithLifecycle()?.value
@@ -100,6 +102,39 @@ fun DiscussionDetailPage(
             ?.let {
                 rememberLongThreadPost(list, null, it.bodyHtml, it.url, discussion = true)
             }
+    val target = route.anchor
+    val replyParent =
+        remember(window?.items, target) {
+            if (target == null || route.parentId != null) null
+            else window?.items?.firstOrNull { target in it.recentReplyAnchors }?.id
+        }
+    if (target != null && window != null && state.detail != null) {
+        var followed by rememberSaveable(target) { mutableStateOf(false) }
+        if (replyParent != null) {
+            val ready = host.isCurrent && host.navigationEnabled && LocalRouteEntryReady.current
+            LaunchedEffect(ready, replyParent) {
+                if (!followed && ready) {
+                    followed = true
+                    onOpenReplies(replyParent, target)
+                }
+            }
+        } else if (!followed) {
+            val match =
+                remember(window.items, target) {
+                    window.items.indexOfFirst { it.url?.substringAfter('#', "") == target }
+                }
+            ThreadAnchor(
+                target,
+                list,
+                window,
+                post?.loading != true,
+                window.items.size,
+                match,
+                window.items.getOrNull(match)?.let { "thread:${it.id}" },
+                comments::load,
+            )
+        }
+    }
     AppPage(
         listState = list,
         title =
@@ -288,6 +323,9 @@ fun DiscussionDetailPage(
                 window,
                 GithubDiscussionComment::id,
                 comments::load,
+                highlight =
+                    if (target == null) null
+                    else window.items.firstOrNull { it.url?.substringAfter('#', "") == target }?.id,
                 placeholder = { ReadingGroup { ThreadContentPlaceholder() } },
             ) { comment, _ ->
                 val isAnswer = comment.id == answerId

@@ -8,6 +8,7 @@ data class NotificationSubjectDto(
     val title: String? = null,
     val type: String? = null,
     val url: String? = null,
+    val threadUrl: String? = null,
 )
 
 @Serializable

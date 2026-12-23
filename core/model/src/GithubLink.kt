@@ -39,7 +39,12 @@ sealed interface GithubLinkTarget {
 
     data class Commit(val owner: String, val name: String, val oid: String) : GithubLinkTarget
 
-    data class Discussion(val owner: String, val name: String, val number: Int) : GithubLinkTarget
+    data class Discussion(
+        val owner: String,
+        val name: String,
+        val number: Int,
+        val anchor: String? = null,
+    ) : GithubLinkTarget
 
     data class Releases(val owner: String, val name: String, val tag: String? = null) :
         GithubLinkTarget
@@ -63,6 +68,7 @@ sealed interface GithubLinkTarget {
         val name: String,
         val kind: CollaborationKind,
         val number: Int,
+        val anchor: String? = null,
     ) : GithubLinkTarget
 }
 
@@ -258,14 +264,18 @@ fun parseGithubLink(url: String): GithubLinkTarget? {
                 ?.let { GithubLinkTarget.Actions(owner, name, it) }
         }
     }
+    if (
+        segments.size == 4 &&
+            segments[2] == "discussions" &&
+            (anchor == null || anchor.hasId("discussioncomment-"))
+    )
+        return segments[3]
+            .toIntOrNull()
+            ?.takeIf { it > 0 }
+            ?.let { GithubLinkTarget.Discussion(owner, name, it, anchor) }
     if (anchor == null) {
         if (segments.size == 4 && segments[2] == "commit" && CommitId.matches(segments[3]))
             return GithubLinkTarget.Commit(owner, name, segments[3])
-        if (segments.size == 4 && segments[2] == "discussions")
-            return segments[3]
-                .toIntOrNull()
-                ?.takeIf { it > 0 }
-                ?.let { GithubLinkTarget.Discussion(owner, name, it) }
         val kind =
             when {
                 segments.size == 3 && segments[2] == "projects" -> RepositoryActivityKind.Projects
@@ -295,18 +305,32 @@ fun parseGithubLink(url: String): GithubLinkTarget? {
         "issues",
         "pull",
         "pulls" -> {
-            if (anchor != null) return null
             val kind =
                 if (segments[2] == "issues") CollaborationKind.Issue
                 else CollaborationKind.PullRequest
+            val targetAnchor =
+                when {
+                    anchor == null -> null
+                    segments.size == 4 && anchor.hasId("issuecomment-") -> anchor
+                    kind != CollaborationKind.PullRequest -> return null
+                    segments.size == 4 &&
+                        (anchor.hasId("pullrequestreview-") || anchor.hasId("discussion_r")) ->
+                        anchor
+                    segments.size == 5 && segments[4] == "files" && anchor.hasId("r") ->
+                        "discussion_$anchor"
+                    else -> return null
+                }
             when (segments.size) {
                 3 -> GithubLinkTarget.WorkList(owner, name, kind)
-                4 ->
+                4,
+                5 ->
                     segments[3]
-                        .takeIf { it.all(Char::isDigit) }
+                        .takeIf {
+                            (segments.size == 4 || targetAnchor != null) && it.all(Char::isDigit)
+                        }
                         ?.toIntOrNull()
                         ?.takeIf { it > 0 }
-                        ?.let { GithubLinkTarget.Work(owner, name, kind, it) }
+                        ?.let { GithubLinkTarget.Work(owner, name, kind, it, targetAnchor) }
                 else -> null
             }
         }
@@ -372,6 +396,46 @@ private val AccountName = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 private val RepositoryName = Regex("[A-Za-z0-9_.-]+")
 private val CommitId = Regex("[a-fA-F0-9]{7,40}")
 private val CodeLineAnchor = Regex("L\\d+(?:-L\\d+)?")
+
+private fun String.hasId(prefix: String): Boolean {
+    if (!startsWith(prefix)) return false
+    val id = substring(prefix.length).toLongOrNull() ?: return false
+    return id > 0 && this == "$prefix$id"
+}
+
+/** Strip notification tracking parameters, but never transplant an anchor across threads. */
+fun notificationCommentAnchor(
+    url: String,
+    owner: String,
+    name: String,
+    section: String,
+    number: Int,
+): String? {
+    val uri = githubWebUri(url) ?: return null
+    if (uri.scheme != "https" || uri.rawFragment == null) return null
+    return when (
+        val target =
+            parseGithubLink(url.substringBefore('?').substringBefore('#') + "#" + uri.rawFragment)
+    ) {
+        is GithubLinkTarget.Work ->
+            target.anchor?.takeIf {
+                target.owner.equals(owner, true) &&
+                    target.name.equals(name, true) &&
+                    target.number == number &&
+                    (if (target.kind == CollaborationKind.Issue) section == "issues"
+                    else section == "pull")
+            }
+        is GithubLinkTarget.Discussion ->
+            target.anchor?.takeIf {
+                target.owner.equals(owner, true) &&
+                    target.name.equals(name, true) &&
+                    target.number == number &&
+                    section == "discussions"
+            }
+        else -> null
+    }
+}
+
 private val TrackingParameters = setOf("utm_source", "utm_medium", "utm_campaign")
 
 private val ReservedNames =

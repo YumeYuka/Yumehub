@@ -94,6 +94,7 @@ internal data class WorkspacesUiState(
     val commit: WorkspacesLoad<WorkspaceCommit?> = WorkspacesLoad.Loading,
     val updatedAt: Map<String, String> = emptyMap(),
     val pendingEditor: EditorSession? = null,
+    val previewPath: String? = null,
 )
 
 private data class WorkspaceTarget(
@@ -179,10 +180,36 @@ internal class WorkspacesViewModel(
         openPath(path, force = false)
     }
 
+    fun createFile(name: String) {
+        val state = mutableUiState.value
+        val ref = state.ref?.takeIf { it.startsWith("refs/heads/") } ?: return
+        if (
+            saving ||
+                state.pendingEditor != null ||
+                state.entries !is WorkspacesLoad.Ready ||
+                state.entries.value.any { it.name == name }
+        )
+            return
+        val path = moe.yumeyuka.yumehub.data.repository.newWorkspacePath(state.path, name) ?: return
+        mutableUiState.value =
+            state.copy(pendingEditor = openEditor(name, path, ref, null, creating = true))
+    }
+
+    fun closePreview() {
+        mutableUiState.value = mutableUiState.value.copy(previewPath = null)
+    }
+
+    suspend fun loadPreview(path: String, ref: String) =
+        contentRepository.binaryPreview(activeAccount, route.owner, route.name, ref, path)
+
     fun openFile(path: String, name: String, anchor: String? = null) {
         if (saving || mutableUiState.value.pendingEditor != null) return
         if (!isRepositoryContentPath(path)) return
         val ref = mutableUiState.value.ref ?: return
+        if (moe.yumeyuka.yumehub.data.repository.hasBinaryPreview(name)) {
+            mutableUiState.value = mutableUiState.value.copy(previewPath = path)
+            return
+        }
         val session = openEditor(name, path, ref, anchor)
         mutableUiState.value = mutableUiState.value.copy(pendingEditor = session)
     }
@@ -229,6 +256,7 @@ internal class WorkspacesViewModel(
         mutableUiState.value =
             mutableUiState.value.copy(
                 ref = branchRef,
+                previewPath = null,
                 path = currentPath,
                 entries = WorkspacesLoad.Loading,
                 commit = WorkspacesLoad.Loading,
@@ -572,11 +600,14 @@ internal class WorkspacesViewModel(
         path: String,
         ref: String,
         anchor: String?,
+        creating: Boolean = false,
     ): EditorSession {
         val language = codeLanguageForFilename(name)
         val line = githubLineRange(anchor)
         val markdownFile = language == "markdown" && line == null
         val canWrite = ref.startsWith("refs/heads/")
+        val fileKey = fileDraftKey(ref, path, creating)
+        val messageKey = commitDraftKey(ref, path, creating)
         val account = activeAccount
         val generation = tokenStore.sessionGeneration.value
         val url = fileHtmlUrl(ref.removePrefix("refs/heads/"), path)
@@ -606,7 +637,7 @@ internal class WorkspacesViewModel(
                 repositoryRootUrl = repositoryHtmlUrl(),
                 scrollToAnchor = anchor,
                 filePath = path,
-                previewOnOpen = markdownFile,
+                previewOnOpen = markdownFile && !creating,
                 onOpenMarkdownLink =
                     if (markdownFile) {
                         { targetUrl, open ->
@@ -633,9 +664,9 @@ internal class WorkspacesViewModel(
                         }
                     } else null,
                 onSourceChange = { source ->
-                    if (current() && sha != null && !saving) {
+                    if (current() && (creating || sha != null) && !saving) {
                         val edit = WorkspaceFileDraft(draftBase, source)
-                        draftStore.saveEncoded(account, fileDraftKey(ref, path)) {
+                        draftStore.saveEncoded(account, fileKey) {
                             Json.encodeToString(edit)
                         }
                         session.update(submitEnabled = source != originalSource)
@@ -644,12 +675,11 @@ internal class WorkspacesViewModel(
                 onSubmit =
                     if (canWrite)
                         ({
-                            if (current() && sha != null && !saving) {
+                            if (current() && (creating || sha != null) && !saving) {
                                 showCommit.value = true
                                 commitForm.value = null
                                 viewModelScope.launch {
-                                    val encoded =
-                                        draftStore.loadOrNull(account, commitDraftKey(ref, path))
+                                    val encoded = draftStore.loadOrNull(account, messageKey)
                                     if (current() && showCommit.value) {
                                         try {
                                             commitForm.value =
@@ -658,7 +688,9 @@ internal class WorkspacesViewModel(
                                                 }
                                                     ?: WorkspaceCommitDraft(
                                                         ref,
-                                                        strings.UpdateFile(session.title),
+                                                        if (creating)
+                                                            "${strings.NewFile}: ${session.title}"
+                                                        else strings.UpdateFile(session.title),
                                                     )
                                         } catch (error: SerializationException) {
                                             showCommit.value = false
@@ -680,7 +712,7 @@ internal class WorkspacesViewModel(
                                 baseChanged = baseChanged.value,
                                 onDraftChange = { form ->
                                     commitForm.value = form
-                                    draftStore.saveEncoded(account, commitDraftKey(ref, path)) {
+                                    draftStore.saveEncoded(account, messageKey) {
                                         Json.encodeToString(form)
                                     }
                                 },
@@ -688,7 +720,11 @@ internal class WorkspacesViewModel(
                                 onDismiss = { showCommit.value = false },
                                 onConfirm = { form ->
                                     val originalBlob = sha
-                                    if (current() && showCommit.value && originalBlob != null) {
+                                    if (
+                                        current() &&
+                                            showCommit.value &&
+                                            (creating || originalBlob != null)
+                                    ) {
                                         saveFile(ref, path, originalBlob, draftBase, editor, form)
                                     }
                                 },
@@ -728,7 +764,7 @@ internal class WorkspacesViewModel(
                                             val encoded =
                                                 draftStore.loadOrNull(
                                                     account,
-                                                    fileDraftKey(ref, path),
+                                                    fileKey,
                                                 )
                                             val restored =
                                                 if (encoded != null)
@@ -847,7 +883,39 @@ internal class WorkspacesViewModel(
                 }
             }
         }
-        read(false)
+        if (creating) {
+            session.fileReadStatus = EditorFileReadStatus.Loading
+            val job =
+                viewModelScope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        val draft =
+                            draftStore
+                                .loadOrNull(account, fileKey)
+                                ?.let {
+                                    withContext(Dispatchers.Default) {
+                                        Json.decodeFromString<WorkspaceFileDraft>(it).text
+                                    }
+                                }
+                                .orEmpty()
+                        if (current()) {
+                            session.fileReadStatus = null
+                            session.update(
+                                source = draft,
+                                editable = true,
+                                submitEnabled = draft.isNotEmpty(),
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (current())
+                            session.fileReadStatus =
+                                EditorFileReadStatus.Failed(e.readErrorMessage(), retry = null)
+                    }
+                }
+            editors[session] = job
+            job.start()
+        } else read(false)
         return session
     }
 
@@ -858,14 +926,16 @@ internal class WorkspacesViewModel(
         return true
     }
 
-    private fun fileDraftKey(ref: String, path: String): String =
-        "workspace-file-v2/${route.owner.lowercase(Locale.ROOT)}/${route.name.lowercase(Locale.ROOT)}/${ref.length}:$ref/$path"
+    private fun fileDraftKey(ref: String, path: String, creating: Boolean): String =
+        (if (creating) "new/" else "") +
+            "workspace-file-v2/${route.owner.lowercase(Locale.ROOT)}/${route.name.lowercase(Locale.ROOT)}/${ref.length}:$ref/$path"
 
     private fun legacyFileDraftKey(ref: String, path: String): String =
         "workspace-file/${route.owner.lowercase(Locale.ROOT)}/${route.name.lowercase(Locale.ROOT)}/$ref/$path"
 
-    private fun commitDraftKey(ref: String, path: String): String =
-        "workspace-message/${route.owner.lowercase(Locale.ROOT)}/${route.name.lowercase(Locale.ROOT)}/${ref.length}:$ref/$path"
+    private fun commitDraftKey(ref: String, path: String, creating: Boolean): String =
+        (if (creating) "new/" else "") +
+            "workspace-message/${route.owner.lowercase(Locale.ROOT)}/${route.name.lowercase(Locale.ROOT)}/${ref.length}:$ref/$path"
 
     private fun saveFileKey(ref: String, path: String) =
         MutationKey(
@@ -877,7 +947,7 @@ internal class WorkspacesViewModel(
     private fun saveFile(
         sourceRef: String,
         path: String,
-        sha: String,
+        sha: String?,
         draftBase: String?,
         session: EditorSession,
         form: WorkspaceCommitDraft,
@@ -903,9 +973,9 @@ internal class WorkspacesViewModel(
                 isCurrentAccount(account) &&
                 session in editors &&
                 !session.closeRequested
-        val draftKey = fileDraftKey(sourceRef, path)
+        val draftKey = fileDraftKey(sourceRef, path, sha == null)
         val legacyKey = legacyFileDraftKey(sourceRef, path)
-        val formKey = commitDraftKey(sourceRef, path)
+        val formKey = commitDraftKey(sourceRef, path, sha == null)
         val htmlUrl = fileHtmlUrl(ref.removePrefix("refs/heads/"), path)
         val commitKey = saveFileKey(ref, path)
         val tags =
@@ -973,7 +1043,8 @@ internal class WorkspacesViewModel(
                         tags = tags,
                         onConfirmed = {
                             draftStore.removeIfUnchanged(account, draftKey, file)
-                            draftStore.removeIfUnchanged(account, legacyKey, submittedText)
+                            if (sha != null)
+                                draftStore.removeIfUnchanged(account, legacyKey, submittedText)
                             draftStore.removeIfUnchanged(account, formKey, encoded)
                         },
                         send = {

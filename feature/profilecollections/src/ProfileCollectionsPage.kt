@@ -1,19 +1,28 @@
 package moe.yumeyuka.yumehub.feature.profilecollections
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.yumeyucca.lucide.Lucide
+import io.github.yumeyucca.lucide.Plus
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.component.UserAvatar
+import moe.yumeyuka.yumehub.ui.component.NewRepositorySheet
 import moe.yumeyuka.yumehub.ui.component.PagingContent
-import moe.yumeyuka.yumehub.ui.component.collaborationPagingStatus
 import moe.yumeyuka.yumehub.ui.component.RepositoryLoadingCard
+import moe.yumeyuka.yumehub.ui.component.ToolbarActions
+import moe.yumeyuka.yumehub.ui.component.UserAvatar
+import moe.yumeyuka.yumehub.ui.component.collaborationPagingStatus
 import moe.yumeyuka.yumehub.ui.component.pagingItems
 import moe.yumeyuka.yumehub.ui.component.placeholders.AvatarPlaceholder
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingCard
 import moe.yumeyuka.yumehub.ui.component.placeholders.OrganizationRowPlaceholder
 import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
+import moe.yumeyuka.yumehub.ui.component.toolbarIcon
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -32,6 +41,13 @@ fun ProfileCollectionsPage(
             ProfileCollectionsRoute.Kind.Starred -> strings.Profile.Starred
             ProfileCollectionsRoute.Kind.Organizations -> strings.Profile.Organizations
         }
+    val ownRepos =
+        route.kind == ProfileCollectionsRoute.Kind.Repositories &&
+            !route.organization &&
+            route.login.equals(viewModel.account, true)
+    var creating by rememberSaveable(route) { mutableStateOf(false) }
+    if (ownRepos && creating)
+        NewRepositorySheet(route.login, { creating = false }, onOpenRepository)
     val organizations = route.kind == ProfileCollectionsRoute.Kind.Organizations
     PagingContent(
         viewModel.entries,
@@ -51,6 +67,14 @@ fun ProfileCollectionsPage(
             }
         AppPage(
             title = title,
+            actions = {
+                if (ownRepos)
+                    ToolbarActions(
+                        toolbarIcon(Lucide.Plus, strings.Repository.NewRepository) {
+                            creating = true
+                        },
+                    )
+            },
             listState = paging.listState,
             itemSpacing = 12.dp,
         ) {
@@ -99,7 +123,11 @@ fun ProfileCollectionsPage(
                     )
                 }
             }
-            collaborationPagingStatus(slots, title, emptyMessage = strings.Profile.CollectionEmpty(title))
+            collaborationPagingStatus(
+                slots,
+                title,
+                emptyMessage = strings.Profile.CollectionEmpty(title),
+            )
         }
     }
 }

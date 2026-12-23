@@ -58,6 +58,7 @@ enum class MutationKind {
     CHECK_RERUN,
     FEED_FILTERS,
     TWO_FACTOR_DECISION,
+    REPOSITORY_CREATE,
 }
 
 enum class WritePhase {

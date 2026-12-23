@@ -1,5 +1,6 @@
 package moe.yumeyuka.yumehub.ui.component
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -83,6 +85,7 @@ fun <T> LazyListScope.threadItems(
         (@Composable
         (loading: Boolean, enabled: Boolean, label: String, onClick: () -> Unit) -> Unit)? =
         null,
+    highlight: String? = null,
     content: @Composable (T, Int) -> Unit,
 ) {
     threadRows(
@@ -92,6 +95,7 @@ fun <T> LazyListScope.threadItems(
         load,
         placeholder,
         pageControl,
+        highlight?.let { "thread:$it" },
     ) { index ->
         content(state.items[index], index)
     }
@@ -104,6 +108,7 @@ fun <T, G> LazyListScope.threadGroupedItems(
     key: (G) -> String,
     load: (ThreadDirection) -> Unit,
     placeholder: @Composable () -> Unit,
+    highlight: String? = null,
     content: @Composable (G) -> Unit,
 ) {
     threadRows(
@@ -113,6 +118,7 @@ fun <T, G> LazyListScope.threadGroupedItems(
         load,
         placeholder,
         null,
+        highlight?.let { "thread-group:$it" },
     ) {
         content(groups[it])
     }
@@ -125,6 +131,7 @@ private fun LazyListScope.threadRows(
     load: (ThreadDirection) -> Unit,
     placeholder: @Composable () -> Unit,
     pageControl: (@Composable (Boolean, Boolean, String, () -> Unit) -> Unit)?,
+    highlight: String?,
     content: @Composable (Int) -> Unit,
 ) {
     fun boundary(direction: ThreadDirection) {
@@ -163,7 +170,11 @@ private fun LazyListScope.threadRows(
         threadPlaceholder(placeholder)
     }
     readingItems(count = count, key = key, contentType = { "thread-item" }) { index ->
-        Box(Modifier.padding(top = 12.dp)) { content(index) }
+        val outline =
+            if (highlight != null && key(index) == highlight)
+                Modifier.border(2.dp, GlasmioTheme.colors.accent, RoundedCornerShape(16.dp))
+            else Modifier
+        Box(Modifier.padding(top = 12.dp).then(outline)) { content(index) }
     }
     if (state.after != null) boundary(ThreadDirection.Newer)
 }

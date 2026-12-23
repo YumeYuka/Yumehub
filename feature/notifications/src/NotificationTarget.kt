@@ -2,15 +2,24 @@ package moe.yumeyuka.yumehub.feature.notifications
 
 import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
+import moe.yumeyuka.yumehub.core.model.notificationCommentAnchor
 import moe.yumeyuka.yumehub.data.api.dto.NotificationDto
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed interface NotificationTarget {
-    data class Issue(val owner: String, val repository: String, val number: Int) :
-        NotificationTarget
+    data class Issue(
+        val owner: String,
+        val repository: String,
+        val number: Int,
+        val anchor: String? = null,
+    ) : NotificationTarget
 
-    data class PullRequest(val owner: String, val repository: String, val number: Int) :
-        NotificationTarget
+    data class PullRequest(
+        val owner: String,
+        val repository: String,
+        val number: Int,
+        val anchor: String? = null,
+    ) : NotificationTarget
 
     data class Web(val url: String) : NotificationTarget
 }
@@ -49,13 +58,20 @@ internal fun NotificationDto.toTarget(): NotificationTarget? {
 
     if (subjectRepository != null && path.size == 4 && number != null) {
         val (owner, name) = subjectRepository
+        fun anchor(section: String) =
+            listOfNotNull(subject?.threadUrl, subject?.url).firstNotNullOfOrNull {
+                notificationCommentAnchor(it, owner, name, section, number)
+            }
         when {
             subject?.type == "Issue" && kind == "issues" ->
-                return NotificationTarget.Issue(owner, name, number)
+                return NotificationTarget.Issue(owner, name, number, anchor("issues"))
             subject?.type == "PullRequest" && kind in listOf("issues", "pulls", "pull") ->
-                return NotificationTarget.PullRequest(owner, name, number)
+                return NotificationTarget.PullRequest(owner, name, number, anchor("pull"))
             kind == "discussions" ->
-                return NotificationTarget.Web("${subjectRepository.webUrl}/discussions/$number")
+                return NotificationTarget.Web(
+                    "${subjectRepository.webUrl}/discussions/$number" +
+                        (anchor("discussions")?.let { "#$it" }.orEmpty()),
+                )
         }
     }
 

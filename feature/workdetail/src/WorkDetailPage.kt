@@ -1,7 +1,10 @@
 package moe.yumeyuka.yumehub.feature.workdetail
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -16,20 +20,25 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.*
 import io.github.yumeyucca.lucide.Info
 import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.Pencil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.WritePhase
+import moe.yumeyuka.yumehub.data.repository.InlineReview
 import moe.yumeyuka.yumehub.data.repository.RepositoryActivityEntry
 import moe.yumeyuka.yumehub.data.repository.ThreadWindowState
 import moe.yumeyuka.yumehub.data.repository.WorkTimelineEntry
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
+import moe.yumeyuka.yumehub.ui.component.ThreadAnchor
 import moe.yumeyuka.yumehub.ui.component.rememberLongThreadPost
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
@@ -49,6 +58,7 @@ data class WorkDetailRoute(
     val kind: CollaborationKind,
     val number: Int,
     val title: String? = null,
+    val anchor: String? = null,
 ) : AppRoute
 
 @Composable
@@ -65,6 +75,7 @@ fun WorkDetailPage(
     onOpenWork: (String, String, CollaborationKind, Int) -> Unit,
     onResolveKind: (CollaborationKind) -> Unit,
     title: String? = null,
+    anchor: String? = null,
 ) {
     val viewModel: CollaborationDetailViewModel =
         koinViewModel(
@@ -133,7 +144,34 @@ fun WorkDetailPage(
                 entry.nodeId,
             )
         }
-    val activityGroups = remember(timeline.items) { groupWorkActivities(timeline.items) }
+    val activityGroups =
+        remember(timeline.items, anchor) { groupWorkActivities(timeline.items, anchor) }
+    val match =
+        remember(activityGroups, anchor) {
+            if (anchor == null) -1
+            else activityGroups.indexOfFirst { it.first().commentAnchor() == anchor }
+        }
+    val highlighted = activityGroups.getOrNull(match)?.first()?.key
+    if (anchor != null && state.item != null) {
+        if (anchor.startsWith("discussion_r") && kind == CollaborationKind.PullRequest) {
+            anchor.removePrefix("discussion_r").toLongOrNull()?.let { id ->
+                var closed by rememberSaveable(anchor) { mutableStateOf(false) }
+                if (!closed && currentPage && entryReady)
+                    InlineReviewSheet(viewModel, id) { closed = true }
+            }
+        } else {
+            ThreadAnchor(
+                anchor,
+                listState,
+                timeline,
+                post?.loading != true,
+                activityGroups.size,
+                match,
+                highlighted?.let { "thread-group:$it" },
+                viewModel.timeline::load,
+            )
+        }
+    }
     LoadFailureToast(state.error, state.error.orEmpty())
     LoadFailureToast(timeline.error, LocalAppStrings.current.Activity.LoadFailed)
     val routeTitle =
@@ -232,6 +270,7 @@ fun WorkDetailPage(
             state,
             timeline,
             activityGroups,
+            highlighted,
             viewModel,
             post,
             onOpenFiles = onOpenFiles,
@@ -307,6 +346,8 @@ fun WorkDetailPage(
     )
     if (kind == CollaborationKind.PullRequest) {
         WorkReviewSheet(
+            owner = owner,
+            name = name,
             visible = currentPage && state.statusPanel == WorkStatusPanel.Reviews,
             state = state,
             onDismiss = { if (host.isCurrent) viewModel.showStatusPanel(null) },
@@ -351,4 +392,64 @@ fun WorkDetailPage(
         },
     )
     if (currentPage) CollaborationDeleteCommentDialog(state, viewModel)
+}
+
+@Composable
+private fun InlineReviewSheet(vm: CollaborationDetailViewModel, id: Long, close: () -> Unit) {
+    val strings = LocalAppStrings.current
+    var comment by remember { mutableStateOf<InlineReview?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(vm, id, attempt) {
+        failed = false
+        try {
+            comment = vm.inlineReview(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val title = strings.Activity.LineComment
+    AppBottomSheet(
+        title,
+        close,
+        fitContent = true,
+        topBar = {
+            GlasmioTopBar(
+                title = title,
+                actions = { GlasmioButton(onClick = close) { Text(strings.Common.Close) } },
+            )
+        },
+    ) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(16.dp)) {
+            val row = comment
+            if (row != null)
+                item {
+                    Column {
+                        Text(
+                            row.path + (row.line?.let { ":$it" }.orEmpty()),
+                            color = GlasmioTheme.colors.accent,
+                        )
+                        row.login?.let {
+                            Text(
+                                "@$it",
+                                color = GlasmioTheme.colors.content,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(row.body, color = GlasmioTheme.colors.content)
+                    }
+                }
+            else if (failed)
+                item {
+                    GlasmioListRow(
+                        title = strings.Activity.CommentNotFound,
+                        detail = strings.Common.Retry,
+                        onClick = { attempt++ },
+                    )
+                }
+            else item { Text(strings.EditorMenu.Loading, color = GlasmioTheme.colors.content) }
+        }
+    }
 }

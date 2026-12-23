@@ -248,10 +248,10 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                 )
             NotificationsTabRoute ->
                 NotificationsPage(
-                    onOpenWork = { owner, name, kind, number, onEntered ->
+                    onOpenWork = { owner, name, kind, number, anchor, onEntered ->
                         if (canNavigate())
                             navigator.push(
-                                WorkDetailRoute(owner, name, kind, number),
+                                WorkDetailRoute(owner, name, kind, number, anchor = anchor),
                                 onEntered,
                             )
                     },
@@ -440,8 +440,8 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
             is CommitDetailRoute -> CommitDetailPage(route, args.currentLogin)
             is ReleasesRoute -> ReleasesPage(route, args.currentLogin)
             is DiscussionDetailRoute ->
-                DiscussionDetailPage(route, args.currentLogin) { id ->
-                    openRoute(route.copy(parentId = id))
+                DiscussionDetailPage(route, args.currentLogin) { id, anchor ->
+                    openRoute(route.copy(parentId = id, anchor = anchor))
                 }
             is CommitHistoryRoute ->
                 CommitHistoryPage(owner = route.owner, name = route.name, ref = route.ref)
@@ -465,6 +465,7 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                     kind = route.kind,
                     number = route.number,
                     title = route.title,
+                    anchor = route.anchor,
                     login = args.currentLogin,
                     onOpenFiles = {
                         openRoute(PullRequestDiffRoute(route.owner, route.name, route.number))

@@ -51,6 +51,8 @@ import io.github.yumeyucca.lucide.PanelBottom
 import io.github.yumeyucca.lucide.Pencil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import moe.yumeyuka.yumehub.core.model.GithubLinkTarget
+import moe.yumeyuka.yumehub.core.model.parseGithubLink
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AnimatedIcon
 import moe.yumeyuka.yumehub.ui.component.EditorDock
@@ -174,7 +176,12 @@ internal fun EditorMarkdownContent(
     val dockHeight = EditorDockActionSize
     // 外层统一消费键盘和导航栏 inset；间距不随可见性切换，避免收起末段跳变。
     val dockBottomPadding = 12.dp
-    val dockClearance = dockHeight + dockBottomPadding + 16.dp
+    val repository =
+        remember(session) {
+            session.repositoryRootUrl?.let(::parseGithubLink) as? GithubLinkTarget.Repository
+        }
+    val repo = repository?.takeIf { session.filePath == null && enabled && !preview }
+    val dockClearance = dockHeight + dockBottomPadding + 16.dp + if (repo != null) 48.dp else 0.dp
     val topInsetPadding = contentInsets.calculateTopPadding()
     val sharedContentPadding =
         remember(topInsetPadding, dockClearance) {
@@ -295,6 +302,28 @@ internal fun EditorMarkdownContent(
                     title = LocalAppStrings.current.Repository.ContentEmpty,
                     modifier = Modifier.padding(top = contentInsets.calculateTopPadding()),
                 )
+            }
+        }
+        if (repo != null) {
+            val value = state.value
+            moe.yumeyuka.yumehub.ui.component.CommentAssist(
+                repo.owner,
+                repo.name,
+                value.text,
+                value.selection,
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = dockHeight + dockBottomPadding + 4.dp)
+                    .zIndex(2f),
+            ) { start, end, insert ->
+                if (state.value.text == value.text) {
+                    state.edit(
+                        androidx.compose.ui.text.input.TextFieldValue(
+                            value.text.replaceRange(start, end, insert),
+                            androidx.compose.ui.text.TextRange(start + insert.length),
+                        ),
+                    )
+                    session.changeSource(state.value.text)
+                }
             }
         }
         CompositionLocalProvider(LocalGlassBackdrop provides dockBackdrop) {

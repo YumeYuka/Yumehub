@@ -32,6 +32,9 @@ data class WorkflowJobs(
     val next: String?,
     val workflowName: String,
     val runNumber: Int,
+    val run: Long,
+    val completed: Boolean,
+    val canWrite: Boolean,
 )
 
 data class WorkflowInput(
@@ -153,10 +156,14 @@ class WorkflowRepository(
     private val paging: PagingRepository,
     client: OkHttpClient,
     private val cache: CachedDataRepository,
+    private val rest: moe.yumeyuka.yumehub.data.api.GitHubApi,
 ) {
     private fun session(account: String) = GithubGraphQlSession(api, tokens, account)
 
     private val artifactClient = client.newBuilder().followRedirects(false).build()
+
+    fun runOperations(account: String, owner: String, name: String, run: Long) =
+        WorkflowOperations(rest, artifactClient, tokens, account, owner, name, run)
 
     suspend fun artifacts(
         account: String,
@@ -326,7 +333,7 @@ class WorkflowRepository(
             """
             id status conclusion rerunnable repository { viewerPermission }
             workflowRun { url runNumber workflow { name } }
-            checkRuns(first: 30, after: ${'$'}after) { $PageInfo nodes { id name status conclusion startedAt } }
+            checkRuns(first: 30, after: ${'$'}after) { $PageInfo nodes { id name detailsUrl status conclusion startedAt } }
         """
         val byUrl = suiteId == null
         val target =
@@ -349,17 +356,24 @@ class WorkflowRepository(
             if (byUrl) data.graphObject("resource").graphObject("checkSuite")
             else data.graphObject("node")
         val jobs = suite.graphObject("checkRuns")
+        val completed = suite.graphText("status") == "COMPLETED"
+        val canWrite =
+            suite.graphObject("repository").graphText("viewerPermission") in
+                setOf("WRITE", "MAINTAIN", "ADMIN")
         val canRerun =
-            suite.graphText("status") == "COMPLETED" &&
+            completed &&
                 suite.graphText("conclusion") in
                     setOf("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED") &&
                 suite.graphText("rerunnable") == "true" &&
-                suite.graphObject("repository").graphText("viewerPermission") in
-                    setOf("WRITE", "MAINTAIN", "ADMIN")
+                canWrite
         val workflowRun = suite.graphObject("workflowRun")
+        val url = workflowRun.graphRequiredText("url")
+        val runId = run ?: url.substringAfterLast('/').toLong()
+        check(url.equals(runWebUrl(owner, name, runId).toString(), true))
+        if (suiteId != null) check(suite.graphRequiredText("id") == suiteId)
         return WorkflowJobs(
             suite.graphRequiredText("id"),
-            workflowRun.graphRequiredText("url"),
+            url,
             canRerun,
             jobs.graphNodes().map { node ->
                 RepositoryActivityEntry(
@@ -367,11 +381,15 @@ class WorkflowRepository(
                     title = node.graphRequiredText("name"),
                     state = node.graphText("conclusion") ?: node.graphText("status"),
                     timestamp = node.graphText("startedAt"),
+                    url = node.graphText("detailsUrl"),
                 )
             },
             jobs.graphCursor(after),
             workflowRun.graphObject("workflow").graphRequiredText("name"),
             workflowRun.graphRequiredText("runNumber").toInt(),
+            runId,
+            completed,
+            canWrite,
         )
     }
 

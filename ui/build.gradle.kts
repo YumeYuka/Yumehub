@@ -5,6 +5,11 @@ plugins { id("github.android.compose") }
 
 configure<com.android.build.api.dsl.LibraryExtension> {
     namespace = "moe.yumeyuka.yumehub.ui"
+    defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["appAuthRedirectScheme"] = "yumehub-ui-test"
+    }
+    sourceSets.getByName("androidTest") { kotlin.directories += "androidTest" }
     sourceSets.getByName("main") { resources.directories += "resources" }
     sourceSets.getByName("test") { kotlin.directories += "test" }
 }
@@ -60,5 +65,10 @@ dependencies {
     api(libs.androidx.navigationevent.compose)
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

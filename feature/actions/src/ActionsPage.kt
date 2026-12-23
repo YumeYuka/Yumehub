@@ -100,6 +100,8 @@ internal class ActionsDetailModel(
         load()
     }
 
+    fun operations(run: Long) = repo.runOperations(account, route.owner, route.name, run)
+
     fun retry() = load(lastAppend)
 
     fun retryArtifacts() {
@@ -245,6 +247,15 @@ fun ActionsPage(
     val detail = vm.detail
     val suite = detail?.suite ?: route.suite
     val command = vm.commands.stateFor(suite)
+    val operations = remember(vm, detail?.run) { detail?.let { vm.operations(it.run) } }
+    val canManage =
+        command?.phase != WritePhase.PENDING &&
+            command?.phase != WritePhase.UNCERTAIN &&
+            !vm.loading &&
+            vm.failure == null
+    var selectedJob by remember(vm, suite) { mutableStateOf<RepositoryActivityEntry?>(null) }
+    var deployments by remember(vm, suite) { mutableStateOf(false) }
+    var action by remember(vm, suite) { mutableStateOf<RunAction?>(null) }
     val downloads: DownloadStore = koinInject()
     val host = requireNotNull(LocalAppPageHost.current)
     var confirm by remember { mutableStateOf(false) }
@@ -254,7 +265,7 @@ fun ActionsPage(
             if (phase == WritePhase.IDLE) vm.load()
             val message =
                 when (phase) {
-                    WritePhase.IDLE -> strings.Activity.RerunSubmitted
+                    WritePhase.IDLE -> strings.Activity.ManageSubmitted
                     WritePhase.UNCERTAIN -> strings.Activity.RunUncertain
                     else -> strings.Common.MutationNotSubmitted
                 }
@@ -289,8 +300,9 @@ fun ActionsPage(
                 if (detail?.canRerunFailed == true || command?.phase == WritePhase.UNCERTAIN)
                     toolbarIcon(
                         Lucide.RotateCcw,
-                        strings.Activity.RerunFailed,
-                        enabled = command?.phase != WritePhase.PENDING,
+                        if (command?.phase == WritePhase.UNCERTAIN) strings.Common.MutationUncertain
+                        else strings.Activity.RerunFailed,
+                        enabled = canManage || command?.phase == WritePhase.UNCERTAIN,
                     ) {
                         confirm = true
                     }
@@ -340,6 +352,27 @@ fun ActionsPage(
             }
             return@AppPage
         }
+        if (detail != null && (detail.canWrite || !detail.completed))
+            item(key = "run-actions") {
+                GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
+                    if (detail.canWrite)
+                        GlasmioListRow(
+                            title =
+                                if (detail.completed) strings.Activity.RerunAll
+                                else strings.Activity.CancelRun,
+                            enabled = host.navigationEnabled && canManage,
+                            onClick = {
+                                action = if (detail.completed) RunAction.Rerun else RunAction.Cancel
+                            },
+                        )
+                    if (!detail.completed)
+                        GlasmioListRow(
+                            title = strings.Activity.ReviewDeployments,
+                            enabled = host.navigationEnabled && canManage,
+                            onClick = { deployments = true },
+                        )
+                }
+            }
         val artifactStatus =
             vm.waitingForArtifacts ||
                 vm.artifactPageLoading != null ||
@@ -419,7 +452,11 @@ fun ActionsPage(
                 jobCount,
                 if (index == 0) Modifier.padding(top = 12.dp) else Modifier,
             ) {
-                WorkflowRow(job, onClick = null, separator = index > 0)
+                WorkflowRow(
+                    job,
+                    onClick = { if (host.navigationEnabled) selectedJob = job },
+                    separator = index > 0,
+                )
             }
         }
         if (detail != null && jobs.isEmpty() && !jobStatus)
@@ -467,6 +504,43 @@ fun ActionsPage(
                 }
             }
     }
+    if (detail != null && operations != null && host.isCurrent) {
+        val enabled = canManage && host.navigationEnabled
+        selectedJob?.let { job ->
+            WorkflowLogSheet(
+                operations,
+                job,
+                enabled && detail.canWrite && detail.completed,
+                { selectedJob = null },
+            ) {
+                action = RunAction.Job(it)
+            }
+        }
+        if (deployments && !detail.completed)
+            DeploymentSheet(operations, enabled, { deployments = false }) { action = it }
+        action?.let { pending ->
+            val valid =
+                when (pending) {
+                    is RunAction.Review -> !detail.completed && deployments
+                    is RunAction.Job -> detail.canWrite && detail.completed && selectedJob != null
+                    RunAction.Cancel -> detail.canWrite && !detail.completed
+                    RunAction.Rerun -> detail.canWrite && detail.completed
+                }
+            if (enabled && valid)
+                RunConfirmation(
+                    pending,
+                    "${route.owner}/${route.name} · ${detail.workflowName} #${detail.runNumber}",
+                    { action = null },
+                ) {
+                    action = null
+                    if (vm.commands.submit(detail.suite) { pending.send(operations) }) {
+                        selectedJob = null
+                        deployments = false
+                    }
+                }
+            else LaunchedEffect(pending) { action = null }
+        }
+    }
     if (
         confirm &&
             suite != null &&
@@ -480,7 +554,11 @@ fun ActionsPage(
                 if (detail?.canRerunFailed == true && vm.rerunFailed(suite, debug)) confirm = false
             },
             onAcknowledgeUncertain = {
-                command?.submissionId?.let { vm.commands.acknowledge(suite, it) }
+                command?.submissionId?.let {
+                    vm.commands.acknowledge(suite, it)
+                    confirm = false
+                    vm.load()
+                }
             },
         )
     }

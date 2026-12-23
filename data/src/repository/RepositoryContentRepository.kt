@@ -24,6 +24,7 @@ import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
+import moe.yumeyuka.yumehub.data.network.useStreamingBody
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.HttpUrl
 
@@ -34,6 +35,35 @@ class RepositoryContentRepository(
     private val graphQlApi: GitHubGraphQlApi,
     private val tokens: TokenStore,
 ) {
+    suspend fun binaryPreview(
+        account: String,
+        owner: String,
+        name: String,
+        ref: String,
+        path: String,
+    ): ByteArray {
+        require(isRepositoryContentPath(path) && ref.isNotBlank())
+        val generation = tokens.sessionGeneration.value
+        val encoded =
+            HttpUrl.Builder()
+                .scheme("https")
+                .host(GithubWebHost)
+                .apply { path.split('/').forEach { addPathSegment(it) } }
+                .build()
+                .encodedPath
+                .removePrefix("/")
+        val auth = tokens.authorization(account, generation).getValue("Authorization")
+        val bytes =
+            api.rawFile(owner, name, encoded, ref, auth).useStreamingBody { body ->
+                val limit = 16L * 1024 * 1024
+                if (body.contentLength() > limit || body.source().request(limit + 1))
+                    throw PreviewTooLarge()
+                body.source().readByteArray()
+            }
+        tokens.requireSession(account, generation)
+        return bytes
+    }
+
     fun details(account: String, owner: String, name: String): CachedResource<RepositoryDto> =
         resource(account, owner, name, "details-graphql", null, "", RepositoryDto.serializer())
 
@@ -227,6 +257,27 @@ data class RepositoryTextContent(
 )
 
 class RepositoryContentTimeoutException : IOException("Repository content request timed out")
+
+class PreviewTooLarge : java.io.IOException()
+
+private val binaryPreviewExtensions =
+    setOf("pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif")
+
+fun hasBinaryPreview(name: String) =
+    name.substringAfterLast('.', "").lowercase() in binaryPreviewExtensions
+
+fun newWorkspacePath(directory: String, name: String): String? {
+    if (hasBinaryPreview(name) || directory.split('/').any { it.equals(".git", true) }) return null
+    if (
+        name.isBlank() ||
+            name.trim() != name ||
+            name.encodeToByteArray().size > 255 ||
+            name.equals(".git", true) ||
+            name.any { it == '/' || it == '\\' || it.isISOControl() }
+    )
+        return null
+    return (if (directory.isEmpty()) name else "$directory/$name").takeIf(::isRepositoryContentPath)
+}
 
 fun isRepositoryContentPath(path: String): Boolean =
     path.split('/').none { it.isEmpty() || it == "." || it == ".." }

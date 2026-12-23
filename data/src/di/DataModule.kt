@@ -10,6 +10,7 @@ import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.download.DownloadStore
 import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRepository
 import moe.yumeyuka.yumehub.data.network.NetworkModule
+import moe.yumeyuka.yumehub.data.repository.CommentSuggestions
 import moe.yumeyuka.yumehub.data.repository.CommitRepository
 import moe.yumeyuka.yumehub.data.repository.DashboardFeedRepository
 import moe.yumeyuka.yumehub.data.repository.DiscoveryRepository
@@ -26,6 +27,7 @@ import moe.yumeyuka.yumehub.data.repository.ReleasePreviewImages
 import moe.yumeyuka.yumehub.data.repository.ReleaseRepository
 import moe.yumeyuka.yumehub.data.repository.RepositoryActivityRepository
 import moe.yumeyuka.yumehub.data.repository.RepositoryContentRepository
+import moe.yumeyuka.yumehub.data.repository.RepositoryCreator
 import moe.yumeyuka.yumehub.data.repository.RepositoryForkRepository
 import moe.yumeyuka.yumehub.data.repository.RepositoryOverviewRepository
 import moe.yumeyuka.yumehub.data.repository.WorkDetailRepository
@@ -89,7 +91,7 @@ val dataModule = module {
     single { DiscussionRepository(get(), get(), get()) }
     single { ReleaseRepository(get(), get(), get(), get()) }
     single { RepositoryActivityRepository(get(), get(), get(), get()) }
-    single { WorkflowRepository(get(), get(), get(), get(), get()) }
+    single { WorkflowRepository(get(), get(), get(), get(), get(), get()) }
     single { NetworkModule.provideRetrofit(get(), get(), get()) }
     single { NetworkModule.provideGitHubApi(get()) }
     single { NetworkModule.provideGitHubGraphQlApi(get()) }
@@ -97,9 +99,11 @@ val dataModule = module {
     single { RepositoryContentRepository(get(), get(), get(), get()) }
     single { WorkspacesRepository(get(), get(), get()) }
     single { RepositoryOverviewRepository(get(), get(), get(), get(), get(), get()) }
+    single { RepositoryCreator(get(), get(), get()) }
+    single { CommentSuggestions(get(), get()) }
     single { RepositoryForkRepository(get(), get(), get(), get(), get()) }
     single { GithubDiffRepository(get(), get()) }
-    single { WorkDetailRepository(get(), get(), get(), get(), get()) }
+    single { WorkDetailRepository(get(), get(), get(), get(), get(), get()) }
     single { WorkItemSubscriptionRepository(get(), get(), get()) }
     single { ProfileRepository(get(), get(), get(), get(), get()) }
     single { ProfileCollectionsRepository(get(), get(), get(), get()) }

@@ -825,9 +825,9 @@ private fun JsonObject.timelineEventSubject(kind: WorkTimelineEventKind): String
     }
 
 private const val CommentFields =
-    "id databaseId body bodyHTML(unfurlReferences: true) createdAt updatedAt url isMinimized minimizedReason viewerCanMinimize viewerCanReact $ReactionFragment author { login avatarUrl __typename }"
+    "id databaseId:fullDatabaseId body bodyHTML(unfurlReferences: true) createdAt updatedAt url isMinimized minimizedReason viewerCanMinimize viewerCanReact $ReactionFragment author { login avatarUrl __typename }"
 private const val ReviewFields =
-    "id databaseId state body bodyHTML(unfurlReferences: true) " +
+    "id databaseId:fullDatabaseId state body bodyHTML(unfurlReferences: true) " +
         "submittedAt commit { url } author { login avatarUrl __typename }"
 private val WorkDetailWritePermissions = setOf("WRITE", "MAINTAIN", "ADMIN")
 private val WorkCommentClassifiers =

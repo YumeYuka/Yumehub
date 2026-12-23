@@ -75,6 +75,15 @@ private fun notification(node: JsonObject): NotificationDto {
         subject =
             NotificationSubjectDto(
                 title = node.graphText("title") ?: throw GithubPageException(),
+                threadUrl =
+                    node
+                        .graphText("url")
+                        ?.takeIf { '#' in it }
+                        ?.let {
+                            it.substringBefore('#').substringBefore('?') +
+                                "#" +
+                                it.substringAfter('#')
+                        },
                 type = subject?.graphText("__typename") ?: node.graphText("threadType"),
                 url =
                     (subject?.get("workflowRun") as? JsonObject)?.graphText("url")

@@ -39,6 +39,7 @@ import io.github.yumeyucca.lucide.Folder
 import io.github.yumeyucca.lucide.FolderGit
 import io.github.yumeyucca.lucide.FolderGit2
 import io.github.yumeyucca.lucide.Lucide
+import io.github.yumeyucca.lucide.Plus
 import java.time.Duration
 import java.time.Instant
 import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
@@ -49,8 +50,6 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.WorkspacesStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.CommitSummary
-import moe.yumeyuka.yumehub.ui.component.EmptyScene
-import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.ReadFailureState
 import moe.yumeyuka.yumehub.ui.component.ToolbarActions
 import moe.yumeyuka.yumehub.ui.component.placeholders.CardSizeSpec
@@ -96,6 +95,23 @@ fun WorkspacesPage(
     val latestContext by rememberUpdatedState(context)
     var branchPickerVisible by rememberSaveable { mutableStateOf(false) }
     val currentRef = state.ref
+    var creating by rememberSaveable(currentRef, state.path) { mutableStateOf(false) }
+    val entries = state.entries as? WorkspacesLoad.Ready
+    if (creating && entries != null && currentRef != null)
+        NewFileSheet(state.path, currentRef, entries.value, { creating = false }) { name ->
+            if (host.navigationEnabled) {
+                creating = false
+                viewModel.createFile(name)
+            }
+        }
+    state.previewPath?.let { path ->
+        if (currentRef != null)
+            key(path, currentRef) {
+                WorkspacePreview(path, viewModel::closePreview) {
+                    viewModel.loadPreview(path, currentRef)
+                }
+            }
+    }
     val refTracker = remember { RefEpochTracker(currentRef) }
     val branchEpoch = refTracker.epochFor(currentRef)
 
@@ -140,6 +156,9 @@ fun WorkspacesPage(
                         state.entries is WorkspacesLoad.Error)
             val canBrowse = host.navigationEnabled && state.ref != null
             ToolbarActions(
+                if (!failed && entries != null && currentRef?.startsWith("refs/heads/") == true)
+                    toolbarIcon(Lucide.Plus, strings.NewFile, canBrowse) { creating = true }
+                else null,
                 if (failed) null
                 else
                     toolbarIcon(Lucide.FolderGit, strings.CommitHistory, canBrowse) {

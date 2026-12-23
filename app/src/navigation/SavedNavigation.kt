@@ -81,11 +81,26 @@ private fun AppRoute.arguments(): Bundle? {
             )
         is WorkListRoute -> repo("work-list", owner, name, "kind" to kind.name)
         is WorkDetailRoute ->
-            repo("work", owner, name, "kind" to kind.name, "number" to number, "title" to title)
+            repo(
+                "work",
+                owner,
+                name,
+                "kind" to kind.name,
+                "number" to number,
+                "title" to title,
+                "anchor" to anchor,
+            )
         is CommitDetailRoute -> repo("commit", owner, name, "oid" to oid)
         is CommitHistoryRoute -> repo("history", owner, name, "ref" to ref)
         is DiscussionDetailRoute ->
-            repo("discussion", owner, name, "number" to number, "parent" to parentId)
+            repo(
+                "discussion",
+                owner,
+                name,
+                "number" to number,
+                "parent" to parentId,
+                "anchor" to anchor,
+            )
         is PullRequestDiffRoute -> repo("diff", owner, name, "number" to number)
         is PullRequestCommitsRoute ->
             if (activityCommits == null) repo("commits", owner, name, "number" to number) else null
@@ -169,10 +184,25 @@ private fun Bundle.route(): AppRoute? {
                 else null,
             )
         "work-list" -> WorkListRoute(owner(), name(), kind())
-        "work" -> WorkDetailRoute(owner(), name(), kind(), number(), getString("title"))
+        "work" ->
+            WorkDetailRoute(
+                owner(),
+                name(),
+                kind(),
+                number(),
+                getString("title"),
+                getString("anchor"),
+            )
         "commit" -> CommitDetailRoute(owner(), name(), text("oid"))
         "history" -> CommitHistoryRoute(owner(), name(), text("ref"))
-        "discussion" -> DiscussionDetailRoute(owner(), name(), number(), getString("parent"))
+        "discussion" ->
+            DiscussionDetailRoute(
+                owner(),
+                name(),
+                number(),
+                getString("parent"),
+                getString("anchor"),
+            )
         "diff" -> PullRequestDiffRoute(owner(), name(), number())
         "commits" -> PullRequestCommitsRoute(owner(), name(), number())
         "release" -> ReleasesRoute(owner(), name(), getString("tag"))

@@ -32,11 +32,8 @@ import moe.yumeyuka.yumehub.locale.AppStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.component.EmptyScene
-import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.ListSection
 import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
-import moe.yumeyuka.yumehub.ui.component.OfflineEmptyState
 import moe.yumeyuka.yumehub.ui.component.RepositoryRow
 import moe.yumeyuka.yumehub.ui.component.isEmptyStateNetworkFailure
 import moe.yumeyuka.yumehub.ui.component.placeholders.ListRowPlaceholder
@@ -67,6 +64,13 @@ fun HomePage(
         )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingMutations by viewModel.pendingMutations.collectAsStateWithLifecycle()
+    var creating by rememberSaveable(login) { mutableStateOf(false) }
+    if (creating)
+        moe.yumeyuka.yumehub.ui.component.NewRepositorySheet(
+            login,
+            { creating = false },
+            onOpenRepository,
+        )
     var pendingSheetVisible by remember { mutableStateOf(false) }
     var acknowledgeCandidate by remember { mutableStateOf<PendingMutationSummary?>(null) }
     PageRefreshEffect(viewModel, DataDomain.Repositories, onRefresh = viewModel::refresh)
@@ -89,6 +93,12 @@ fun HomePage(
         actions = {
             val searchLabel = LocalAppStrings.current.Common.Search
             moe.yumeyuka.yumehub.ui.component.ToolbarActions(
+                moe.yumeyuka.yumehub.ui.component.toolbarIcon(
+                    Lucide.Plus,
+                    LocalAppStrings.current.Repository.NewRepository,
+                ) {
+                    creating = true
+                },
                 moe.yumeyuka.yumehub.ui.component.toolbarIcon(
                     Lucide.Search,
                     searchLabel,
@@ -285,9 +295,10 @@ private fun mutationKindLabel(kind: MutationKind, strings: AppStrings): String =
         MutationKind.WORK_CREATE -> strings.Repository.NewIssue
         MutationKind.LIST_CREATE -> strings.Profile.NewList
         MutationKind.FILE_COMMIT -> strings.Workspaces.CommitChanges
+        MutationKind.REPOSITORY_CREATE -> strings.Repository.NewRepository
         MutationKind.FORK -> strings.Repository.ForkRepository
         MutationKind.WORKFLOW_DISPATCH -> strings.Activity.RunWorkflow
-        MutationKind.CHECK_RERUN -> strings.Activity.RerunFailed
+        MutationKind.CHECK_RERUN -> strings.Repository.ActionsTitle
         MutationKind.FEED_FILTERS -> strings.Common.MutationUncertain
         MutationKind.TWO_FACTOR_DECISION -> strings.TwoFactor.NotificationTitle
     }

@@ -24,7 +24,7 @@ data class WorkflowArtifact(
 @Serializable
 data class WorkflowArtifacts(val files: List<WorkflowArtifact>, val total: Int, val next: Int?)
 
-private fun artifactApi(owner: String, name: String) =
+internal fun workflowApi(owner: String, name: String) =
     NetworkModule.apiBaseUrl
         .newBuilder()
         .addPathSegment("repos")
@@ -32,7 +32,7 @@ private fun artifactApi(owner: String, name: String) =
         .addPathSegment(name)
         .addPathSegment("actions")
 
-private suspend fun <T> OkHttpClient.artifactRequest(
+internal suspend fun <T> OkHttpClient.workflowRequest(
     tokens: TokenStore,
     account: String,
     url: HttpUrl,
@@ -67,13 +67,13 @@ internal suspend fun listWorkflowArtifacts(
 ): RemoteFetch<WorkflowArtifacts> {
     require(run > 0 && page > 0)
     val url =
-        artifactApi(owner, name)
+        workflowApi(owner, name)
             .addPathSegments("runs/$run/artifacts")
             .addQueryParameter("page", page.toString())
             .addQueryParameter("per_page", "100")
             .build()
-    return client.artifactRequest(tokens, account, url, validator) { response ->
-        if (response.code == 304) return@artifactRequest RemoteFetch.NotModified
+    return client.workflowRequest(tokens, account, url, validator) { response ->
+        if (response.code == 304) return@workflowRequest RemoteFetch.NotModified
         if (!response.isSuccessful) throw GithubPageException()
         val data = Json.parseToJsonElement(response.body.string()).jsonObject
         val files =
@@ -107,10 +107,10 @@ internal suspend fun workflowArtifactDownload(
     id: Long,
 ): String {
     require(id > 0)
-    return client.artifactRequest(
+    return client.workflowRequest(
         tokens,
         account,
-        artifactApi(owner, name).addPathSegments("artifacts/$id/zip").build(),
+        workflowApi(owner, name).addPathSegments("artifacts/$id/zip").build(),
     ) {
         if (it.code == 410) throw WorkflowArtifactExpired()
         if (it.code != 302) throw GithubPageException()

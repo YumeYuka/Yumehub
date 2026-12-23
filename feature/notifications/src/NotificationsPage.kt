@@ -47,6 +47,7 @@ fun NotificationsPage(
             name: String,
             kind: CollaborationKind,
             number: Int,
+            anchor: String?,
             onEntered: () -> Unit,
         ) -> Unit,
     onOpenWeb: (String) -> Boolean,
@@ -170,6 +171,7 @@ fun NotificationsPage(
                             target.repository,
                             CollaborationKind.Issue,
                             target.number,
+                            target.anchor,
                         ) {
                             viewModel.markOpened(notification)
                         }
@@ -179,6 +181,7 @@ fun NotificationsPage(
                             target.repository,
                             CollaborationKind.PullRequest,
                             target.number,
+                            target.anchor,
                         ) {
                             viewModel.markOpened(notification)
                         }

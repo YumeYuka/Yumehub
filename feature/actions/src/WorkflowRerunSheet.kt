@@ -8,11 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.ui.*
-import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.RotateCcw
 import io.github.yumeyucca.lucide.X
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.AppBottomSheet
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.MutationAcknowledgementDialog
 
@@ -26,6 +26,7 @@ internal fun WorkflowRerunSheet(
 ) {
     val strings = LocalAppStrings.current
     val activity = strings.Activity
+    val title = if (uncertain) strings.Common.MutationUncertain else activity.RerunFailed
     var debug by remember { mutableStateOf(false) }
     var acknowledgeVisible by remember { mutableStateOf(false) }
     val sheet = rememberGlasmioSheetState(skipPartiallyExpanded = true)
@@ -35,44 +36,44 @@ internal fun WorkflowRerunSheet(
         fitContent = true,
         dismissOnBackPress = true,
         dismissOnClickOutside = true,
-        title = activity.RerunFailed,
+        title = title,
         topBar = {
             GlasmioTopBar(
-                title = activity.RerunFailed,
+                title = title,
                 navigation = {
                     GlasmioIconButton(onClick = onClose) {
                         AppIcon(Lucide.X, contentDescription = strings.Common.Close)
                     }
                 },
                 actions = {
-                    GlasmioIconButton(
-                        enabled = !busy && !uncertain,
-                        onClick = { onRerun(debug) },
-                    ) {
-                        AppIcon(Lucide.RotateCcw, contentDescription = activity.Rerun)
-                    }
+                    if (!uncertain)
+                        GlasmioIconButton(
+                            enabled = !busy,
+                            onClick = { onRerun(debug) },
+                        ) {
+                            AppIcon(Lucide.RotateCcw, contentDescription = activity.Rerun)
+                        }
                 },
             )
         },
     ) {
         Column(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GlasmioGroupedList {
-                GlasmioListRow(
-                    title = activity.DebugLogging,
-                    trailing = {
-                        GlasmioSwitch(
-                            checked = debug,
-                            enabled = !busy && !uncertain,
-                            onCheckedChange = { debug = it },
-                        )
-                    },
-                )
-            }
+            if (!uncertain)
+                GlasmioGroupedList {
+                    GlasmioListRow(
+                        title = activity.DebugLogging,
+                        trailing = {
+                            GlasmioSwitch(
+                                checked = debug,
+                                enabled = !busy,
+                                onCheckedChange = { debug = it },
+                            )
+                        },
+                    )
+                }
             if (busy) {
                 GlasmioGroupedList { GlasmioListRow(title = strings.Common.MutationPending) }
             } else if (uncertain) {

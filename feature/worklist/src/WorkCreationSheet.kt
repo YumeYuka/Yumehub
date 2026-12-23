@@ -58,6 +58,8 @@ import moe.yumeyuka.yumehub.ui.component.replaceFormText
 
 @Composable
 internal fun WorkCreationSheet(
+    owner: String,
+    name: String,
     kind: CollaborationKind,
     visible: Boolean,
     creationState: WorkCreationState,
@@ -341,6 +343,8 @@ internal fun WorkCreationSheet(
                 }
             }
             WorkCreationField(work.CreationBody, body, submitting || uncertain)
+            if (visible && !submitting && !uncertain)
+                moe.yumeyuka.yumehub.ui.component.CommentAssist(owner, name, body)
             if (submitting) {
                 GlasmioGroupedList {
                     GlasmioListRow(title = strings.Common.MutationPending, systemName = null)

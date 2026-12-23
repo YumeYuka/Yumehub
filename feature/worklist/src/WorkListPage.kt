@@ -115,6 +115,8 @@ fun WorkListPage(
             }
             androidx.compose.runtime.key(creationState.formRevision) {
                 WorkCreationSheet(
+                    owner = owner,
+                    name = name,
                     kind = kind,
                     visible = creationState.visible,
                     creationState = creationState,

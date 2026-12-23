@@ -493,6 +493,8 @@ internal class CollaborationDetailViewModel(
         }
     }
 
+    suspend fun inlineReview(id: Long) = detail.inlineReview(id)
+
     val timeline by lazy { detail.timeline(viewModelScope) }
 
     fun checks(head: String): Flow<PagingData<PullRequestCheckRunDto>> = detail.checks(head)

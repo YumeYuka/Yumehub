@@ -1,6 +1,10 @@
 package moe.yumeyuka.yumehub.locale
 
 public data class EditorMenuStrings(
+    val SavedReplies: String,
+    val EmptyReplies: String,
+    val AssistError: String,
+    val Loading: String,
     val More: String,
     val Expanded: String,
     val Collapsed: String,
@@ -45,6 +49,10 @@ public data class EditorMenuStrings(
 
 internal val ZhHansEditorMenuStrings: EditorMenuStrings =
     EditorMenuStrings(
+        SavedReplies = "常用回复",
+        EmptyReplies = "还没有保存常用回复",
+        AssistError = "加载失败，点此重试",
+        Loading = "正在加载…",
         More = "更多",
         Expanded = "已展开",
         Collapsed = "已折叠",
@@ -89,6 +97,10 @@ internal val ZhHansEditorMenuStrings: EditorMenuStrings =
 
 internal val EnEditorMenuStrings: EditorMenuStrings =
     EditorMenuStrings(
+        SavedReplies = "Saved replies",
+        EmptyReplies = "No saved replies yet",
+        AssistError = "Failed to load. Tap to retry",
+        Loading = "Loading…",
         More = "More",
         Expanded = "Expanded",
         Collapsed = "Collapsed",

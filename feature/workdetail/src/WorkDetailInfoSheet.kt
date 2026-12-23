@@ -96,6 +96,8 @@ internal fun WorkChecksSheet(
 
 @Composable
 internal fun WorkReviewSheet(
+    owner: String,
+    name: String,
     visible: Boolean,
     state: CollaborationDetailUiState,
     onDismiss: () -> Unit,
@@ -174,6 +176,7 @@ internal fun WorkReviewSheet(
                     onBodyChange,
                     review.WriteComment,
                     editable,
+                    repository = if (visible) owner to name else null,
                 )
             } else if (result == null && !state.loading) {
                 GlasmioGroupedList {

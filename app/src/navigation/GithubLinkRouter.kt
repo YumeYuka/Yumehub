@@ -86,7 +86,14 @@ internal fun AppNavigationComponent.openLink(url: String): Boolean {
         is GithubLinkTarget.Commit ->
             navigator.push(CommitDetailRoute(target.owner, target.name, target.oid))
         is GithubLinkTarget.Discussion ->
-            navigator.push(DiscussionDetailRoute(target.owner, target.name, target.number))
+            navigator.push(
+                DiscussionDetailRoute(
+                    target.owner,
+                    target.name,
+                    target.number,
+                    anchor = target.anchor,
+                ),
+            )
         is GithubLinkTarget.Releases ->
             navigator.push(ReleasesRoute(target.owner, target.name, target.tag))
         is GithubLinkTarget.Activity ->
@@ -104,7 +111,15 @@ internal fun AppNavigationComponent.openLink(url: String): Boolean {
         is GithubLinkTarget.WorkList ->
             navigator.push(WorkListRoute(target.owner, target.name, target.kind))
         is GithubLinkTarget.Work ->
-            navigator.push(WorkDetailRoute(target.owner, target.name, target.kind, target.number))
+            navigator.push(
+                WorkDetailRoute(
+                    target.owner,
+                    target.name,
+                    target.kind,
+                    target.number,
+                    anchor = target.anchor,
+                ),
+            )
     }
     return true
 }

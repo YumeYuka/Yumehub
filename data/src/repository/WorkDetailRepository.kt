@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.core.model.WorkTarget
+import moe.yumeyuka.yumehub.data.api.GitHubApi
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationCommentDto
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationItemDto
@@ -40,6 +41,8 @@ import moe.yumeyuka.yumehub.data.cache.workCacheTag
 import moe.yumeyuka.yumehub.data.cache.workListCacheTag
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
+data class InlineReview(val login: String?, val path: String, val line: Int?, val body: String)
+
 data class WorkMergeMessage(val headline: String, val body: String)
 
 /** 只缓存服务端 DTO；草稿、选区、分节及提交状态仍由页面持有。 */
@@ -49,6 +52,7 @@ class WorkDetailRepository(
     private val paging: PagingRepository,
     private val diffs: GithubDiffRepository,
     private val tokens: TokenStore,
+    private val rest: GitHubApi,
 ) {
     fun resource(
         account: String,
@@ -97,6 +101,34 @@ class WorkDetailRepository(
         private val kind: CollaborationKind,
         private val number: Int,
     ) {
+        suspend fun inlineReview(id: Long): InlineReview {
+            require(kind == CollaborationKind.PullRequest && id > 0)
+            val generation = tokens.sessionGeneration.value
+            val comment =
+                rest.inlineReview(
+                    owner,
+                    repository,
+                    id,
+                    tokens.authorization(account, generation).getValue("Authorization"),
+                )
+            tokens.requireSession(account, generation)
+            check(
+                comment.graphRequiredText("id").toLong() == id &&
+                    comment
+                        .graphRequiredText("pull_request_url")
+                        .equals(
+                            "https://api.github.com/repos/$owner/$repository/pulls/$number",
+                            true,
+                        ),
+            )
+            return InlineReview(
+                (comment["user"] as? kotlinx.serialization.json.JsonObject)?.graphText("login"),
+                comment.graphRequiredText("path"),
+                (comment.graphText("line") ?: comment.graphText("original_line"))?.toIntOrNull(),
+                comment.graphText("body").orEmpty(),
+            )
+        }
+
         private val graph by lazy {
             WorkDetailGraphQl(
                 GithubGraphQlSession(api, tokens, account),

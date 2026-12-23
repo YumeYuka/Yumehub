@@ -1,6 +1,14 @@
 package moe.yumeyuka.yumehub.locale
 
 public data class WorkspacesStrings(
+    val NewFile: String,
+    val FileName: String,
+    val InvalidName: String,
+    val TooLarge: String,
+    val PreviewError: String,
+    val PreviousPage: String,
+    val NextPage: String,
+    val Loading: String,
     val Title: String,
     val CommitHistory: String,
     val SwitchBranch: String,
@@ -36,6 +44,14 @@ public data class WorkspacesStrings(
 
 internal val ZhHansWorkspacesStrings: WorkspacesStrings =
     WorkspacesStrings(
+        NewFile = "新建文件",
+        FileName = "文件名",
+        InvalidName = "请输入未被占用的文本文件名，不含路径，图片和 PDF 仅支持预览",
+        TooLarge = "文件超过预览限制（16 MiB）",
+        PreviewError = "无法预览此文件，请检查格式或访问权限",
+        PreviousPage = "上一页",
+        NextPage = "下一页",
+        Loading = "正在加载…",
         Title = "Workspaces",
         CommitHistory = "提交历史",
         SwitchBranch = "切换分支",
@@ -71,6 +87,15 @@ internal val ZhHansWorkspacesStrings: WorkspacesStrings =
 
 internal val EnWorkspacesStrings: WorkspacesStrings =
     WorkspacesStrings(
+        NewFile = "Create file",
+        FileName = "File name",
+        InvalidName =
+            "Enter an unused text file name without a path. Images and PDFs are preview-only.",
+        TooLarge = "File exceeds the 16 MiB preview limit",
+        PreviewError = "Cannot preview file. Check format or permissions.",
+        PreviousPage = "Previous page",
+        NextPage = "Next page",
+        Loading = "Loading…",
         Title = "Workspaces",
         CommitHistory = "Commit history",
         SwitchBranch = "Switch branch",
