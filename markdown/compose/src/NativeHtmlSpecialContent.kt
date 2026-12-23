@@ -30,6 +30,7 @@ internal fun NativeHtmlSvg(
     modifier: Modifier = Modifier,
     inline: Boolean = true,
     onIntrinsicSize: ((width: Int, height: Int) -> Unit)? = null,
+    onOpenLink: (() -> Unit)? = null,
 ) {
     val slot = context.slots.image
     val markup = remember(element) { element.svgMarkup() }
@@ -53,6 +54,7 @@ internal fun NativeHtmlSvg(
             height = intrinsic?.second,
             inline = inline,
             svg = markup,
+            onOpenLink = onOpenLink,
             onIntrinsicSize = onIntrinsicSize,
             onError = { message ->
                 context.actions.onError?.invoke(

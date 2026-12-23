@@ -38,6 +38,21 @@ class WorkspacePreviewTest {
     }
 
     @Test
+    fun directoryBackStopsAtRestoredEntryButNormalBrowsingReachesRoot() {
+        val route = WorkspacesRoute("owner", "repo", path = "docs/images")
+        route.rememberDirectory("main", "docs/images")
+        route.rememberDirectory("main", "docs/images/demo")
+        val restored = route.routeForRestoration()
+        val state =
+            WorkspacesUiState(path = restored.path, entryPath = requireNotNull(restored.entryPath))
+        assertEquals(true, state.canNavigateUp)
+        assertEquals(false, state.copy(path = "docs/images").canNavigateUp)
+        assertEquals(false, state.copy(path = "docs/images2").canNavigateUp)
+        assertEquals(true, WorkspacesUiState(path = "docs").canNavigateUp)
+        assertEquals(false, WorkspacesUiState().canNavigateUp)
+    }
+
+    @Test
     fun newFileRejectsDuplicateAndReturnsNameOnly() {
         var created: String? = null
         val strings = CurrentAppStrings.current

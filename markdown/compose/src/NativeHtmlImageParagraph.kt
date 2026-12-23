@@ -1,6 +1,5 @@
 package moe.yumeyuka.markdown.compose
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -229,7 +228,6 @@ internal fun NativeHtmlImageParagraph(
                                     intrinsic = intrinsic,
                                     availableWidth = availableWidth,
                                 )
-                            val link = image.link
                             val imageModifier =
                                 Modifier.width(box.width)
                                     .then(
@@ -248,18 +246,11 @@ internal fun NativeHtmlImageParagraph(
                                             else -> Alignment.Bottom
                                         },
                                     )
-                                    .then(
-                                        if (link == null) Modifier
-                                        else
-                                            Modifier.clickable {
-                                                if (link.startsWith('#')) context.onOpenAnchor(link)
-                                                else context.actions.onOpenLink(link)
-                                            },
-                                    )
                             NativeHtmlImage(
                                 element,
                                 context,
                                 nativeHtmlNodeModifier(element, context, imageModifier),
+                                link = image.link,
                                 picture = image.picture,
                                 onIntrinsicSize = { w, h ->
                                     if (w > 0 && h > 0) intrinsicState.value = IntSize(w, h)

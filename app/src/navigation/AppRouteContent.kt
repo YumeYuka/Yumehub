@@ -72,6 +72,7 @@ import moe.yumeyuka.yumehub.feature.workspaces.WorkspacesRoute
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.navigation.AppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
+import moe.yumeyuka.yumehub.ui.navigation.EditorSession
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.floatingBottomInset
 import moe.yumeyuka.yumehub.ui.platform.LocalPageLinkHandler
@@ -216,6 +217,17 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
         LocalAppPageHost provides host,
         LocalPageLinkHandler provides openLink,
     ) {
+        val renderEditor: @Composable (EditorSession) -> Unit = { session ->
+            EditorPage(
+                session,
+                onCommit = { file, oid ->
+                    openRoute(CommitDetailRoute(file.owner, file.name, oid))
+                },
+                onPrevious = { file, oid ->
+                    openRoute(WorkspacesRoute(file.owner, file.name, oid, file.path, file = true))
+                },
+            )
+        }
         when (route) {
             HomeTabRoute ->
                 HomePage(
@@ -327,18 +339,7 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                         )
                     },
                 )
-            is EditorRoute ->
-                EditorPage(
-                    route.session,
-                    onCommit = { file, oid ->
-                        openRoute(CommitDetailRoute(file.owner, file.name, oid))
-                    },
-                    onPrevious = { file, oid ->
-                        openRoute(
-                            WorkspacesRoute(file.owner, file.name, oid, file.path, file = true),
-                        )
-                    },
-                )
+            is EditorRoute -> renderEditor(route.session)
             is FollowingRoute ->
                 FollowingPage(
                     route.login,
@@ -414,6 +415,7 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
             is WorkspacesRoute ->
                 WorkspacesPage(
                     route = route,
+                    renderEditor = renderEditor,
                     onOpenCommitHistory = { ref ->
                         openRoute(CommitHistoryRoute(route.owner, route.name, ref))
                     },
@@ -438,7 +440,13 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                     openRoute(CommitDetailRoute(route.owner, route.name, oid))
                 }
             is CommitDetailRoute -> CommitDetailPage(route, args.currentLogin)
-            is ReleasesRoute -> ReleasesPage(route, args.currentLogin)
+            is ReleasesRoute ->
+                ReleasesPage(
+                    route,
+                    args.currentLogin,
+                    onOpenRepository = { openRoute(RepositoryRoute(route.owner, route.name)) },
+                    onOpenUser = { login, avatar -> openRoute(UserProfileRoute(login, avatar)) },
+                )
             is DiscussionDetailRoute ->
                 DiscussionDetailPage(route, args.currentLogin) { id, anchor ->
                     openRoute(route.copy(parentId = id, anchor = anchor))

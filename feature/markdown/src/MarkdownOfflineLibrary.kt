@@ -181,6 +181,7 @@ private fun OfflineReader(store: MarkdownArchive, entry: ArchiveEntry, current: 
     val slots =
         remember(entry, resumed) {
             NativeHtmlSlots(
+                handlesImageGestures = true,
                 image = { request, modifier ->
                     key(request.nodeKey, request.url, request.svg) {
                         ArchivedImage(store, entry, request, modifier, current, resumed)
@@ -278,7 +279,7 @@ private fun ArchivedImage(
             }
         }
     draw(
-        modifier.openImageOnLongPress(strings.ViewImage) {
+        modifier.imageViewerGestures(strings.ViewImage, request.onOpenLink) {
             if (bitmap != null || svg != null) open = true
         },
         request,

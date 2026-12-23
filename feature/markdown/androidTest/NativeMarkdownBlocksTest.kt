@@ -149,6 +149,73 @@ class NativeMarkdownBlocksTest {
     }
 
     @Test
+    fun plainSelfLinkedInlineAndFloatingImagesChooseOneActionPerGesture() {
+        val doc =
+            GithubHtmlParser.parse(
+                """<p><img alt="plain" src="https://example.org/plain.png" width="60" height="40"></p>
+            <p><a href="https://github.com/a/b/blob/main/a.png"><img alt="self" src="https://raw.githubusercontent.com/a/b/main/a.png" width="60" height="40"></a></p>
+            <p>Before <a href="https://example.org/target">go <img alt="badge" src="https://example.org/icon.svg" width="50" height="30"> now</a></p>
+            <p><a href="https://example.org/f.png"><img align="right" alt="float" src="https://example.org/f.png" width="60" height="40"></a>Alongside</p>""",
+            )
+        val gestures = mutableListOf<String>()
+        compose.setContent {
+            NativeHtmlDocument(
+                doc,
+                style,
+                Modifier.width(320.dp),
+                actions = NativeHtmlActions(onOpenLink = { gestures += it }),
+                slots =
+                    NativeHtmlSlots(
+                        handlesImageGestures = true,
+                        image = { request, modifier ->
+                            val name = requireNotNull(request.alt)
+                            Box(
+                                modifier.testTag(name).background(Color.Blue).imageViewerGestures(
+                                    "view",
+                                    request.onOpenLink,
+                                ) {
+                                    gestures += name
+                                },
+                            )
+                        },
+                    ),
+            )
+        }
+        for (name in listOf("plain", "self", "float", "badge")) {
+            compose.onNodeWithTag(name, useUnmergedTree = true).performTouchInput { click() }
+        }
+        val badge = compose.onNodeWithTag("badge", useUnmergedTree = true)
+        badge.performTouchInput { longClick() }
+        badge.performTouchInput { swipeUp() }
+        compose.runOnIdle {
+            assertEquals(
+                listOf("plain", "self", "float", "https://example.org/target", "badge"),
+                gestures,
+            )
+        }
+    }
+
+    @Test
+    fun customImageSlotWithoutViewerRetainsTheOriginalLink() {
+        val target = "https://github.com/user-attachments/assets/example"
+        val content =
+            GithubHtmlParser.parse(
+                """<p>Before <a href="$target"><img src="$target" width="80" height="40"></a> after</p>""",
+            )
+        val visits = mutableListOf<String>()
+        compose.setContent {
+            NativeHtmlDocument(
+                content,
+                style,
+                actions = NativeHtmlActions(onOpenLink = { visits += it }),
+                slots = NativeHtmlSlots(image = { _, modifier -> Box(modifier.testTag("custom")) }),
+            )
+        }
+        compose.onNodeWithTag("custom", useUnmergedTree = true).performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf(target), visits) }
+    }
+
+    @Test
     fun linkedImageTapOpensLinkAndLongPressOpensViewerOnly() {
         val content =
             GithubHtmlParser.parse(
@@ -162,13 +229,16 @@ class NativeMarkdownBlocksTest {
                 actions = NativeHtmlActions(onOpenLink = { links++ }),
                 slots =
                     NativeHtmlSlots(
-                        image = { _, modifier ->
+                        handlesImageGestures = true,
+                        image = { request, modifier ->
                             var open by remember { mutableStateOf(false) }
                             Box(
                                 modifier
                                     .testTag("linked-image")
                                     .background(Color.Blue)
-                                    .openImageOnLongPress("view") { open = true },
+                                    .imageViewerGestures("view", request.onOpenLink) {
+                                        open = true
+                                    },
                             )
                             if (open)
                                 MarkdownImageViewer({ open = false }, { true }) { target, size ->

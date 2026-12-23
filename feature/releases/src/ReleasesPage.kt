@@ -17,6 +17,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.yumeyucca.lucide.BookMarked
 import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.RotateCcwClock
 import io.github.yumeyucca.lucide.Tag
@@ -58,7 +59,12 @@ import org.koin.core.parameter.parametersOf
 data class ReleasesRoute(val owner: String, val name: String, val tag: String? = null) : AppRoute
 
 @Composable
-fun ReleasesPage(route: ReleasesRoute, account: String) {
+fun ReleasesPage(
+    route: ReleasesRoute,
+    account: String,
+    onOpenRepository: () -> Unit,
+    onOpenUser: (String, String?) -> Unit,
+) {
     val viewModel: ReleasesViewModel =
         koinViewModel(
             key = "releases:$account:$route",
@@ -143,7 +149,10 @@ fun ReleasesPage(route: ReleasesRoute, account: String) {
                     detail?.let {
                         ReleaseMetadata(
                             it,
+                            "${route.owner}/${route.name}",
                             host.navigationEnabled,
+                            onOpenRepository,
+                            onOpenUser,
                             Modifier.padding(bottom = 12.dp),
                         )
                     }
@@ -152,6 +161,12 @@ fun ReleasesPage(route: ReleasesRoute, account: String) {
         },
         actions = {
             ToolbarActions(
+                toolbarIcon(
+                    Lucide.BookMarked,
+                    strings.Release.ViewRepository,
+                    host.navigationEnabled,
+                    onClick = onOpenRepository,
+                ),
                 toolbarIcon(
                     Lucide.RotateCcwClock,
                     strings.Release.Timeline,
@@ -261,16 +276,35 @@ private fun ReleaseReactionFailureToast(viewModel: ReleasesViewModel, message: S
 }
 
 @Composable
-private fun ReleaseMetadata(detail: GithubReleaseDetail, enabled: Boolean, modifier: Modifier) {
+private fun ReleaseMetadata(
+    detail: GithubReleaseDetail,
+    repository: String,
+    enabled: Boolean,
+    onOpenRepository: () -> Unit,
+    onOpenUser: (String, String?) -> Unit,
+    modifier: Modifier,
+) {
     val strings = LocalAppStrings.current
     val copy = rememberCopyText()
     val tag = detail.version.tag
+    val author =
+        detail.author?.takeIf { it.isNotBlank() && !it.endsWith("[bot]", ignoreCase = true) }
     GlasmioGroupedList(modifier = modifier) {
+        GlasmioListRow(
+            title = repository,
+            leading = {
+                AppIcon(Lucide.BookMarked, contentDescription = strings.Release.ViewRepository)
+            },
+            showTopSeparator = false,
+            enabled = enabled,
+            onClick = onOpenRepository,
+        )
         GlasmioListRow(
             title = detail.author ?: strings.Workspaces.UnknownAuthor,
             subtitle = formatActivityTime(detail.version.date),
             leading = { UserAvatar(detail.authorAvatarUrl, detail.author, size = 32.dp) },
-            showTopSeparator = false,
+            enabled = enabled,
+            onClick = author?.let { login -> { onOpenUser(login, detail.authorAvatarUrl) } },
         )
         if (tag.isNotBlank()) {
             GlasmioListRow(

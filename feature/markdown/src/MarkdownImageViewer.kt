@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -28,8 +29,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -56,42 +55,39 @@ internal fun imagePanOffset(viewport: IntSize, aspect: Float, zoom: Float, pan: 
     )
 }
 
-/** Leave short touches to the original link and scroll handlers. */
-internal fun Modifier.openImageOnLongPress(label: String, open: () -> Unit): Modifier = semantics {
-    onLongClick(label) {
-        open()
-        true
-    }
-}
-    .pointerInput(Unit) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            // Linked images sit inside a clickable text span. Observe before the parent consumes
-            // the press, and claim only a stationary long press, including its release.
-            val cancelled =
-                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val pointer = event.changes.singleOrNull() ?: break
-                        if (
-                            !pointer.pressed ||
-                                pointer.id != down.id ||
-                                pointer.isConsumed ||
-                                (pointer.position - down.position).getDistance() >
-                                    viewConfiguration.touchSlop
-                        )
-                            break
+internal fun Modifier.imageViewerGestures(
+    label: String,
+    openLink: (() -> Unit)?,
+    open: () -> Unit,
+): Modifier =
+    pointerInput(Unit) {
+            // Let scroll containers handle the drag first. Cancel taps even at the scroll boundary.
+            awaitEachGesture {
+                val down =
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                while (true) {
+                    val changes = awaitPointerEvent(PointerEventPass.Final).changes
+                    val pointer = changes.singleOrNull()
+                    if (
+                        pointer == null ||
+                            pointer.id != down.id ||
+                            (pointer.position - down.position).getDistance() >
+                                viewConfiguration.touchSlop
+                    ) {
+                        changes.forEach { it.consume() }
+                        break
                     }
-                    true
+                    if (!pointer.pressed || pointer.isConsumed && pointer.position != down.position)
+                        break
                 }
-            if (cancelled == true) return@awaitEachGesture
-            do {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                event.changes.forEach { it.consume() }
-            } while (event.changes.any { it.pressed })
-            open()
+            }
         }
-    }
+        .combinedClickable(
+            onClickLabel = label.takeIf { openLink == null },
+            onClick = openLink ?: open,
+            onLongClickLabel = label,
+            onLongClick = open,
+        )
 
 @Composable
 internal fun MarkdownImageViewer(

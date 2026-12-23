@@ -38,14 +38,13 @@ internal class HtmlUrlResolver(private val options: HtmlParseOptions) {
         image: Boolean = false,
         trimBoundaryWhitespace: Boolean = true,
     ): String? {
-        val value =
-            if (mediaBase != linkBase && raw.startsWith('/') && !raw.startsWith("//")) {
-                raw.drop(1)
-            } else raw
+        // GitHub can return either a repository-root path or an already expanded site URL.
+        val rootRelative = mediaBase != linkBase && raw.startsWith('/') && !raw.startsWith("//")
+        val siteRelative = rootRelative && GithubSiteImagePath.containsMatchIn(raw)
         val resolved =
             resolve(
-                value,
-                mediaBase,
+                if (rootRelative && !siteRelative) raw.drop(1) else raw,
+                if (siteRelative) linkBase else mediaBase,
                 allowAnchor = false,
                 trimBoundaryWhitespace = trimBoundaryWhitespace,
             ) ?: return null
@@ -185,6 +184,53 @@ private fun resolve(
 }
     .getOrNull()
 
+/** GitHub wraps unlinked images in anchors. Host or extension alone does not identify a file. */
+fun HtmlElement.isImageSelfLink(href: String, selectedUrl: String? = null): Boolean {
+    val target = parseHttps(href) ?: return false
+    if (target.rawFragment != null || (target.port != -1 && target.port != 443)) return false
+    val source = attr("src")
+    if (href == source || href == selectedUrl || href == semantic.media?.sourceLink) return true
+    val sourceUri = parseHttps(source)
+    if (
+        sourceUri?.host.equals("camo.githubusercontent.com", true) &&
+            href == attr("data-canonical-src")
+    )
+        return true
+    val file = target.githubImageFile() ?: return false
+    return file == sourceUri?.githubImageFile() ||
+        (selectedUrl != source && file == parseHttps(selectedUrl)?.githubImageFile())
+}
+
+private fun URI.githubImageFile(): String? {
+    if (port != -1 && port != 443) return null
+    if (
+        rawQuery != null &&
+            rawQuery.split('&').any {
+                it != "raw=1" && it != "raw=true" && !it.startsWith("token=")
+            }
+    )
+        return null
+    val resource =
+        when (host.lowercase()) {
+            "github.com",
+            "raw.githubusercontent.com" -> path.removePrefix("/")
+            "media.githubusercontent.com" ->
+                if (path.startsWith("/media/")) path.removePrefix("/media/") else return null
+            else -> return null
+        }
+    val parts = resource.split('/', limit = 3)
+    if (parts.size != 3) return null
+    val (owner, repo, tail) = parts
+    val file =
+        when {
+            !host.equals("github.com", true) -> tail
+            tail.startsWith("blob/") || tail.startsWith("raw/") -> tail.substringAfter('/')
+            else -> return null
+        }.removePrefix("refs/heads/")
+    if (owner.isEmpty() || repo.isEmpty() || '/' !in file || file.endsWith('/')) return null
+    return "${owner.lowercase()}/${repo.lowercase()}/$file"
+}
+
 private fun parseHttps(value: String?): URI? =
     value?.let { runCatching { URI(escapedSpaces(it)) }.getOrNull() }?.takeIf(::isAllowedHttps)
 
@@ -241,6 +287,7 @@ private fun parseImageDescriptor(descriptors: List<String>): HtmlMediaDescriptor
     }
 }
 
+private val GithubSiteImagePath = Regex("^/(?:user-attachments/assets/|[^/]+/[^/]+/(?:blob|raw)/)")
 private val MailtoControlEscapePattern =
     Regex("%(?:0[0-9a-f]|1[0-9a-f]|7f)", RegexOption.IGNORE_CASE)
 private val SrcsetWidth = Regex("[0-9]+")

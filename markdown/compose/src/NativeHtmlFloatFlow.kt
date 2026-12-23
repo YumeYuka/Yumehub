@@ -1,6 +1,5 @@
 package moe.yumeyuka.markdown.compose
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -135,17 +134,11 @@ internal fun NativeHtmlFloatFlow(
                         .coerceIn(1, width.coerceAtLeast(1))
                 val placeable =
                     subcompose("float:${image.element.key}") {
-                            val linkModifier =
-                                image.link?.let { url ->
-                                    Modifier.clickable {
-                                        if (url.startsWith('#')) context.onOpenAnchor(url)
-                                        else context.actions.onOpenLink(url)
-                                    }
-                                } ?: Modifier
                             NativeHtmlImage(
                                 image.element,
                                 context,
-                                nativeHtmlNodeModifier(image.element, context, linkModifier),
+                                nativeHtmlNodeModifier(image.element, context, Modifier),
+                                link = image.link,
                                 onIntrinsicSize = { imageWidth, imageHeight ->
                                     naturalSizeState.value = IntSize(imageWidth, imageHeight)
                                 },

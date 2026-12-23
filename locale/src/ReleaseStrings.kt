@@ -2,6 +2,7 @@ package moe.yumeyuka.yumehub.locale
 
 public data class ReleaseStrings(
     val Timeline: String,
+    val ViewRepository: String,
     val SearchVersions: String,
     val NoMatchingVersions: String,
     val CopyTag: String,
@@ -24,6 +25,7 @@ public data class ReleaseStrings(
 internal val ZhHansReleaseStrings: ReleaseStrings =
     ReleaseStrings(
         Timeline = "版本时间线",
+        ViewRepository = "查看仓库",
         SearchVersions = "搜索发行版",
         NoMatchingVersions = "未找到匹配的版本",
         CopyTag = "复制标签",
@@ -46,6 +48,7 @@ internal val ZhHansReleaseStrings: ReleaseStrings =
 internal val EnReleaseStrings: ReleaseStrings =
     ReleaseStrings(
         Timeline = "Release history",
+        ViewRepository = "View repository",
         SearchVersions = "Search releases",
         NoMatchingVersions = "No matching releases",
         CopyTag = "Copy tag",

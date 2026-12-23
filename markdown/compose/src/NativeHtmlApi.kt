@@ -75,6 +75,8 @@ data class NativeHtmlImageRequest(
     val onIntrinsicSize: ((width: Int, height: Int) -> Unit)? = null,
     val onError: ((message: String) -> Unit)? = null,
     val nodeKey: String = "",
+    /** A real enclosing link, excluding links back to the displayed image itself. */
+    val onOpenLink: (() -> Unit)? = null,
 )
 
 data class NativeHtmlMediaRequest(
@@ -120,4 +122,6 @@ class NativeHtmlSlots(
     val onBlockVisibility:
         ((slices: List<NativeHtmlBlockSlice>, index: Int, visible: Boolean) -> Unit)? =
         null,
+    /** The image slot handles taps, including invoking NativeHtmlImageRequest.onOpenLink. */
+    val handlesImageGestures: Boolean = false,
 )

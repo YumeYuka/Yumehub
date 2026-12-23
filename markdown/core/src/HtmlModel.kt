@@ -212,6 +212,8 @@ data class HtmlMedia(
     val url: String,
     val fallbackUrl: String? = null,
     val candidates: List<HtmlMediaCandidate> = emptyList(),
+    /** The same relative src resolved against the document rather than the raw media base. */
+    val sourceLink: String? = null,
 )
 
 data class HtmlMediaCandidate(

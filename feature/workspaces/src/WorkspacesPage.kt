@@ -60,6 +60,7 @@ import moe.yumeyuka.yumehub.ui.component.skeleton.SkeletonSwap
 import moe.yumeyuka.yumehub.ui.component.toolbarIcon
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
+import moe.yumeyuka.yumehub.ui.navigation.EditorSession
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
 import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
@@ -72,6 +73,7 @@ import org.koin.core.parameter.parametersOf
 fun WorkspacesPage(
     route: WorkspacesRoute,
     onOpenCommitHistory: (String) -> Unit,
+    renderEditor: @Composable (EditorSession) -> Unit,
 ) {
     val locale = LocalAppStrings.current
     val strings = locale.Workspaces
@@ -107,7 +109,10 @@ fun WorkspacesPage(
     state.previewPath?.let { path ->
         if (currentRef != null)
             key(path, currentRef) {
-                WorkspacePreview(path, viewModel::closePreview) {
+                WorkspacePreview(
+                    path,
+                    if (state.directFile) host.onBack else viewModel::closePreview,
+                ) {
                     viewModel.loadPreview(path, currentRef)
                 }
             }
@@ -123,6 +128,11 @@ fun WorkspacesPage(
             }
         }
     }
+    // A linked file owns this route. Only files opened from a directory need a second entry.
+    state.directEditor?.let { session ->
+        renderEditor(session)
+        return
+    }
     val pendingEditor = state.pendingEditor
     LaunchedEffect(pendingEditor, host.navigationEnabled) {
         if (
@@ -133,7 +143,7 @@ fun WorkspacesPage(
             host.onOpenEditor(pendingEditor)
         }
     }
-    if (state.path.isNotEmpty()) {
+    if (state.canNavigateUp) {
         AppBackHandler { if (host.navigationEnabled) viewModel.navigateUp() }
     }
     val pageState = LocalAppPageState.current

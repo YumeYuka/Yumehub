@@ -14,17 +14,20 @@ data class WorkspacesRoute(
     val gitObject: GithubRepositoryLocation.GitObject? = null,
     val linkUrl: String? = null,
     val license: Boolean = false,
+    val entryPath: String? = null,
 ) : AppRoute {
     // The launch intent is immutable. Once resolved, save the directory owned by this entry.
     private var directory: Pair<String, String>? = null
+    private var firstDirectory = entryPath
 
     internal fun rememberDirectory(ref: String, path: String) {
+        if (firstDirectory == null) firstDirectory = path
         directory = ref to path
     }
 
     fun routeForRestoration(): WorkspacesRoute {
         val (ref, path) = directory ?: return this
-        return WorkspacesRoute(owner, name, ref, path)
+        return WorkspacesRoute(owner, name, ref, path, entryPath = firstDirectory)
     }
 }
 

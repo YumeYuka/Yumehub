@@ -140,6 +140,7 @@ private fun AppRoute.arguments(): Bundle? {
                 "objectAnchor" to gitObject?.anchor,
                 "link" to linkUrl,
                 "license" to license,
+                "entryPath" to entryPath,
             )
         else -> null
     }
@@ -242,6 +243,7 @@ private fun Bundle.route(): AppRoute? {
                 },
                 getString("link"),
                 getBoolean("license"),
+                getString("entryPath"),
             )
         else -> null
     }

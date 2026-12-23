@@ -56,6 +56,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
     private val nodes = IdentityHashMap<Element, HtmlElement>()
     private val specialSources = IdentityHashMap<Element, SpecialSource>()
     private val imageCandidates = IdentityHashMap<Element, List<HtmlMediaCandidate>>()
+    private val imageLinks = IdentityHashMap<Element, String>()
     private val urls = HtmlUrlResolver(options)
     private val ancestorStack = ArrayList<String>()
     private var taskCount = 0
@@ -208,7 +209,14 @@ private class ParseSession(private val options: HtmlParseOptions) {
                     )
                 }
                 name == "src" || name == "poster" -> {
-                    replaceUrl(element, attribute.key, urls.media(value, image = isImage(element)))
+                    val source = urls.media(value, image = isImage(element))
+                    if (tag == "img" && name == "src" && source != null && value != source) {
+                        urls
+                            .link(value)
+                            ?.takeUnless { it == source }
+                            ?.let { imageLinks[element] = it }
+                    }
+                    replaceUrl(element, attribute.key, source)
                 }
                 name == "srcset" -> {
                     val candidates = urls.srcset(value)
@@ -321,7 +329,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
             if (isImage(element)) {
                 val candidates = imageCandidates[element] ?: emptyList()
                 val url = element.attr("src").ifBlank { candidates.firstOrNull()?.url }
-                url?.let { HtmlMedia(it, urls.imageFallback(it), candidates) }
+                url?.let { HtmlMedia(it, urls.imageFallback(it), candidates, imageLinks[element]) }
             } else null
         if (media != null) hasRemoteImages = true
         val kind =

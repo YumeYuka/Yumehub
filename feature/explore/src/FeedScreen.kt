@@ -57,6 +57,22 @@ internal fun LazyListScope.FeedScreen(
                 user != null -> ({ onOpenUser(user) })
                 else -> null
             }
-        FeedActivity(event, state, { onRetry(event) }, { onToggle(event) }, open)
+        val headingRepository = repository ?: event.repositoryDetails
+        val headingTarget =
+            when {
+                !headingRepository?.fullName.isNullOrBlank() -> headingRepository
+                !fullName.isNullOrBlank() -> RepositoryDto(fullName = fullName)
+                headingRepository?.owner?.login != null && headingRepository.name != null ->
+                    headingRepository
+                else -> null
+            }
+        FeedActivity(
+            event,
+            state,
+            { onRetry(event) },
+            { onToggle(event) },
+            open,
+            onOpenRepository = headingTarget?.let { target -> { onOpenRepository(target) } },
+        )
     }
 }

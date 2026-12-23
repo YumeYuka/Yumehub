@@ -1,6 +1,7 @@
 package moe.yumeyuka.markdown.compose
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import moe.yumeyuka.markdown.core.HtmlElement
+import moe.yumeyuka.markdown.core.isImageSelfLink
 
 @Composable
 internal fun NativeHtmlImage(
@@ -50,12 +52,24 @@ internal fun NativeHtmlImage(
     inline: Boolean = false,
     onIntrinsicSize: ((width: Int, height: Int) -> Unit)? = null,
     picture: HtmlElement? = null,
+    link: String? = null,
 ) {
+    val handlesGestures = context.slots.handlesImageGestures
+    val openLink: (() -> Unit)? = link?.let { target ->
+        {
+            if (target.startsWith('#')) context.onOpenAnchor(target)
+            else context.actions.onOpenLink(target)
+        }
+    }
+    val container =
+        if (!handlesGestures && openLink != null) modifier.clickable(onClick = openLink)
+        else modifier
     if (element.tag == "svg") {
         NativeHtmlSvg(
             element,
             context,
-            modifier,
+            container,
+            onOpenLink = openLink.takeIf { handlesGestures },
             inline = inline,
             onIntrinsicSize = onIntrinsicSize,
         )
@@ -90,6 +104,10 @@ internal fun NativeHtmlImage(
         )
         return
     }
+    val selfLink =
+        remember(element, url, link, handlesGestures) {
+            handlesGestures && link != null && element.isImageSelfLink(link, url)
+        }
     val peek = context.slots.peekImageIntrinsicSize
     val prefetched =
         remember(peek, url, media?.fallbackUrl) {
@@ -122,6 +140,7 @@ internal fun NativeHtmlImage(
     val request =
         NativeHtmlImageRequest(
             url = url,
+            onOpenLink = openLink.takeIf { handlesGestures && !selfLink },
             fallbackUrl = media?.fallbackUrl,
             alt = element.attr("alt"),
             title = element.attr("title"),
@@ -154,7 +173,7 @@ internal fun NativeHtmlImage(
     }
     if (inline) {
         // 异步加载尚未产生 Image 时也保留同一个占位布局节点。
-        Box(modifier.then(accessibility), propagateMinConstraints = true) {
+        Box(container.then(accessibility), propagateMinConstraints = true) {
             image(request, Modifier.fillMaxSize())
         }
     } else {
@@ -218,13 +237,13 @@ internal fun NativeHtmlImage(
             )
         }
         if (context.allowSubcompose) {
-            BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = alignment) {
+            BoxWithConstraints(container.fillMaxWidth(), contentAlignment = alignment) {
                 renderBlockImage(maxWidth)
             }
         } else {
             val fallbackWidth =
                 context.viewportWidthCssPx.takeIf { it.isFinite() && it > 0f }?.dp ?: 320.dp
-            Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
+            Box(container.fillMaxWidth(), contentAlignment = alignment) {
                 renderBlockImage(fallbackWidth)
             }
         }

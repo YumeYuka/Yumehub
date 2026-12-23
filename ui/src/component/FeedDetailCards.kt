@@ -26,6 +26,7 @@ internal fun FeedWorkCard(
     event: FeedEventDto,
     state: FeedCardState?,
     open: (() -> Unit)?,
+    onOpenRepository: (() -> Unit)?,
 ) {
     val work = state?.work ?: event.workItem() ?: return
     val repository = state?.repository ?: event.repositoryDetails
@@ -64,6 +65,7 @@ internal fun FeedWorkCard(
             RepositoryCardHeading(
                 repository = repository,
                 fallbackFullName = event.repo?.name,
+                onOpenRepository = onOpenRepository,
                 number = number.takeUnless { mergedPullRequest },
                 trailing =
                     if (mergedPullRequest) null
@@ -93,7 +95,12 @@ internal fun FeedWorkCard(
 }
 
 @Composable
-internal fun FeedReleaseCard(event: FeedEventDto, repository: RepositoryDto?, open: (() -> Unit)?) {
+internal fun FeedReleaseCard(
+    event: FeedEventDto,
+    repository: RepositoryDto?,
+    open: (() -> Unit)?,
+    onOpenRepository: (() -> Unit)?,
+) {
     val release = event.payload.release ?: return
     val strings = LocalAppStrings.current.Explore
     val title = release.name?.takeIf { it.isNotBlank() } ?: release.tagName ?: strings.ReleaseTitle
@@ -111,6 +118,7 @@ internal fun FeedReleaseCard(event: FeedEventDto, repository: RepositoryDto?, op
             RepositoryCardHeading(
                 repository = repository,
                 fallbackFullName = event.repo?.name,
+                onOpenRepository = onOpenRepository,
             )
         },
     )
@@ -134,8 +142,7 @@ private fun FeedDetailCard(
             ActivityCardSummary(
                 title,
                 body,
-                titleStyle =
-                    if (compactSummary) workItemTitleStyle() else feedDetailTitleStyle(),
+                titleStyle = if (compactSummary) workItemTitleStyle() else feedDetailTitleStyle(),
                 bodyStyle =
                     if (compactSummary)
                         repositoryCardBodyStyle().copy(fontSize = 14.sp, lineHeight = 20.sp)

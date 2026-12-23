@@ -95,7 +95,13 @@ internal data class WorkspacesUiState(
     val updatedAt: Map<String, String> = emptyMap(),
     val pendingEditor: EditorSession? = null,
     val previewPath: String? = null,
-)
+    val entryPath: String = "",
+    val directFile: Boolean = false,
+    val directEditor: EditorSession? = null,
+) {
+    val canNavigateUp: Boolean
+        get() = path.isNotEmpty() && (entryPath.isEmpty() || path.startsWith("$entryPath/"))
+}
 
 private data class WorkspaceTarget(
     val ref: String,
@@ -211,19 +217,27 @@ internal class WorkspacesViewModel(
             return
         }
         val session = openEditor(name, path, ref, anchor)
-        mutableUiState.value = mutableUiState.value.copy(pendingEditor = session)
+        val state = mutableUiState.value
+        mutableUiState.value =
+            if (state.directFile) state.copy(directEditor = session)
+            else state.copy(pendingEditor = session)
+    }
+
+    override fun onCleared() {
+        mutableUiState.value.directEditor?.dispose()
     }
 
     fun navigateUp(): Boolean {
-        val path = mutableUiState.value.path
-        if (path.isEmpty()) return false
-        openDirectory(path.substringBeforeLast('/', ""))
+        val state = mutableUiState.value
+        if (!state.canNavigateUp) return false
+        openDirectory(state.path.substringBeforeLast('/', ""))
         return true
     }
 
     fun refresh() {
         if (
-            saving ||
+            mutableUiState.value.directFile ||
+                saving ||
                 editors.values.any { it?.isActive == true } ||
                 directoryJob?.isActive == true ||
                 detailsJob?.isActive == true
@@ -334,14 +348,15 @@ internal class WorkspacesViewModel(
                     return@launch
                 }
                 val url = repositoryUrl ?: "$GithubWebOrigin/${route.owner}/${route.name}"
+                val directFile = target.file && target.path.isNotEmpty()
                 mutableUiState.value =
                     mutableUiState.value.copy(
                         repository = WorkspacesLoad.Ready(url),
                         ref = target.ref,
+                        entryPath = request.entryPath ?: target.path,
+                        directFile = directFile,
                     )
-                if (target.file && target.path.isNotEmpty()) {
-                    val parent = target.path.substringBeforeLast('/', "")
-                    openPath(parent, force = true)
+                if (directFile) {
                     openFile(
                         target.path,
                         target.path.substringAfterLast('/'),
@@ -1079,7 +1094,7 @@ internal class WorkspacesViewModel(
                     session.update(editable = false, submitEnabled = false, error = null)
                     session.complete()
                     mutableEvents.tryEmit(WorkspacesEvent.Saved)
-                    if (mutableUiState.value.ref == ref) {
+                    if (!mutableUiState.value.directFile && mutableUiState.value.ref == ref) {
                         directoryCache.remove(ref to mutableUiState.value.path)
                         loadDirectory(mutableUiState.value.path, ref, force = true)
                     }

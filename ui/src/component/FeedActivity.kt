@@ -48,6 +48,7 @@ fun FeedActivity(
     onRetry: () -> Unit,
     onToggle: () -> Unit,
     onOpen: (() -> Unit)?,
+    onOpenRepository: (() -> Unit)?,
 ) {
     val colors = GlasmioTheme.colors
     val styles = GlasmioTheme.textStyles
@@ -185,9 +186,14 @@ fun FeedActivity(
             }
         }
         when {
-            event.workItem() != null -> FeedWorkCard(event, state, onOpen)
+            event.workItem() != null -> FeedWorkCard(event, state, onOpen, onOpenRepository)
             event.payload.release != null ->
-                FeedReleaseCard(event, state?.repository ?: event.repositoryDetails, onOpen)
+                FeedReleaseCard(
+                    event,
+                    state?.repository ?: event.repositoryDetails,
+                    onOpen,
+                    onOpenRepository,
+                )
             state?.repository != null ->
                 RepositoryRow(
                     repository = state.repository,

@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -299,9 +298,11 @@ internal fun NativeHtmlText(
                         val inlineModifier =
                             Modifier.fillMaxSize()
                                 .then(
-                                    item.link?.let { target ->
-                                        Modifier.clickable { openLink(target) }
-                                    } ?: Modifier,
+                                    item.link
+                                        ?.takeUnless { item.kind == InlineObjectKind.IMAGE }
+                                        ?.let { target ->
+                                            Modifier.clickable { openLink(target) }
+                                        } ?: Modifier,
                                 )
                         when (item.kind) {
                             InlineObjectKind.MATH -> Unit
@@ -312,6 +313,7 @@ internal fun NativeHtmlText(
                                     inlineModifier,
                                     inline = true,
                                     picture = item.picture,
+                                    link = item.link,
                                     onIntrinsicSize = { width, height ->
                                         if (width > 0 && height > 0) {
                                             intrinsicState.value = IntSize(width, height)
@@ -650,16 +652,19 @@ private class NativeInlineBuilder(
             if ("pl-c2" in classes) appendText("^M", state.copy(preserveWhitespace = true))
             val href = element.attr("href")
             if (element.tag == "a" && href != null) {
-                withLink(
-                    LinkAnnotation.Url(
-                        url = href,
-                        styles = null,
-                        linkInteractionListener = { openLink(href) },
-                    ),
-                ) {
-                    if (kind != null) appendObject(element, kind, state)
-                    else appendNodes(element.children, state)
+                val firstObject = objects.size
+                if (kind != null) appendObject(element, kind, state)
+                else appendNodes(element.children, state)
+                // Compose overlays link hit regions on top of inline images. Keep only the text.
+                val link = LinkAnnotation.Url(href, linkInteractionListener = { openLink(href) })
+                var from = start
+                for (i in firstObject until objects.size) {
+                    val item = objects[i]
+                    if (item.kind != InlineObjectKind.IMAGE) continue
+                    if (from < item.start) addLink(link, from, item.start)
+                    from = item.end
                 }
+                if (from < length) addLink(link, from, length)
             } else if (kind != null) {
                 appendObject(element, kind, state)
             } else {
@@ -697,10 +702,21 @@ private class NativeInlineBuilder(
                 else -> element.attr("aria-label")
             }?.takeIf(String::isNotEmpty) ?: "\uFFFC"
         placeholderIds += id
+        val start = text.length
         text.appendInlineContent(id, alternate)
         lastCharacter = '\uFFFC'
         trailingCollapsibleSpace = false
-        objects += InlineObject(id, kind, element, state.style, state.link, state.picture)
+        objects +=
+            InlineObject(
+                id,
+                kind,
+                element,
+                state.style,
+                state.link,
+                state.picture,
+                start,
+                text.length,
+            )
     }
 
     private fun appendText(value: String, state: InlineState) {
@@ -1060,6 +1076,8 @@ private data class InlineObject(
     val style: SpanStyle,
     val link: String?,
     val picture: HtmlElement?,
+    val start: Int,
+    val end: Int,
 )
 
 private enum class InlineObjectKind {

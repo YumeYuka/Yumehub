@@ -22,7 +22,12 @@ import moe.yumeyuka.yumehub.ui.component.AppListRowDefaults
 @Composable
 fun ReleaseMetadataPlaceholder(modifier: Modifier = Modifier) {
     GlasmioGroupedList(modifier = modifier) {
-        ReleasePlaceholderRow(68.dp, false) {
+        ReleasePlaceholderRow(PlaceholderTokens.ListRowHeight, false) {
+            IconTilePlaceholder(23.dp)
+            Spacer(Modifier.width(8.dp))
+            TextPlaceholder(height = 15.dp, fraction = 0.6f)
+        }
+        ReleasePlaceholderRow(68.dp, true) {
             AvatarPlaceholder(32.dp)
             Spacer(Modifier.width(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

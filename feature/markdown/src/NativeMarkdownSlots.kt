@@ -80,6 +80,7 @@ internal fun rememberNativeMarkdownSlots(
         cacheNamespace ?: remember(resourceRevision) { UUID.randomUUID().toString() }
     return remember(resourceRevision, resourceNamespace, viewport) {
         NativeHtmlSlots(
+            handlesImageGestures = true,
             image = { request, modifier ->
                 NativeMarkdownImage(
                     request,
@@ -203,7 +204,10 @@ private fun NativeMarkdownImage(
         val latestActive by rememberUpdatedState(mediaActive)
         NativeMarkdownImageContent(
             request,
-            modifier.openImageOnLongPress(LocalAppStrings.current.Markdown.ViewImage) {
+            modifier.imageViewerGestures(
+                LocalAppStrings.current.Markdown.ViewImage,
+                request.onOpenLink,
+            ) {
                 if (isCurrentDocument() && latestActive()) open = true
             },
             resourceRevision,

@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -150,6 +151,7 @@ internal fun RepositoryCardHeading(
     repository: RepositoryDto?,
     fallbackFullName: String? = null,
     number: Int? = null,
+    onOpenRepository: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val owner = repository?.owner
@@ -157,16 +159,23 @@ internal fun RepositoryCardHeading(
         (repository?.fullName ?: fallbackFullName ?: repository?.name.orEmpty()).replace("/", " / ")
     val style = repositoryCardHeadingStyle()
     val color = GlasmioTheme.colors.content
+    val headingModifier =
+        if (onOpenRepository == null) Modifier
+        else
+            Modifier.clickable(
+                onClickLabel = LocalAppStrings.current.Release.ViewRepository,
+                onClick = onOpenRepository,
+            )
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        UserAvatar(owner?.avatarUrl, owner?.login, type = owner?.type, size = 18.dp)
         Row(
-            Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.weight(1f).then(headingModifier),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            UserAvatar(owner?.avatarUrl, owner?.login, type = owner?.type, size = 18.dp)
             Text(
                 text = name,
                 modifier = Modifier.weight(1f, fill = false),
@@ -175,8 +184,8 @@ internal fun RepositoryCardHeading(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            number?.let { Text("#$it", style = style, color = color, maxLines = 1) }
         }
+        number?.let { Text("#$it", style = style, color = color, maxLines = 1) }
         trailing?.invoke()
     }
 }
