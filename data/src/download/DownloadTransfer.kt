@@ -86,6 +86,8 @@ internal class DownloadTransfer(
                                 }
                                 else -> throw IOException("HTTP ${response.code}")
                             }
+                        if (task.total != null && total != null && task.total != total)
+                            throw IOException("Download size changed")
                         val sink = checkNotNull(output)
                         val input = response.body.byteStream()
                         var sample = received
@@ -94,13 +96,18 @@ internal class DownloadTransfer(
                         while (!call.isCanceled()) {
                             val count = input.read(buffer)
                             if (count < 0) {
-                                if (total != null && received != total)
+                                if (
+                                    (total != null && received != total) ||
+                                        (task.total != null && received != task.total)
+                                )
                                     throw IOException("Incomplete response")
                                 writing { sink.flush() }
                                 onProgress(received, received, 0)
                                 onVerify()
                                 return@useResponse digest.verifiedSha256(task.expectedDigest)
                             }
+                            if (task.total != null && received + count > task.total)
+                                throw IOException("Unexpected download size")
                             writing { sink.write(buffer, 0, count) }
                             digest.update(buffer, 0, count)
                             received += count

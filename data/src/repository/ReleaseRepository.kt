@@ -107,7 +107,7 @@ class ReleaseRepository(
                                 tag?.let { put("tag", it) }
                             },
                         )
-                val repo = data.graphObject("repository")
+                val repo = data.repositoryResource()
                 val release =
                     if (tag == null) {
                         repo.nullableRelease("latestRelease")
@@ -234,7 +234,7 @@ class ReleaseRepository(
                             put("after", after?.let(::JsonPrimitive) ?: JsonNull)
                         },
                     )
-                val releases = data.graphObject("repository").graphObject("releases")
+                val releases = data.repositoryResource().graphObject("releases")
                 GithubGraphQlPage(
                     releases.graphNodes().map { it.releaseVersion() },
                     releases.graphCursor(after),

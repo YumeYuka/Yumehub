@@ -118,6 +118,13 @@ internal class GithubGraphQlSession(
     }
 }
 
+internal val GraphQlError.failureType: String?
+    get() =
+        type
+            ?: extensions?.graphText("type")
+            ?: extensions?.graphText("code")
+            ?: extensions?.graphText("classification")
+
 private val rejectionTypes =
     setOf(
         "FORBIDDEN",
@@ -139,13 +146,7 @@ internal fun GraphQlResponse.definitelyRejected(): Boolean {
                 (data is JsonObject && data.values.all { it == JsonNull }))
     )
         return false
-    return errors.all { error ->
-        (error.type
-            ?: (error.extensions?.get("type") as? JsonPrimitive)?.contentOrNull
-            ?: (error.extensions?.get("code") as? JsonPrimitive)?.contentOrNull
-            ?: (error.extensions?.get("classification") as? JsonPrimitive)?.contentOrNull) in
-            rejectionTypes
-    }
+    return errors.all { it.failureType in rejectionTypes }
 }
 
 internal fun GraphQlResponse.checkWriteErrors() {
@@ -315,6 +316,7 @@ fun Throwable.invalidatesCachedContent(): Boolean =
                     } == true
                 else -> false
             }
+        is RepositoryAccessLost,
         is ProfileUnavailableException,
         is WorkDetailTypeMismatchException,
         is WorkspacesFileNotFound -> true
@@ -324,16 +326,27 @@ fun Throwable.invalidatesCachedContent(): Boolean =
         else -> false
     }
 
-private fun List<GraphQlError>.accessDenied(): Boolean = any { error ->
-    val type =
-        error.type
-            ?: (error.extensions?.get("type") as? JsonPrimitive)?.contentOrNull
-            ?: (error.extensions?.get("code") as? JsonPrimitive)?.contentOrNull
-    type in accessFailureTypes
+private fun List<GraphQlError>.accessDenied(): Boolean = any {
+    it.failureType in accessFailureTypes
 }
 
 private val accessFailureTypes =
     setOf("FORBIDDEN", "UNAUTHORIZED", "UNAUTHENTICATED", "INSUFFICIENT_SCOPES", "NOT_FOUND")
+
+internal class RepositoryAccessLost : Exception()
+
+// GitHub 可在没有 errors 的情况下返回 null。缺字段或类型异常不应清掉仍可用的快照。
+internal fun JsonObject.repositoryResource(key: String = "repository"): JsonObject =
+    graphNullableObject(key) ?: throw RepositoryAccessLost()
+
+internal fun JsonObject.graphNullableObject(key: String): JsonObject? =
+    if (get(key) == JsonNull) null else graphObject(key)
+
+internal fun JsonObject.graphInt(key: String): Int =
+    (get(key) as? JsonPrimitive)?.intOrNull ?: throw GithubPageException()
+
+internal fun JsonObject.graphBoolean(key: String): Boolean =
+    (get(key) as? JsonPrimitive)?.booleanOrNull ?: throw GithubPageException()
 
 internal fun JsonObject.graphObject(key: String): JsonObject =
     get(key) as? JsonObject ?: throw GithubPageException()
@@ -351,7 +364,7 @@ internal fun JsonObject.graphNodes(): List<JsonObject> =
 
 internal fun JsonObject.graphCursor(after: String?): String? {
     val info = graphObject("pageInfo")
-    val more = (info["hasNextPage"] as? JsonPrimitive)?.booleanOrNull ?: throw GithubPageException()
+    val more = info.graphBoolean("hasNextPage")
     return if (more)
         info.graphRequiredText("endCursor").also { if (it == after) throw GithubPageException() }
     else null

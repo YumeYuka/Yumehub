@@ -256,10 +256,7 @@ private fun SvgFallbackText(request: NativeHtmlImageRequest, modifier: Modifier,
     )
 }
 
-/**
- * Keep one transient frame per visible image. Skip missed ticks and reuse the full-size poster at
- * rest.
- */
+/** Keep the final frame on the same renderer. The poster can differ in glyphs and resolution. */
 @Composable
 private fun TimelineImage(
     timeline: SvgTimeline,
@@ -275,12 +272,10 @@ private fun TimelineImage(
     var vector by remember { mutableStateOf<NativeSvgScene?>(null) }
     var prepared by remember { mutableStateOf(timeline.scene == null) }
     val playing = active && visible && !finished
+    val duration = timeline.durationMillis
     val elapsed = rememberNativeSvgElapsed(playing && prepared)
     LaunchedEffect(playing, prepared) {
         if (!playing) return@LaunchedEffect
-        val w = poster.width.toFloat()
-        val h = poster.height.toFloat()
-        val target = svgPixelSize(w, h, minOf(1f, 1024f / maxOf(w, h)))
         val scene = timeline.scene
         if (scene != null && !prepared) {
             val commands = withContext(Dispatchers.Default) { NativeSvgScene.prepare(scene) }
@@ -300,22 +295,22 @@ private fun TimelineImage(
             return@LaunchedEffect
         }
         if (vector != null) {
-            snapshotFlow { elapsed() >= timeline.durationMillis }.first { it }
+            snapshotFlow { elapsed() >= duration }.first { it }
         } else {
-            // Only rasterize the latest bucket. Slow renders skip intermediate frames.
-            snapshotFlow { elapsed() / 33L }
-                .first { bucket ->
-                    val time = bucket * 33L
-                    if (time >= timeline.durationMillis) true
-                    else {
-                        frame = SvgBitmapCache.frame(timeline, time, target)
-                        frame == null
-                    }
+            val w = poster.width.toFloat()
+            val h = poster.height.toFloat()
+            val target = svgPixelSize(w, h, minOf(1f, 1024f / maxOf(w, h)))
+            // Skip missed buckets, but always sample the exact endpoint.
+            snapshotFlow {
+                val time = elapsed()
+                if (time >= duration) duration else time / 33L * 33L
+            }
+                .first { time ->
+                    frame = SvgBitmapCache.frame(timeline, time, target)
+                    frame == null || time == duration
                 }
         }
         finished = true
-        frame = null
-        vector = null
     }
     Image(
         poster,
@@ -352,7 +347,7 @@ private fun TimelineImage(
                             canvas.scale(factor, factor)
                             canvas.translate(-box.x, -box.y)
                             canvas.clipRect(box.x, box.y, box.x + box.width, box.y + box.height)
-                            commands.draw(canvas, elapsed())
+                            commands.draw(canvas, if (finished) duration else elapsed())
                             canvas.restoreToCount(saved)
                         }
                 } else drawContent()

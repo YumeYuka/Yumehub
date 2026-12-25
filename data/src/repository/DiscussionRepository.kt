@@ -127,8 +127,8 @@ class DiscussionRepository(
         session.ensureCurrent()
         cache.changes(account).publish(DataDomain.Work)
         return Pair(
-            subject.graphRequiredText("viewerHasUpvoted").toBooleanStrict(),
-            subject.graphRequiredText("upvoteCount").toIntOrNull() ?: throw GithubPageException(),
+            subject.graphBoolean("viewerHasUpvoted"),
+            subject.graphInt("upvoteCount"),
         )
     }
 
@@ -201,7 +201,7 @@ class DiscussionRepository(
                     "query DiscussionReactions(\u0024id: ID!) { node(id: \u0024id) { id ... on Reactable { $ReactionFragment } } }",
                     buildJsonObject { put("id", subjectId) },
                 )
-                .graphObject("node")
+                .repositoryResource("node")
         if (node.graphRequiredText("id") != subjectId) throw GithubPageException()
         return node.reactionGroups()
     }
@@ -209,7 +209,7 @@ class DiscussionRepository(
     fun resource(account: String, owner: String, name: String, number: Int, parentId: String?) =
         cache.resource(
             account,
-            "discussion-detail.v6:${owner.lowercase()}/${name.lowercase()}:$number:${parentId.orEmpty()}",
+            "discussion-detail.v7:${owner.lowercase()}/${name.lowercase()}:$number:${parentId.orEmpty()}",
             GithubDiscussionDetail.serializer(),
             tags = setOf(workCacheTag("Discussion", owner, name, number)),
         )
@@ -255,10 +255,7 @@ class DiscussionRepository(
                         reactionGroups {
                             content viewerHasReacted reactors(first: 1) { totalCount }
                         }
-                        poll {
-                            id question viewerHasVoted totalVoteCount viewerCanVote
-                            options(first: 8) { nodes { id option viewerHasVoted totalVoteCount } }
-                        }
+                        poll { $PollFields }
                         author { login avatarUrl } category { name }
                         labels(first: 3) { nodes { name } }
                         comments { totalCount }
@@ -275,21 +272,21 @@ class DiscussionRepository(
                     parentId?.let { put("parent", it) }
                 },
             )
-        val discussion = data.graphObject("repository").graphObject("discussion")
+        val discussion = data.repositoryResource().repositoryResource("discussion")
         val parent =
             if (parentId == null) null
             else
                 data
-                    .graphObject("node")
+                    .repositoryResource("node")
                     .also {
                         if (
-                            it.graphObject("discussion").graphRequiredText("id") !=
+                            it.repositoryResource("discussion").graphRequiredText("id") !=
                                 discussion.graphRequiredText("id")
                         ) {
                             throw GithubPageException()
                         }
                     }
-                    .let { it.comment(it.graphObject("replies").replyCount()) }
+                    .let { it.comment(it.graphObject("replies").graphInt("totalCount")) }
         return GithubDiscussionDetail(
             discussion.graphRequiredText("id"),
             discussion.graphRequiredText("title"),
@@ -297,14 +294,13 @@ class DiscussionRepository(
             discussion.graphText("bodyHTML").orEmpty(),
             (discussion["author"] as? JsonObject)?.graphText("login"),
             discussion.graphObject("category").graphRequiredText("name"),
-            discussion["closed"]?.jsonPrimitive?.booleanOrNull ?: throw GithubPageException(),
+            discussion.graphBoolean("closed"),
             parent,
-            discussion.graphRequiredText("viewerHasUpvoted").toBooleanStrict(),
-            discussion.graphRequiredText("viewerCanUpvote").toBooleanStrict(),
-            discussion.graphRequiredText("upvoteCount").toIntOrNull()
-                ?: throw GithubPageException(),
-            (discussion["poll"] as? JsonObject)?.discussionPoll(),
-            discussion.graphRequiredText("viewerCanReact").toBooleanStrict(),
+            discussion.graphBoolean("viewerHasUpvoted"),
+            discussion.graphBoolean("viewerCanUpvote"),
+            discussion.graphInt("upvoteCount"),
+            discussion.graphNullableObject("poll")?.discussionPoll(),
+            discussion.graphBoolean("viewerCanReact"),
             discussion.reactionGroups(),
             avatarUrl = (discussion["author"] as? JsonObject)?.graphText("avatarUrl"),
             createdAt = discussion.graphText("createdAt"),
@@ -313,7 +309,7 @@ class DiscussionRepository(
                 (discussion["labels"] as? JsonObject)?.graphNodes().orEmpty().mapNotNull {
                     it.graphText("name")
                 },
-            commentsCount = discussion.graphObject("comments").replyCount(),
+            commentsCount = discussion.graphObject("comments").graphInt("totalCount"),
             answerId = discussion.answerId(),
         )
     }
@@ -348,7 +344,7 @@ class DiscussionRepository(
                         before?.let { put("before", it) }
                     },
                 )
-            val connection = data.graphObject("node").graphObject(field)
+            val connection = data.repositoryResource("node").graphObject(field)
             ThreadPage(
                 connection.graphNodes().map {
                     if (replies) it.comment() else it.commentWithReplySummary()
@@ -424,29 +420,36 @@ private fun JsonObject.answerId(): String? =
         else -> throw SerializationException("Missing discussion answer field")
     }
 
-private fun JsonObject.replyCount() =
-    this["totalCount"]?.jsonPrimitive?.intOrNull ?: throw GithubPageException()
+private const val PollFields =
+    """
+    id question viewerHasVoted totalVoteCount viewerCanVote
+    options(first: 100) { totalCount nodes { id option viewerHasVoted totalVoteCount } }
+"""
 
-private fun JsonObject.discussionPoll() =
+internal fun JsonObject.discussionPoll() =
     GithubDiscussionPoll(
         id = graphRequiredText("id"),
         question = graphRequiredText("question"),
-        viewerHasVoted = graphRequiredText("viewerHasVoted").toBooleanStrict(),
-        totalVoteCount =
-            graphRequiredText("totalVoteCount").toIntOrNull() ?: throw GithubPageException(),
-        viewerCanVote = graphRequiredText("viewerCanVote").toBooleanStrict(),
-        options =
-            graphObject("options").graphNodes().map {
-                GithubDiscussionPollOption(
-                    id = it.graphRequiredText("id"),
-                    option = it.graphRequiredText("option"),
-                    viewerHasVoted = it.graphRequiredText("viewerHasVoted").toBooleanStrict(),
-                    totalVoteCount =
-                        it.graphRequiredText("totalVoteCount").toIntOrNull()
-                            ?: throw GithubPageException(),
-                )
-            },
+        viewerHasVoted = graphBoolean("viewerHasVoted"),
+        totalVoteCount = graphInt("totalVoteCount"),
+        viewerCanVote = graphBoolean("viewerCanVote"),
+        options = graphNullableObject("options")?.pollOptions().orEmpty(),
     )
+
+private fun JsonObject.pollOptions(): List<GithubDiscussionPollOption> {
+    // 只展示完整的投票选项，缺项时保留讨论并交给网页处理。
+    val nodes = this["nodes"] as? JsonArray ?: return emptyList()
+    if (nodes.size != graphInt("totalCount") || JsonNull in nodes) return emptyList()
+    return nodes.map {
+        val option = it as? JsonObject ?: throw GithubPageException()
+        GithubDiscussionPollOption(
+            id = option.graphRequiredText("id"),
+            option = option.graphRequiredText("option"),
+            viewerHasVoted = option.graphBoolean("viewerHasVoted"),
+            totalVoteCount = option.graphInt("totalVoteCount"),
+        )
+    }
+}
 
 private const val AddDiscussionPollVote =
     """
@@ -454,10 +457,7 @@ private const val AddDiscussionPollVote =
         addDiscussionPollVote(input: { pollOptionId: ${'$'}option_id }) {
             pollOption {
                 id
-                poll {
-                    id question viewerHasVoted totalVoteCount viewerCanVote
-                    options(first: 8) { nodes { id option viewerHasVoted totalVoteCount } }
-                }
+                poll { $PollFields }
             }
         }
     }
@@ -473,7 +473,7 @@ private fun JsonObject.commentWithReplySummary(): GithubDiscussionComment {
                 avatarUrl = author.graphText("avatarUrl"),
             )
         }
-    return comment(replies.replyCount(), authors)
+    return comment(replies.graphInt("totalCount"), authors)
         .copy(
             recentReplyAnchors =
                 replies.graphNodes().mapNotNull {

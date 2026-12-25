@@ -22,10 +22,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -33,11 +35,20 @@ import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import kotlin.math.roundToInt
 import moe.yumeyuka.yumehub.ui.navigation.readingItem
 import moe.yumeyuka.yumehub.ui.navigation.readingItems
 import moe.yumeyuka.yumehub.ui.platform.rememberPageLinkHandler
 
 internal val ReadingGroupShape: Shape = ContinuousRoundedRectangle(26.dp)
+
+/** 交接播放时按进度裁出高度；只重排/裁剪，不缩放或模糊文字。 */
+internal fun Modifier.revealHeight(progress: () -> Float): Modifier =
+    clipToBounds().layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val height = (placeable.height * progress().coerceIn(0f, 1f)).roundToInt()
+        layout(placeable.width, height) { placeable.placeRelative(0, 0) }
+    }
 
 /** A receipt belongs to a mounted renderer, not just to data in a cache. */
 internal class ReadingReceipt {
@@ -318,6 +329,8 @@ fun LazyListScope.markdownReadingGroup(
             }
         }
     }
+    val revealActive = document.revealActive
+    val revealProgress = document.revealProgress
     readingItems(
         count = document.blockCount,
         key = { index -> "$keyPrefix:block:${document.blockKey(index)}" },
@@ -325,7 +338,8 @@ fun LazyListScope.markdownReadingGroup(
     ) { index ->
         val layoutDirection = LocalLayoutDirection.current
         val isFirst = index == 0 && header == null
-        val isLast = index == document.blockCount - 1 && footer == null
+        val revealing = revealActive?.value == true && revealProgress != null
+        val isLast = index == document.blockCount - 1 && footer == null && !revealing
         val startPad = bodyPadding.calculateLeftPadding(layoutDirection)
         val endPad = bodyPadding.calculateRightPadding(layoutDirection)
         val topPad = if (index == 0) bodyPadding.calculateTopPadding() else 0.dp
@@ -341,6 +355,23 @@ fun LazyListScope.markdownReadingGroup(
                     .padding(start = startPad, end = endPad, top = topPad, bottom = bottomPad),
             ) {
                 document.Block(index, Modifier.fillMaxWidth())
+            }
+        }
+    }
+    if (revealActive != null && revealProgress != null) {
+        readingItem(key = "$keyPrefix:reveal", contentType = "markdown-card-reveal") {
+            if (revealActive.value) {
+                ReadingCardSlice(
+                    topRounded = false,
+                    bottomRounded = footer == null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().revealHeight { 1f - revealProgress.value },
+                    ) {
+                        placeholder()
+                    }
+                }
             }
         }
     }

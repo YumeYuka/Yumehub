@@ -1,7 +1,7 @@
 package moe.yumeyuka.markdown.compose
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +31,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -170,6 +171,7 @@ private fun NativeHtmlContainer(
         remember(style, density.density, density.fontScale) { HtmlCssTypography(style, density) }
     val minimumHeight = with(density) { 1.toDp() }
     val latestActions by rememberUpdatedState(actions)
+    val viewportWidthCssPx = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
     var ready by remember(content, documentRevision) { mutableStateOf(false) }
     var requestedAnchor by
         remember(content, documentRevision, scrollToAnchor) { mutableStateOf(scrollToAnchor) }
@@ -195,7 +197,7 @@ private fun NativeHtmlContainer(
         withFrameNanos {}
         requesters[target.nodeKey]?.bringIntoView()
     }
-    BoxWithConstraints(
+    Box(
         modifier =
             modifier.fillMaxWidth().heightIn(min = minimumHeight).onGloballyPositioned { coordinates
                 ->
@@ -206,7 +208,6 @@ private fun NativeHtmlContainer(
             },
         propagateMinConstraints = true,
     ) {
-        val viewportWidthCssPx = maxWidth.value
         val context =
             remember(
                 style,

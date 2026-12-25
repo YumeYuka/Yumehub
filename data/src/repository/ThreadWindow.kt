@@ -9,14 +9,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 
 internal data class ThreadPage<T>(val items: List<T>, val before: String?, val after: String?)
 
 internal fun JsonObject.threadCursor(previous: Boolean): String? {
     val flag = if (previous) "hasPreviousPage" else "hasNextPage"
-    val more = (get(flag) as? JsonPrimitive)?.booleanOrNull ?: throw GithubPageException()
+    val more = graphBoolean(flag)
     return if (more) graphRequiredText(if (previous) "startCursor" else "endCursor") else null
 }
 

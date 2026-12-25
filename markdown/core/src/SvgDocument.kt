@@ -534,6 +534,8 @@ internal fun parseSvgViewBox(value: String): SvgViewBox? {
     if (tokens.size != 4) return null
     val numbers = tokens.map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null }
     if (numbers[2] <= 0f || numbers[3] <= 0f) return null
+    val ratio = numbers[2] / numbers[3]
+    if (!ratio.isFinite() || ratio <= 0f) return null
     return SvgViewBox(numbers[0], numbers[1], numbers[2], numbers[3])
 }
 

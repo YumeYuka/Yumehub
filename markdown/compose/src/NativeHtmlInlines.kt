@@ -3,6 +3,7 @@ package moe.yumeyuka.markdown.compose
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -29,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.AnnotatedString
@@ -85,10 +88,6 @@ internal fun NativeHtmlText(
     val density = LocalDensity.current
     val resolver = LocalFontFamilyResolver.current
     val scope = rememberCoroutineScope()
-    val tabWidths =
-        remember(context.layoutCache, nodes) {
-            context.layoutCache.tabWidths("tabs:${nodes.firstOrNull()?.key.orEmpty()}")
-        }
     val openLink: (String) -> Unit = remember {
         { url ->
             if (url.startsWith('#')) latestContext.onOpenAnchor(url)
@@ -117,17 +116,24 @@ internal fun NativeHtmlText(
                 .build(nodes, preserveWhitespace)
         }
     val anchorKeys = remember(nodes) { inlineAnchorKeys(nodes) }
-    val requester = remember { BringIntoViewRequester() }
-    DisposableEffect(anchorKeys, context.anchorRequesters, requester) {
-        anchorKeys.forEach { context.anchorRequesters[it] = requester }
-        onDispose {
-            anchorKeys.forEach { key ->
-                if (context.anchorRequesters[key] === requester) {
-                    context.anchorRequesters.remove(key)
+    val requester =
+        remember(anchorKeys.isEmpty()) {
+            if (anchorKeys.isEmpty()) null else BringIntoViewRequester()
+        }
+    if (requester != null) {
+        DisposableEffect(anchorKeys, context.anchorRequesters, requester) {
+            anchorKeys.forEach { context.anchorRequesters[it] = requester }
+            onDispose {
+                anchorKeys.forEach { key ->
+                    if (context.anchorRequesters[key] === requester) {
+                        context.anchorRequesters.remove(key)
+                    }
                 }
             }
         }
     }
+    val anchorModifier =
+        if (requester == null) Modifier else Modifier.bringIntoViewRequester(requester)
     val rootElement = nodes.singleOrNull() as? HtmlElement
     val textStyle =
         context.textStyle.copy(
@@ -151,7 +157,7 @@ internal fun NativeHtmlText(
                 content.text,
                 textStyle,
                 exclusion,
-                modifier.bringIntoViewRequester(requester),
+                modifier.then(anchorModifier),
             )
             return
         }
@@ -163,7 +169,7 @@ internal fun NativeHtmlText(
             } else Modifier
         BasicText(
             text = content.text,
-            modifier = modifier.then(pillModifier).bringIntoViewRequester(requester),
+            modifier = modifier.then(pillModifier).then(anchorModifier),
             style = textStyle,
             softWrap = !context.inCode || context.wrapCode,
             maxLines = maxLines,
@@ -172,6 +178,12 @@ internal fun NativeHtmlText(
         )
         return
     }
+    val tabWidths =
+        if (content.tabs.isEmpty()) null
+        else
+            remember(context.layoutCache, nodes) {
+                context.layoutCache.tabWidths("tabs:${nodes.firstOrNull()?.key.orEmpty()}")
+            }
     val tabIntervals =
         if (content.tabs.isEmpty()) emptyMap()
         else {
@@ -204,9 +216,13 @@ internal fun NativeHtmlText(
     val renderInlineText: @Composable (Dp) -> Unit = { availableWidth ->
         val inlineContent = buildMap {
             content.objects.forEach { item ->
+                if (item.kind == InlineObjectKind.KEY) {
+                    put(item.id, inlineKeycap(item, context))
+                    return@forEach
+                }
                 if (item.kind == InlineObjectKind.MATH) {
-                    val source = item.element.semantic.math?.source.orEmpty()
-                    val formula = rememberFormula(source, context) ?: return@forEach
+                    val math = requireNotNull(item.element.semantic.math)
+                    val formula = rememberFormula(math, context) ?: return@forEach
                     with(density) {
                         val scale = minOf(1f, availableWidth.toPx() / formula.width)
                         put(
@@ -219,7 +235,7 @@ internal fun NativeHtmlText(
                                 ),
                             ) {
                                 FormulaCanvas(
-                                    source,
+                                    math.source,
                                     formula,
                                     Modifier.fillMaxSize()
                                         .then(
@@ -305,6 +321,7 @@ internal fun NativeHtmlText(
                                         } ?: Modifier,
                                 )
                         when (item.kind) {
+                            InlineObjectKind.KEY,
                             InlineObjectKind.MATH -> Unit
                             InlineObjectKind.IMAGE ->
                                 NativeHtmlImage(
@@ -331,7 +348,7 @@ internal fun NativeHtmlText(
                 )
             }
             content.tabs.forEach { tab ->
-                val width = tabWidths[tab.id] ?: tabIntervals.getValue(tab.style)
+                val width = tabWidths?.get(tab.id) ?: tabIntervals.getValue(tab.style)
                 put(
                     tab.id,
                     InlineTextContent(
@@ -346,14 +363,8 @@ internal fun NativeHtmlText(
                 )
             }
         }
-        // Android 的 Minimum 行高仍复用第一行的 metrics，后续高图片会被覆盖。
-        // 图片行让 ReplacementSpan 自然撑高；无图片的硬换行仍保留正文行高。
-        val hasMediaObjects =
-            remember(content.objects) {
-                content.objects.any {
-                    it.kind == InlineObjectKind.IMAGE || it.kind == InlineObjectKind.MEDIA
-                }
-            }
+        // Android 会复用第一行的行高，让图片和多层公式所在行按占位高度自然撑开。
+        val hasMediaObjects = content.objects.any { it.needsAvailableWidth }
         val paragraphText =
             remember(
                 content.text,
@@ -364,12 +375,7 @@ internal fun NativeHtmlText(
                 if (!hasMediaObjects) content.text
                 else {
                     val mediaIds =
-                        content.objects
-                            .filter {
-                                it.kind == InlineObjectKind.IMAGE ||
-                                    it.kind == InlineObjectKind.MEDIA
-                            }
-                            .mapTo(HashSet()) { it.id }
+                        content.objects.filter { it.needsAvailableWidth }.mapTo(HashSet()) { it.id }
                     AnnotatedString.Builder(content.text)
                         .apply {
                             val imageRanges =
@@ -426,27 +432,23 @@ internal fun NativeHtmlText(
             } else Modifier
         BasicText(
             text = paragraphText,
-            modifier =
-                exclusionModifier
-                    .then(modifier)
-                    .then(pillModifier)
-                    .bringIntoViewRequester(requester),
+            modifier = exclusionModifier.then(modifier).then(pillModifier).then(anchorModifier),
             style = paragraphStyle,
             inlineContent = inlineContent,
             softWrap = !context.inCode || context.wrapCode,
             maxLines = maxLines,
             onTextLayout = { layout ->
                 if (content.pills.isNotEmpty()) pillLayout = layout
-                if (content.tabs.isNotEmpty()) {
-                    val widths =
+                val widths = tabWidths
+                if (content.tabs.isNotEmpty() && widths != null) {
+                    val measured =
                         nativeTabWidths(layout, content.tabs, tabIntervals, placeholderIndexes)
                     scope.launch {
-                        widths.forEach { (id, width) ->
+                        measured.forEach { (id, width) ->
                             if (
-                                abs((tabWidths[id] ?: Float.NaN) - width) > 0.25f ||
-                                    tabWidths[id] == null
+                                abs((widths[id] ?: Float.NaN) - width) > 0.25f || widths[id] == null
                             ) {
-                                tabWidths[id] = width
+                                widths[id] = width
                             }
                         }
                     }
@@ -454,7 +456,10 @@ internal fun NativeHtmlText(
             },
         )
     }
-    if (content.objects.isNotEmpty() && context.allowSubcompose) {
+    // 公式和媒体需要按实际可用宽度缩放。
+    val needsContainerWidth =
+        context.allowSubcompose && content.objects.any { it.needsAvailableWidth }
+    if (needsContainerWidth) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val availableWidth =
                 if (maxWidth.value.isFinite() && maxWidth > 0.dp) maxWidth
@@ -594,10 +599,7 @@ private class NativeInlineBuilder(
         }
         if (element.semantic.kind == HtmlSemanticKind.MATH) {
             val mathSource = element.semantic.math?.source.orEmpty()
-            if (
-                !context.inCode &&
-                    moe.yumeyuka.markdown.core.parseMathExpression(mathSource) != null
-            ) {
+            if (!context.inCode && element.semantic.math?.expression != null) {
                 appendObject(element, InlineObjectKind.MATH, inherited)
             } else if (mathSource.isNotEmpty()) {
                 val start = text.length
@@ -638,7 +640,17 @@ private class NativeInlineBuilder(
                         else -> null
                     },
             )
-        val kind = inlineObjectKind(element)
+        val keyText =
+            if (element.tag == "kbd") (element.children.singleOrNull() as? HtmlText)?.text else null
+        val kind =
+            if (
+                !context.inCode &&
+                    !keyText.isNullOrBlank() &&
+                    keyText.length <= 32 &&
+                    '\n' !in keyText
+            )
+                InlineObjectKind.KEY
+            else inlineObjectKind(element)
         val start = text.length
         // Android 的 baselineShift 按 Span 层叠加，只在 sub/sup 本层写入增量。
         val wrapperStyle =
@@ -680,7 +692,9 @@ private class NativeInlineBuilder(
             when {
                 !context.inCode && (element.tag == "code" || element.tag == "tt") ->
                     pills += InlinePillRange(start, text.length, InlinePillKind.CODE)
-                element.tag == "kbd" ->
+                element.tag == "kbd" &&
+                    kind == null &&
+                    element.children.none { it is HtmlElement && it.tag == "kbd" } ->
                     pills += InlinePillRange(start, text.length, InlinePillKind.KBD)
             }
         }
@@ -695,6 +709,7 @@ private class NativeInlineBuilder(
         val id = "html-inline:${element.key}"
         val alternate =
             when (kind) {
+                InlineObjectKind.KEY -> element.textContent()
                 InlineObjectKind.MATH -> element.semantic.math?.source
                 InlineObjectKind.IMAGE -> element.attr("alt")
                 InlineObjectKind.TASK ->
@@ -794,7 +809,8 @@ private class NativeInlineBuilder(
                 "pre" -> SpanStyle(fontFamily = styles.typography.codeFontFamily)
                 "kbd" ->
                     SpanStyle(
-                        fontFamily = styles.typography.codeFontFamily,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
                         fontSize =
                             context.cssTypography.scaleFontSize(
                                 fontSize,
@@ -1078,14 +1094,107 @@ private data class InlineObject(
     val picture: HtmlElement?,
     val start: Int,
     val end: Int,
-)
+) {
+    val needsAvailableWidth: Boolean
+        get() =
+            kind == InlineObjectKind.IMAGE ||
+                kind == InlineObjectKind.MEDIA ||
+                kind == InlineObjectKind.MATH
+}
 
 private enum class InlineObjectKind {
     IMAGE,
+    KEY,
     MATH,
     TASK,
     ICON,
     MEDIA,
+}
+
+@Composable
+private fun inlineKeycap(item: InlineObject, context: NativeHtmlRenderContext): InlineTextContent {
+    val label = macKeyLabel(item.element.textContent())
+    val styles = context.style
+    val keyStyle = context.cssTypography.kbdStyle().copy(fontSize = item.style.fontSize)
+    val measurer = rememberTextMeasurer()
+    val keySize =
+        remember(measurer, label, keyStyle) {
+            measurer.measure(label, keyStyle, softWrap = false).size
+        }
+    return with(LocalDensity.current) {
+        val height = maxOf(22.dp, keySize.height.toDp() + 5.dp)
+        val width = maxOf(height, keySize.width.toDp() + 10.dp)
+        InlineTextContent(
+            Placeholder(
+                (width + 3.dp).toSp(),
+                height.toSp(),
+                PlaceholderVerticalAlign.TextCenter,
+            ),
+        ) {
+            Box(
+                Modifier.fillMaxSize().padding(horizontal = 1.5.dp).drawBehind {
+                    val radius = CornerRadius(styles.spacing.kbdRadius.toPx())
+                    val rim = 0.75.dp.toPx()
+                    val surface = Size(size.width - rim * 2, size.height - rim * 3)
+                    drawRoundRect(
+                        styles.palette.kbdBorder,
+                        cornerRadius = radius,
+                    )
+                    drawRoundRect(
+                        lerp(
+                            styles.palette.kbdBackground,
+                            Color.White,
+                            if (styles.palette.isDark) .06f else .55f,
+                        ),
+                        Offset(rim, rim),
+                        surface,
+                        radius,
+                    )
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(label, style = keyStyle, softWrap = false)
+            }
+        }
+    }
+}
+
+internal fun macKeyLabel(source: String): String {
+    val keys = source.trim().split('+')
+    if (keys.any { it.isBlank() }) return source
+    return keys
+        .mapIndexed { index, raw ->
+            when (raw.trim().lowercase()) {
+                "command",
+                "cmd" -> "⌘"
+                "shift" -> "⇧"
+                "option",
+                "opt",
+                "alt" -> "⌥"
+                "control",
+                "ctrl" -> "⌃"
+                "return",
+                "enter" -> "↩"
+                "tab" -> "⇥"
+                "esc",
+                "escape" -> "⎋"
+                "backspace" -> "⌫"
+                "delete",
+                "del" -> "⌦"
+                "left",
+                "arrowleft" -> "←"
+                "right",
+                "arrowright" -> "→"
+                "up",
+                "arrowup" -> "↑"
+                "down",
+                "arrowdown" -> "↓"
+                "caps lock",
+                "capslock" -> "⇪"
+                else -> if (index == keys.lastIndex) raw.trim() else return source
+            }
+        }
+        .joinToString("")
 }
 
 private data class InlineIntrinsicImage(val width: Int, val height: Int)

@@ -152,6 +152,8 @@ data class WorkRowProjection(
                 title = title ?: detail?.title ?: row.title,
                 state = if (isMerged) "closed" else state ?: detail?.state ?: row.state,
                 merged = isMerged,
+                draft = detail?.draft ?: row.draft,
+                stateReason = if (detail != null) detail.stateReason else row.stateReason,
                 labels = detail?.labels ?: row.labels,
                 bodyPreview = nextBody?.take(240) ?: row.bodyPreview,
                 subIssuesTotal = detail?.subIssuesTotal ?: row.subIssuesTotal,

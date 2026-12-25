@@ -196,7 +196,9 @@ enum class HtmlLineChange {
     DELETION,
 }
 
-data class HtmlMath(val source: String, val display: Boolean)
+data class HtmlMath(val source: String, val display: Boolean) {
+    val expression by lazy { parseMathExpression(source) }
+}
 
 data class HtmlMermaid(val source: String)
 

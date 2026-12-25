@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 
@@ -39,6 +40,13 @@ interface MarkdownBlockDocument {
     val loading: Boolean
     val blockCount: Int
     val documentKey: Any?
+
+    /** 首次从骨架交接正文时为非 null，宿主共用绘制进度，正文测量高度保持不变。 */
+    val revealActive: State<Boolean>?
+        get() = null
+
+    val revealProgress: State<Float>?
+        get() = null
 
     fun blockKey(index: Int): Any
 

@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import java.net.URI
+import java.net.URISyntaxException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** 解析系统默认浏览器；无主机名 https 只匹配通用浏览器，不会命中域名专属应用。 */
 fun defaultBrowserPackage(context: Context): String? =
@@ -15,18 +18,47 @@ fun defaultBrowserPackage(context: Context): String? =
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
         )
 
-/** 打开外部链接；网页链接固定交给系统默认浏览器，其他协议保持普通 ACTION_VIEW。 */
-fun openExternalUri(context: Context, url: String): Boolean {
-    val uri = Uri.parse(url)
-    val webUrl = isWebUri(uri)
-    val intent =
-        Intent(Intent.ACTION_VIEW, uri).apply {
-            if (webUrl) addCategory(Intent.CATEGORY_BROWSABLE)
-            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+/** 外部地址可能来自仓库内容或第三方检查，不能让任意协议进入系统 Intent。 */
+internal fun externalLink(url: String): URI? {
+    if (url.length > 32_768 || url.any { it.isISOControl() || it == '\\' }) return null
+    if (url.startsWith("mailto:", true)) {
+        val mail =
+            try {
+                URI(url)
+            } catch (_: URISyntaxException) {
+                return null
+            }
+        val address = mail.schemeSpecificPart.substringBefore('?')
+        return mail.takeIf {
+            mail.isOpaque &&
+                mail.fragment == null &&
+                '@' in address &&
+                !address.startsWith("//") &&
+                mail.schemeSpecificPart.none(Char::isISOControl)
         }
-    if (webUrl) {
-        intent.setPackage(defaultBrowserPackage(context) ?: return false)
     }
+    if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
+    return url.toHttpUrlOrNull()
+        ?.takeIf {
+            it.username.isEmpty() &&
+                it.password.isEmpty() &&
+                it.host != "appassets.androidplatform.net"
+        }
+        ?.toUri()
+}
+
+fun openExternalUri(context: Context, url: String): Boolean {
+    val link = externalLink(url) ?: return false
+    val uri = Uri.parse(link.toASCIIString()).normalizeScheme()
+    val intent =
+        if (link.scheme.equals("mailto", true)) {
+            Intent(Intent.ACTION_SENDTO, uri)
+        } else {
+            Intent(Intent.ACTION_VIEW, uri)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(defaultBrowserPackage(context) ?: return false)
+        }
+    if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return try {
         context.startActivity(intent)
         true
@@ -43,9 +75,6 @@ private fun resolveBrowserPackage(context: Context, intent: Intent): String? =
         ?.activityInfo
         ?.packageName
         ?.takeUnless(::isSystemResolver)
-
-private fun isWebUri(uri: Uri): Boolean =
-    uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)
 
 private fun isSystemResolver(packageName: String): Boolean = packageName in SYSTEM_RESOLVER_PACKAGES
 

@@ -1,13 +1,10 @@
 package moe.yumeyuka.yumehub.data.repository
 
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import moe.yumeyuka.yumehub.data.api.dto.CollaborationFilterOptions
 
 /** 仓库筛选选项按账号会话缓存；并发读取共享请求，容量不足只淘汰最久未使用项。 */
@@ -26,8 +23,8 @@ internal class FilterOptionsCache(
     private class Entry(val fetchedAt: Long, val value: CollaborationFilterOptions)
 
     private val entries = LinkedHashMap<Key, Entry>(16, 0.75f, true)
-    private val requests = mutableMapOf<Key, CompletableDeferred<CollaborationFilterOptions>>()
-    private val lock = Mutex()
+    private val requests = mutableMapOf<Key, CompletableDeferred<CollaborationFilterOptions?>>()
+    private val lock = Any()
 
     init {
         require(ttlMillis >= 0L)
@@ -48,55 +45,60 @@ internal class FilterOptionsCache(
                 name.lowercase(Locale.ROOT),
                 generation,
             )
-        var ownsRequest = false
-        val request = lock.withLock {
-            entries[key]?.let { entry ->
-                val age = clock() - entry.fetchedAt
-                if (age >= 0L && age < ttlMillis) return entry.value
-                entries.remove(key)
+        // The first reader can leave the screen while another reader still needs the options.
+        repeat(2) {
+            currentCoroutineContext().ensureActive()
+            read(key, load)?.let {
+                return it
             }
-            requests[key]
-                ?: CompletableDeferred<CollaborationFilterOptions>().also {
-                    requests[key] = it
-                    ownsRequest = true
-                }
         }
+        throw GithubPageException()
+    }
+
+    private suspend fun read(
+        key: Key,
+        load: suspend () -> CollaborationFilterOptions,
+    ): CollaborationFilterOptions? {
+        var ownsRequest = false
+        val request =
+            synchronized(lock) {
+                entries[key]?.let { entry ->
+                    val age = clock() - entry.fetchedAt
+                    if (age >= 0L && age < ttlMillis) return entry.value
+                    entries.remove(key)
+                }
+                requests[key]
+                    ?: CompletableDeferred<CollaborationFilterOptions?>().also {
+                        requests[key] = it
+                        ownsRequest = true
+                    }
+            }
         if (!ownsRequest) return request.await()
         try {
             val value = load()
             currentCoroutineContext().ensureActive()
-            lock.withLock {
-                entries[key] = Entry(clock(), value)
-                while (entries.size > maxEntries) {
-                    val oldest = entries.entries.iterator()
-                    oldest.next()
-                    oldest.remove()
+            val current =
+                synchronized(lock) {
+                    if (!requests.remove(key, request)) return@synchronized null
+                    entries[key] = Entry(clock(), value)
+                    while (entries.size > maxEntries) entries.remove(entries.keys.first())
+                    value
                 }
-            }
-            request.complete(value)
-            return value
+            request.complete(current)
+            return current
         } catch (error: Throwable) {
-            request.completeExceptionally(error)
+            synchronized(lock) { requests.remove(key, request) }
+            if (error is CancellationException) request.complete(null)
+            else request.completeExceptionally(error)
             throw error
-        } finally {
-            // 请求拥有者取消时也释放占位；等待者取消不会中止共享请求。
-            withContext(NonCancellable) {
-                lock.withLock { if (requests[key] === request) requests.remove(key) }
-            }
         }
     }
 
     suspend fun invalidate(owner: String, name: String) {
-        val normalizedOwner = owner.lowercase(Locale.ROOT)
-        val normalizedName = name.lowercase(Locale.ROOT)
-        lock.withLock {
-            val iterator = entries.keys.iterator()
-            while (iterator.hasNext()) {
-                val key = iterator.next()
-                if (key.owner == normalizedOwner && key.name == normalizedName) {
-                    iterator.remove()
-                }
-            }
+        fun matches(key: Key) = key.owner.equals(owner, true) && key.name.equals(name, true)
+        synchronized(lock) {
+            entries.keys.removeAll(::matches)
+            requests.keys.removeAll(::matches)
         }
     }
 }

@@ -65,7 +65,7 @@ class CommitRepository(
                     .trimIndent(),
                 variables(owner, name, ref),
             )
-        val commit = data.graphObject("repository").graphObject("object")
+        val commit = data.repositoryResource().repositoryResource("object")
         val oid = commit.graphRequiredText("oid")
         if (!oid.startsWith(ref, ignoreCase = true)) throw GithubPageException()
         val author = commit["author"] as? JsonObject
@@ -134,7 +134,7 @@ class CommitRepository(
                     .trimIndent()
             val load: suspend (String?) -> GithubGraphQlPage<RepositoryActivityEntry> = { after ->
                 val data = session.execute(query, variables(owner, name, oid, after))
-                val commit = data.graphObject("repository").graphObject("object")
+                val commit = data.repositoryResource().repositoryResource("object")
                 if (commit.graphRequiredText("oid") != oid) throw GithubPageException()
                 val connection = commit.graphObject(field)
                 GithubGraphQlPage(

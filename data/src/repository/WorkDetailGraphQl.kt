@@ -213,8 +213,8 @@ internal class WorkDetailGraphQl(
 
     suspend fun detail(): CollaborationItemDto {
         val data = session.execute(DetailQuery, variables())
-        val repo = data.graphObject("repository")
-        val node = repo.graphObject("issueOrPullRequest")
+        val repo = data.repositoryResource()
+        val node = repo.repositoryResource("issueOrPullRequest")
         node.requireWorkDetailKind(kind, number)
         val isPull = kind == CollaborationKind.PullRequest
         val labels = linkedMapOf<String, CollaborationLabelDto>()
@@ -237,7 +237,7 @@ internal class WorkDetailGraphQl(
                             put("after", next)
                         },
                     )
-                    .graphObject("node")
+                    .repositoryResource("node")
             if (current.graphRequiredText("updatedAt") != node.graphRequiredText("updatedAt")) {
                 throw WorkDetailReviewChangedException()
             }
@@ -275,6 +275,7 @@ internal class WorkDetailGraphQl(
             state =
                 (node.graphText("issueState") ?: node.graphRequiredText("pullRequestState"))
                     .lowercase(Locale.ROOT),
+            stateReason = node.graphText("stateReason"),
             body = node.graphText("body") ?: throw GithubPageException(),
             bodyHtml = bodyHtml,
             taskProgress = bodyHtml?.workTaskProgress(),
@@ -359,7 +360,7 @@ internal class WorkDetailGraphQl(
                 },
             )
         val field = if (kind == CollaborationKind.Issue) "issue" else "pullRequest"
-        val workItem = data.graphObject("repository").graphObject(field)
+        val workItem = data.repositoryResource().repositoryResource(field)
         val connection = workItem.graphObject("timelineItems")
         val info = connection.graphObject("pageInfo")
         return ThreadPage(
@@ -392,7 +393,7 @@ internal class WorkDetailGraphQl(
                     .trimIndent(),
                 variables { put("after", after?.let(::JsonPrimitive) ?: JsonNull) },
             )
-        val request = data.graphObject("repository").graphObject("pullRequest")
+        val request = data.repositoryResource().repositoryResource("pullRequest")
         if (request.graphRequiredText("headRefOid") != head)
             throw WorkDetailReviewChangedException()
         val connection = request.graphObject("commits")
@@ -413,7 +414,7 @@ internal class WorkDetailGraphQl(
                     put("after", after?.let(::JsonPrimitive) ?: JsonNull)
                 },
             )
-        val request = data.graphObject("repository").graphObject("pullRequest")
+        val request = data.repositoryResource().repositoryResource("pullRequest")
         if (request.graphRequiredText("headRefOid") != head)
             throw WorkDetailReviewChangedException()
         val commit =
@@ -577,7 +578,7 @@ internal class WorkDetailGraphQl(
                     .trimIndent(),
                 buildJsonObject { put("id", id) },
             )
-        return comment(data.graphObject("node"))
+        return comment(data.repositoryResource("node"))
     }
 
     suspend fun deleteComment(id: String) {
@@ -921,7 +922,7 @@ private val DetailQuery =
             issueOrPullRequest(number: ${'$'}number) {
                 __typename
                 ... on Issue {
-                    $WorkFields issueState: state viewerCanType
+                    $WorkFields issueState: state stateReason viewerCanType
                     issueType { name color }
                     assignedActors(first: 10) { nodes { ... on Actor { login } } }
                 }

@@ -2,6 +2,7 @@ package moe.yumeyuka.markdown.core
 
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -11,9 +12,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
 import org.jsoup.nodes.DataNode
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import org.jsoup.parser.Parser
+import org.jsoup.parser.StreamParser
 
 /** 只消费服务端 HTML；不解析 Markdown、不执行脚本，也不请求网络。 */
 object GithubHtmlParser {
@@ -61,20 +65,16 @@ private class ParseSession(private val options: HtmlParseOptions) {
     private val ancestorStack = ArrayList<String>()
     private var taskCount = 0
     private var hasRemoteImages = false
+    private var remainingNodes = options.maxNodes
 
     fun parse(html: String): HtmlDocument {
-        val document = Jsoup.parseBodyFragment(html)
+        val document = parseBody(html)
         document.outputSettings().prettyPrint(false)
         val body = document.body()
         validateTree(body)
         sanitize(body)
         markViewerMentions(body)
-        val children =
-            freeze(
-                body.childNodes().mapIndexedNotNull { i, node ->
-                    convert(node, "n$i")
-                },
-            )
+        val children = convertChildren(body, "n")
         return HtmlDocument(
             children = children,
             anchors = freezeMap(anchors),
@@ -107,15 +107,27 @@ private class ParseSession(private val options: HtmlParseOptions) {
         }
     }
 
+    private fun parseBody(html: String): Document {
+        // Ordinary fragments cannot contain more than one explicit element per three characters.
+        // On large inputs stop before jsoup allocates the whole tree of e.g. a million <br> tags.
+        if (html.length / 3 < options.maxNodes) return Jsoup.parseBodyFragment(html)
+        val shell = Document.createShell("")
+        val body = shell.body()
+        StreamParser(Parser.htmlParser()).parseFragment(html, body, "").use { stream ->
+            var elements = 0
+            for (element in stream) {
+                if (element !is Document && ++elements > options.maxNodes)
+                    throw HtmlParseException("HTML 节点数超过允许范围")
+            }
+            body.appendChildren(stream.completeFragment())
+        }
+        return shell
+    }
+
     private fun validateTree(body: Element) {
-        val pending = ArrayDeque<Pair<Node, Int>>()
-        pending.add(body to 0)
-        var count = 0
-        while (pending.isNotEmpty()) {
-            val (node, depth) = pending.removeLast()
-            if (++count > options.maxNodes) throw HtmlParseException("HTML 节点数超过允许范围")
+        body.traverse { _, depth ->
+            if (--remainingNodes < 0) throw HtmlParseException("HTML 节点数超过允许范围")
             if (depth > options.maxDepth) throw HtmlParseException("HTML 嵌套深度超过允许范围")
-            node.childNodes().forEach { pending.add(it to depth + 1) }
         }
     }
 
@@ -268,12 +280,55 @@ private class ParseSession(private val options: HtmlParseOptions) {
         diagnostics += HtmlDiagnostic(HtmlDiagnosticKind.REMOVED_ATTRIBUTE, "", name)
     }
 
-    private fun convert(node: Node, key: String): HtmlNode? =
-        when (node) {
-            is TextNode -> HtmlText(key, node.wholeText)
-            is Element -> convertElement(node, key)
-            else -> null
+    private fun convertChildren(parent: Element, prefix: String): List<HtmlNode> {
+        val prose =
+            parent.normalName() in ProseTags &&
+                parent !in specialSources &&
+                ancestorStack.size + 2 <= options.maxDepth
+        val result = mutableListOf<HtmlNode>()
+        parent.childNodes().forEachIndexed { i, node ->
+            val key = "$prefix$i"
+            when (node) {
+                is Element -> result += convertElement(node, key)
+                is TextNode -> {
+                    val text = node.wholeText
+                    if (prose && remainingNodes > 0 && ('$' in text || '\\' in text)) {
+                        appendProse(result, key, text)
+                    } else result += HtmlText(key, text)
+                }
+            }
         }
+        return freeze(result)
+    }
+
+    // Some HTML fragments retain the original delimiters. Never scan through tags or code.
+    private fun appendProse(result: MutableList<HtmlNode>, key: String, text: String) {
+        var start = 0
+        for (match in ProseFormula.findAll(text)) {
+            val raw = match.value
+            val display = raw.startsWith("$$") || raw.startsWith("\\[")
+            val math = HtmlMath(stripMathDelimiters(raw), display)
+            if (math.expression == null) continue
+            val offset = match.range.first
+            val end = match.range.last + 1
+            val cost = 1 + (if (offset > start) 1 else 0) + (if (end < text.length) 1 else 0)
+            if (cost > remainingNodes) break
+            remainingNodes -= cost
+            if (offset > start) result += HtmlText("$key.$start", text.substring(start, offset))
+            val id = "$key.$offset"
+            result +=
+                HtmlElement(
+                    id,
+                    "math-renderer",
+                    emptyMap(),
+                    listOf(HtmlText("$id.0", math.source)),
+                    HtmlSemantic(HtmlSemanticKind.MATH, math = math),
+                )
+            start = end
+        }
+        if (start < text.length)
+            result += HtmlText(if (start == 0) key else "$key.$start", text.substring(start))
+    }
 
     private fun convertElement(
         element: Element,
@@ -303,11 +358,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
         ancestorStack.add(key)
         val children =
             try {
-                freeze(
-                    element.childNodes().mapIndexedNotNull { i, child ->
-                        convert(child, "$key.$i")
-                    },
-                )
+                convertChildren(element, "$key.")
             } finally {
                 ancestorStack.removeAt(ancestorStack.lastIndex)
             }
@@ -418,19 +469,40 @@ private class ParseSession(private val options: HtmlParseOptions) {
     private fun specialSource(element: Element): SpecialSource? {
         val tag = element.normalName()
         val classes = if (element.hasAttr("class")) element.classNames() else emptySet()
-        val math = tag == "math-renderer" || tag == "math" || classes.any { it in MathClasses }
+        val language =
+            if (tag == "pre") {
+                val code = element.children().firstOrNull { it.normalName() == "code" }
+                firstAttribute(element, "lang", "data-lang", "data-language")
+                    ?: code?.let { firstAttribute(it, "lang", "data-lang", "data-language") }
+                    ?: code
+                        ?.classNames()
+                        ?.firstOrNull {
+                            it.startsWith("language-") || it.startsWith("lang-")
+                        }
+                        ?.substringAfter('-')
+            } else null
+        val mathBlock =
+            language.equals("math", true) ||
+                classes.any { it in DisplayMathClasses } ||
+                element.attr("data-type").equals("math", true)
+        val math =
+            mathBlock ||
+                tag == "math-renderer" ||
+                tag == "math" ||
+                classes.any { it in MathClasses }
         if (math) {
             val source =
                 firstAttribute(element, "data-math", "data-latex", "data-source", "data-code")
                     ?: element.selectFirst("annotation[encoding=application/x-tex]")?.wholeText()
-                    ?: element.selectFirst(".math")?.wholeText()
+                    ?: element.selectFirst(".math, pre")?.wholeText()
                     ?: element.wholeText()
             val dataType = element.attr("data-type").lowercase()
             val display =
                 dataType == "display" ||
                     dataType == "block" ||
                     element.attr("display") == "block" ||
-                    classes.any { it in DisplayMathClasses } ||
+                    mathBlock ||
+                    tag == "pre" ||
                     source.trim().startsWith("$$") ||
                     source.trim().startsWith("\\[")
             val stripped = stripMathDelimiters(source)
@@ -440,8 +512,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
         val mermaidMarker =
             element.attr("data-type").equals("mermaid", true) ||
                 classes.any { it in MermaidClasses } ||
-                (tag == "pre" &&
-                    element.selectFirst("code.language-mermaid, code.lang-mermaid") != null)
+                language.equals("mermaid", true)
         val carrier =
             if (mermaidMarker && !element.hasAttr("data-json")) {
                 element.selectFirst(
@@ -452,7 +523,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
         val jsonValue =
             if (json != null) {
                 try {
-                    Json.parseToJsonElement(json)
+                    EnrichmentJson.parseToJsonElement(json)
                 } catch (_: SerializationException) {
                     if (mermaidMarker) invalidMetadata("data-json is not valid JSON")
                     null
@@ -471,7 +542,7 @@ private class ParseSession(private val options: HtmlParseOptions) {
                 jsonValue?.let { jsonSource(it) }
                     ?: firstAttribute(carrier, "data-source", "data-code")
                     ?: plain
-                    ?: element.selectFirst("pre code")?.wholeText()
+                    ?: element.selectFirst("pre code, pre")?.wholeText()
                     ?: element.wholeText()
             if (source.isBlank()) invalidMetadata("mermaid source missing")
             return SpecialSource(mermaid = HtmlMermaid(source))
@@ -486,18 +557,20 @@ private class ParseSession(private val options: HtmlParseOptions) {
 
 private data class SpecialSource(val math: HtmlMath? = null, val mermaid: HtmlMermaid? = null)
 
-private fun jsonSource(json: JsonElement, depth: Int = 0): String? {
-    if (depth >= 64) throw HtmlParseException("JSON 元数据嵌套深度超过允许范围")
+@OptIn(ExperimentalSerializationApi::class)
+private val EnrichmentJson = Json { maxNestingDepth = 64 }
+
+private fun jsonSource(json: JsonElement): String? {
     return when (json) {
         is JsonPrimitive -> json.takeIf { it.isString }?.content
-        is JsonArray -> json.firstNotNullOfOrNull { jsonSource(it, depth + 1) }
+        is JsonArray -> json.firstNotNullOfOrNull { jsonSource(it) }
         is JsonObject -> {
             val direct = JsonSourceDirectKeys.firstNotNullOfOrNull { key ->
                 (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
             }
             direct
                 ?: JsonSourceNestedKeys.firstNotNullOfOrNull { key ->
-                    json[key]?.let { jsonSource(it, depth + 1) }
+                    json[key]?.let { jsonSource(it) }
                 }
         }
     }
@@ -506,6 +579,11 @@ private fun jsonSource(json: JsonElement, depth: Int = 0): String? {
 private val JsonSourceDirectKeys = listOf("source", "code", "raw", "text")
 private val JsonSourceNestedKeys = listOf("data", "payload", "content")
 private val MathDelimiters = listOf("$$" to "$$", "\\[" to "\\]", "\\(" to "\\)", "$" to "$")
+private val ProseTags = setOf("body", "p", "li", "td", "th")
+private val ProseFormula =
+    Regex(
+        """(?<![\\$])(?:\$\$[^$]{1,1024}\$\$|\$(?!\s)[^$\r\n]{1,1024}(?<![\s\\])\$(?![\d$])|\\\(.{1,1024}?\\\)|\\\[[\s\S]{1,1024}?\\\])""",
+    )
 
 private fun firstAttribute(element: Element, vararg names: String): String? =
     names.firstNotNullOfOrNull {
@@ -957,7 +1035,15 @@ private val TaskClasses =
     setOf("task-list-item-checkbox", "tlb-checkbox", "tlb-issue-reference-number")
 private val MathClasses =
     setOf("math", "math-inline", "math-display", "js-inline-math", "js-display-math")
-private val DisplayMathClasses = setOf("math-display", "js-display-math", "display-math")
+private val DisplayMathClasses =
+    setOf(
+        "math-display",
+        "js-display-math",
+        "display-math",
+        "highlight-source-math",
+        "language-math",
+        "lang-math",
+    )
 private val MermaidClasses =
     setOf("mermaid", "language-mermaid", "lang-mermaid", "highlight-source-mermaid")
 

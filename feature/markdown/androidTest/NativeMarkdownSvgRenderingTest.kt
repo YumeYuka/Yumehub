@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
@@ -203,6 +204,68 @@ class NativeMarkdownSvgRenderingTest {
         }
         compose.mainClock.autoAdvance = true
         compose.runOnIdle { assertTrue(webViews(compose.activity.window.decorView).isEmpty()) }
+        assertEquals(0, failures.get())
+    }
+
+    @Test
+    fun animatedTextStaysPixelIdenticalWhenTimelineStops() {
+        val intrinsic = AtomicInteger()
+        val failures = AtomicInteger()
+        val source =
+            """<svg width="400" height="100">
+                <text x="20" y="70" font-family="sans-serif" font-size="40" fill="#00aa00">Hello 世界
+                    <animate attributeName="font-size" values="10;40;40" dur="2s" fill="freeze"/>
+                </text>
+                <rect y="80" width="400" height="10" fill="#0000ff">
+                    <animate attributeName="width" values="0;400;400" dur="2s" fill="freeze"/>
+                </rect>
+            </svg>"""
+        compose.mainClock.autoAdvance = false
+        showFixture(source, 240, 60, intrinsic, failures)
+        compose.waitUntil(10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            if (intrinsic.get() == 0) return@waitUntil false
+            val image = capture()
+            val bar = colorBounds(image) { r, g, b -> b > .7f && r < .3f && g < .3f }
+            bar != null && bar.right in 1..image.width / 3
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        val before = capture()
+        assertNotNull(colorBounds(before) { r, g, b -> g > .45f && r < .3f && b < .3f })
+        compose.mainClock.advanceTimeBy(1200)
+        assertTrue(
+            "The last keyframe changed when playback stopped",
+            before.asAndroidBitmap().sameAs(capture().asAndroidBitmap()),
+        )
+        compose.mainClock.autoAdvance = true
+        assertEquals(0, failures.get())
+    }
+
+    @Test
+    fun rasterTimelineDrawsExactEndpointBetweenFrameBuckets() {
+        val intrinsic = AtomicInteger()
+        val failures = AtomicInteger()
+        // xMinYMin uses the raster path. The last 2 ms fall after the last 33 ms sample.
+        val source =
+            """<svg width="400" height="100" viewBox="0 0 400 100" preserveAspectRatio="xMinYMin meet">
+                <rect x="0" width="40" height="40" fill="#0000ff">
+                    <animate attributeName="x" values="0;0;350" keyTimes="0;0.999;1" dur="2s" fill="freeze"/>
+                </rect>
+            </svg>"""
+        compose.mainClock.autoAdvance = false
+        showFixture(source, 240, 60, intrinsic, failures)
+        compose.waitUntil(10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            intrinsic.get() == 1
+        }
+        compose.mainClock.advanceTimeBy(2200)
+        compose.waitUntil(5000) {
+            compose.mainClock.advanceTimeByFrame()
+            val image = capture()
+            val bar = colorBounds(image) { r, g, b -> b > .7f && r < .3f && g < .3f }
+            bar != null && bar.left > image.width * 4 / 5
+        }
+        compose.mainClock.autoAdvance = true
         assertEquals(0, failures.get())
     }
 

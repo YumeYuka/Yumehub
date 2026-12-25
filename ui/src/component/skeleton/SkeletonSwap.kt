@@ -13,15 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
-import kotlin.math.abs
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
@@ -32,14 +28,10 @@ import moe.yumeyuka.yumehub.ui.navigation.LocalSkeletonEntrance
 /** 骨架交接的唯一时序与曲线；所有 Card、文档正文都从这里取参数。 */
 object SkeletonTiming {
     internal const val ShowDelayMillis = 120L
-    internal const val MinVisibleMillis = 420L
+    internal const val MinVisibleMillis = 240L
     internal const val MinPostEntryMillis = 220L
-    internal const val BodyStartScale = 0.99f
-    internal val BodyBlur = 4.dp
-    internal val SkeletonBlur = 3.dp
     internal val SwapSpec =
         spring(dampingRatio = 1.08f, stiffness = 220f, visibilityThreshold = 0.001f)
-    internal val MaxHeightTravel = 320.dp
 }
 
 private const val BodySlot = "skeleton-swap-body"
@@ -47,7 +39,7 @@ private const val PlaceholderSlot = "skeleton-swap-placeholder"
 
 /**
  * The static skeleton and body crossfade on one spring. Height changes follow that same progress
- * without reflowing the text; large changes snap by default.
+ * without reflowing, blurring or scaling the text.
  *
  * 首次呈现时不论数据是否已就绪都先出骨架再交接。恢复和追加沿用已呈现的列表身份。
  *
@@ -90,15 +82,15 @@ fun SkeletonSwap(
     val deferBody = contentPending || !routeReady && (entering || shownAt != null)
     val pending = loading || deferBody
     val waiting = pending || entering
-    val showSkeleton = entering || shownAt != null || !restoring && (!animate || !hasSettledBody)
+    val showSkeleton = entering || shownAt != null
     val reveal = if (shownAt != null && animate && !restoring) remember { Animatable(0f) } else null
 
     LaunchedEffect(waiting, entering, animate, hasSettledBody) {
         if (waiting) {
             reveal?.snapTo(0f)
             if (shownAt == null) {
-                if (restoring || animate && !entering && hasSettledBody)
-                    delay(SkeletonTiming.ShowDelayMillis)
+                // 首次加载先等一小段时间，解析/缓存命中时直接呈现正文，避免骨架闪现。
+                if (!entering) delay(SkeletonTiming.ShowDelayMillis)
                 shownAt = TimeSource.Monotonic.markNow()
             }
             if (entering) entryPending = false
@@ -175,41 +167,22 @@ fun SkeletonSwap(
                 handoff == null || target == reserved -> target
                 // Retarget the parent once, when the fade starts after its minimum visible time.
                 parentAnimatesHeight -> if (handoff.targetValue == 1f) target else reserved
-                abs(target - reserved) <= SkeletonTiming.MaxHeightTravel.roundToPx() ->
-                    lerp(reserved, target, handoff.value.coerceIn(0f, 1f))
-                else -> target
+                else -> lerp(reserved, target, handoff.value.coerceIn(0f, 1f))
             }
-        val bodyBlur = SkeletonTiming.BodyBlur.toPx()
-        val skeletonBlur = SkeletonTiming.SkeletonBlur.toPx()
         layout(width, height) {
             val progress = handoff?.value?.coerceIn(0f, 1f) ?: 0f
             when {
                 // Renderer readiness can depend on placement even before the document can draw.
                 waiting && loading -> body?.placeRelativeWithLayer(0, 0) { alpha = 0f }
                 handoff != null && progress > 0f ->
-                    body?.placeRelativeWithLayer(0, 0) {
-                        alpha = progress
-                        if (!parentAnimatesHeight) {
-                            val scale = lerp(SkeletonTiming.BodyStartScale, 1f, progress)
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        val radius = (1f - progress) * bodyBlur
-                        renderEffect =
-                            if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Decal) else null
-                    }
+                    body?.placeRelativeWithLayer(0, 0) { alpha = progress }
                 !hold -> body?.placeRelative(0, 0)
             }
             if (waiting) {
                 if (showSkeleton) skeleton?.placeRelative(0, 0)
                 else skeleton?.placeRelativeWithLayer(0, 0) { alpha = 0f }
             } else if (handoff != null && progress < 1f) {
-                skeleton?.placeRelativeWithLayer(0, 0) {
-                    alpha = 1f - progress
-                    val radius = progress * skeletonBlur
-                    renderEffect =
-                        if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Decal) else null
-                }
+                skeleton?.placeRelativeWithLayer(0, 0) { alpha = 1f - progress }
             }
         }
     }

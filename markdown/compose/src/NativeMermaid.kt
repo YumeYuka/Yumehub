@@ -3,10 +3,12 @@ package moe.yumeyuka.markdown.compose
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -20,6 +22,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
 import moe.yumeyuka.markdown.core.HtmlElement
 import moe.yumeyuka.markdown.core.MermaidDiagram.Direction
@@ -43,14 +47,18 @@ internal fun NativeMermaid(
     val unit = density.density
     val measurer = rememberTextMeasurer()
     val labels =
-        remember(diagram, measurer, palette) {
+        remember(diagram, measurer, palette, density) {
             (diagram.nodes.map { it.label } + diagram.edges.map { it.label })
                 .distinct()
                 .associateWith {
                     measurer.measure(
                         it,
-                        TextStyle(color = palette.textPrimary, fontSize = 14.sp),
-                        softWrap = false,
+                        TextStyle(
+                            color = palette.textPrimary,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        ),
+                        constraints = Constraints(maxWidth = (unit * 180).toInt()),
                     )
                 }
         }
@@ -59,25 +67,54 @@ internal fun NativeMermaid(
     val reverse = diagram.direction in setOf(Direction.RL, Direction.BT)
     val layers = diagram.nodes.groupBy { it.rank }
     val lanes = layers.values.maxOf { it.size }
+    val diameter =
+        diagram.nodes
+            .filter { it.shape == Shape.CIRCLE }
+            .maxOfOrNull {
+                val label = labels.getValue(it.label)
+                Offset(label.size.width.toFloat(), label.size.height.toFloat()).getDistance() +
+                    20 * unit
+            } ?: 0f
     val width =
-        diagram.nodes.maxOf {
-            labels.getValue(it.label).size.width * (if (it.shape == Shape.DECISION) 2f else 1f)
-        } + unit * 32
+        maxOf(
+            diameter,
+            diagram.nodes.maxOf {
+                labels.getValue(it.label).size.width * (if (it.shape == Shape.DECISION) 2f else 1f)
+            } + unit * 32,
+        )
     val height =
-        labels.values.maxOf { it.size.height } *
-            (if (diagram.nodes.any { it.shape == Shape.DECISION }) 2f else 1f) + unit * 20
+        maxOf(
+            diameter,
+            labels.values.maxOf { it.size.height } *
+                (if (diagram.nodes.any { it.shape == Shape.DECISION }) 2f else 1f) + unit * 20,
+        )
     val edgeWidth = diagram.edges.maxOfOrNull { labels.getValue(it.label).size.width } ?: 0
+    val edgeHeight =
+        diagram.edges
+            .filter { it.label.isNotEmpty() }
+            .maxOfOrNull { labels.getValue(it.label).size.height } ?: 0
     val stepX =
-        if (sequence) maxOf(width, edgeWidth.toFloat()) + unit * 32
+        if (sequence || !horizontal) maxOf(width, edgeWidth.toFloat() * 2) + unit * 32
         else width + edgeWidth + unit * 40
-    val stepY = height + unit * 44
-    val canvasWidth = if (horizontal) layers.size * stepX else lanes * stepX
-    val canvasHeight =
+    val stepY = height + unit * 44 + if (!horizontal && !sequence) edgeHeight else 0
+    val gridWidth = if (horizontal) layers.size * stepX else lanes * stepX
+    val gridHeight =
         when {
             sequence -> height + (diagram.edges.size + 1) * stepY
             horizontal -> lanes * stepY
             else -> layers.size * stepY
         }
+    val nodes = diagram.nodes.associateBy { it.id }
+    val outer =
+        diagram.edges
+            .withIndex()
+            .filter { (_, edge) ->
+                !sequence && nodes.getValue(edge.to).rank != nodes.getValue(edge.from).rank + 1
+            }
+            .map { it.index }
+    val track = unit * 18 + if (horizontal) edgeHeight else edgeWidth
+    val canvasWidth = gridWidth + if (horizontal) 0f else track * outer.size
+    val canvasHeight = gridHeight + if (horizontal) track * outer.size else 0f
     if (canvasWidth > 24000 || canvasHeight > 16000) {
         NativeHtmlCode(element = element, context = context, modifier = modifier, source = source)
         return
@@ -94,7 +131,10 @@ internal fun NativeMermaid(
                     else -> Offset(lane * stepX, rank * stepY)
                 }
         }
-    Box(modifier.horizontalScroll(rememberScrollState())) {
+    Box(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        contentAlignment = Alignment.Center,
+    ) {
         Canvas(
             Modifier.size(
                     with(density) { canvasWidth.toDp() },
@@ -115,7 +155,10 @@ internal fun NativeMermaid(
                         stroke,
                         pathEffect = dash,
                     )
-                if (node.shape == Shape.DECISION) {
+                if (node.shape == Shape.CIRCLE) {
+                    drawCircle(palette.codeBackground, diameter / 2, center)
+                    drawCircle(palette.link, diameter / 2, center, style = Stroke(stroke))
+                } else if (node.shape == Shape.DECISION) {
                     val diamond =
                         Path().apply {
                             moveTo(center.x - width / 2, center.y)
@@ -152,29 +195,54 @@ internal fun NativeMermaid(
             diagram.edges.forEachIndexed { index, edge ->
                 val from = centers.getValue(edge.from)
                 val to = centers.getValue(edge.to)
-                val shift =
-                    (if (horizontal) Offset(width / 2, 0f) else Offset(0f, height / 2)) *
+                val direction =
+                    (if (horizontal) Offset(1f, 0f) else Offset(0f, 1f)) *
                         (if (reverse) -1f else 1f)
+                val extent = if (horizontal) width / 2 else height / 2
+                fun radius(id: String) =
+                    if (nodes.getValue(id).shape == Shape.CIRCLE) diameter / 2 else extent
                 val y = height + (index + 1) * stepY
-                val a = if (sequence) Offset(from.x, y) else from + shift
-                val b = if (sequence) Offset(to.x, y) else to - shift
-                drawLine(
+                val a = if (sequence) Offset(from.x, y) else from + direction * radius(edge.from)
+                val b = if (sequence) Offset(to.x, y) else to - direction * radius(edge.to)
+                val lane = outer.indexOf(index)
+                val gap = extent + 12 * unit
+                val start = from + direction * gap
+                val end = to - direction * gap
+                val points =
+                    when {
+                        sequence -> listOf(a, b)
+                        lane < 0 -> listOf(a, start, end, b)
+                        else -> {
+                            val offset = (lane + .5f) * track
+                            fun outside(p: Offset) =
+                                if (horizontal) Offset(p.x, gridHeight + offset)
+                                else Offset(gridWidth + offset, p.y)
+                            listOf(a, start, outside(start), outside(end), end, b)
+                        }
+                    }
+                val lineWidth = if (edge.thick) stroke * 2 else stroke
+                val path =
+                    Path().apply {
+                        moveTo(a.x, a.y)
+                        for (i in 1..points.lastIndex) lineTo(points[i].x, points[i].y)
+                    }
+                drawPath(
+                    path,
                     palette.textSecondary,
-                    a,
-                    b,
-                    stroke,
-                    pathEffect = if (edge.dashed) dash else null,
+                    style = Stroke(lineWidth, pathEffect = if (edge.dashed) dash else null),
                 )
                 if (edge.arrow) {
-                    val tip = (b - a) / (b - a).getDistance() * (unit * 9)
+                    val tip =
+                        (if (sequence) (b - a) / (b - a).getDistance() else direction) * (unit * 9)
                     val wing = Offset(tip.y, -tip.x) * .5f
-                    drawLine(palette.textSecondary, b, b - tip + wing, stroke)
-                    drawLine(palette.textSecondary, b, b - tip - wing, stroke)
+                    drawLine(palette.textSecondary, b, b - tip + wing, lineWidth)
+                    drawLine(palette.textSecondary, b, b - tip - wing, lineWidth)
                 }
                 if (edge.label.isNotEmpty()) {
                     val label = labels.getValue(edge.label)
+                    val middle = points.size / 2
                     val pos =
-                        (a + b) * .5f -
+                        (points[middle - 1] + points[middle]) * .5f -
                             Offset(
                                 label.size.width / 2f,
                                 if (sequence) label.size.height + 4 * unit

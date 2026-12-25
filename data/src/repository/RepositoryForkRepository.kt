@@ -77,9 +77,13 @@ class RepositoryForkRepository(
                 node == JsonNull &&
                     response.errors.size == 1 &&
                     response.errors.single().let {
-                        (it.type ?: it.extensions?.graphText("type")) == "NOT_FOUND"
+                        it.failureType == "NOT_FOUND"
                     } -> false
-                else -> throw GithubPageException(response.errors.firstOrNull()?.message)
+                else ->
+                    throw GithubPageException(
+                        response.errors.firstOrNull()?.message,
+                        errors = response.errors,
+                    )
             }
         }
 

@@ -11,6 +11,17 @@ import org.junit.Test
 
 class NativeHtmlBlockSlicesTest {
     @Test
+    fun macKeyLabelsPreserveShortcutMeaning() {
+        assertEquals("⌃", macKeyLabel("Ctrl"))
+        assertEquals("⌘⇧P", macKeyLabel("Command + Shift + P"))
+        assertEquals("⌥↩", macKeyLabel("Option+Enter"))
+        assertEquals("C++", macKeyLabel("C++"))
+        assertEquals("A+B", macKeyLabel("A+B"))
+        assertEquals("Home", macKeyLabel("Home"))
+        assertEquals("Ctrl+C", GithubHtmlParser.parse("<kbd>Ctrl</kbd>+<kbd>C</kbd>").plainText)
+    }
+
+    @Test
     fun displaySourcesAreBlocksAndInlineMathStaysInTheSentence() {
         val html =
             """A <span class="math-inline">x</span> B<math-renderer data-type="display" data-math="a+b"></math-renderer><span class="mermaid">graph LR</span>"""

@@ -55,7 +55,7 @@ internal class WorkPropertiesGraphQl(
                     .trimIndent(),
                 variables(),
             )
-            .graphObject("repository")
+            .repositoryResource()
 
     private suspend fun connection(id: String, field: String, fields: String): List<JsonObject> {
         val result = mutableListOf<JsonObject>()
@@ -83,7 +83,7 @@ internal class WorkPropertiesGraphQl(
                             put("after", after?.let(::JsonPrimitive) ?: JsonNull)
                         },
                     )
-                    .graphObject("node")
+                    .repositoryResource("node")
                     .graphObject(field)
             result.addAll(data.graphNodes())
             after = data.graphCursor(after)
@@ -94,7 +94,7 @@ internal class WorkPropertiesGraphQl(
     }
 
     private fun JsonObject.target(): JsonObject =
-        graphObject("issueOrPullRequest").also {
+        repositoryResource("issueOrPullRequest").also {
             if (it.graphRequiredText("__typename") != type) throw WorkDetailTypeMismatchException()
         }
 
@@ -195,7 +195,7 @@ internal class WorkPropertiesGraphQl(
                         put("after", after?.let(::JsonPrimitive) ?: JsonNull)
                     },
                 )
-                .graphObject("repository")
+                .repositoryResource()
                 .graphObject("assignableUsers")
         return GithubGraphQlPage(
             page.graphNodes().map { option(it, "login").copy(kind = "User") },
@@ -384,7 +384,7 @@ internal class WorkPropertiesGraphQl(
                     put("after", after?.let(::JsonPrimitive) ?: JsonNull)
                 },
             )
-        val currentIssueId = data.graphObject("repository").target().graphRequiredText("id")
+        val currentIssueId = data.repositoryResource().target().graphRequiredText("id")
         val connection = data.graphObject("search")
         val items =
             connection
@@ -436,8 +436,8 @@ internal class WorkPropertiesGraphQl(
                         .trimIndent(),
                     variables(),
                 )
-                .graphObject("repository")
-                .graphObject("issueOrPullRequest")
+                .repositoryResource()
+                .repositoryResource("issueOrPullRequest")
                 .graphObject("timelineItems")
                 .graphNodes()
         return nodes
@@ -529,7 +529,7 @@ internal class WorkPropertiesGraphQl(
                             put("after", after?.let(::JsonPrimitive) ?: JsonNull)
                         },
                     )
-                    .graphObject("repository")
+                    .repositoryResource()
                     .graphObject(field)
             result.addAll(
                 data.graphNodes().map {

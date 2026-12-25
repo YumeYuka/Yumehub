@@ -75,7 +75,7 @@ data class HtmlTypography(
     val headingLineHeightMultiplier: Float = 1.25f,
     val codeFontScale: Float = 0.85f,
     val codeLineHeightMultiplier: Float = 1.45f,
-    val kbdFontScale: Float = 0.7f,
+    val kbdFontScale: Float = 0.84f,
     val kbdLineHeightMultiplier: Float = 1.2f,
     val suggestionFontSize: TextUnit = 12.sp,
     val suggestionLineHeight: TextUnit = 20.sp,
@@ -131,7 +131,8 @@ data class HtmlTypography(
         val size = bodyFontSize * kbdFontScale
         return textStyle(
             color = color,
-            fontFamily = codeFontFamily,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
             fontSize = size,
             lineHeight = size * kbdLineHeightMultiplier,
         )
@@ -183,7 +184,7 @@ data class HtmlSpacing(
     val codePadding: Dp = 16.dp,
     val codeRadius: Dp = 12.dp,
     val inlineCodeRadius: Dp = 5.dp,
-    val kbdRadius: Dp = 4.dp,
+    val kbdRadius: Dp = 5.dp,
     val alertHorizontalPadding: Dp = 16.dp,
     val alertVerticalPadding: Dp = 8.dp,
     val alertBorderWidthEm: Float = 0.25f,

@@ -27,8 +27,8 @@ internal class IssueMetadataGraphQl(
                 variables { put("number", number) },
                 false,
             )
-            .graphObject("repository")
-            .graphObject("issue")
+            .repositoryResource()
+            .repositoryResource("issue")
 
     private fun variables(extra: JsonObjectBuilder.() -> Unit) = buildJsonObject {
         put("owner", owner)
@@ -202,7 +202,7 @@ internal class IssueMetadataGraphQl(
                     },
                     false,
                 )
-                .graphObject("node")
+                .repositoryResource("node")
         issue["issueFieldValues"] as? JsonObject
     }
         .mapNotNull { node ->
@@ -242,7 +242,7 @@ internal class IssueMetadataGraphQl(
                     variables { put("after", after) },
                     false,
                 )
-                .graphObject("repository")[connection]
+                .repositoryResource()[connection]
                 as? JsonObject
         }
 
