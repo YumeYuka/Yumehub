@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.core.model.RepositoryActivityKind
 import moe.yumeyuka.yumehub.core.model.WorkTarget
@@ -71,7 +72,6 @@ import moe.yumeyuka.yumehub.ui.navigation.AppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 import moe.yumeyuka.yumehub.ui.navigation.EditorSession
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
-import moe.yumeyuka.yumehub.ui.navigation.floatingBottomInset
 import moe.yumeyuka.yumehub.ui.platform.LocalPageLinkHandler
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriOpener
 
@@ -85,8 +85,10 @@ internal class NavigationShellArgs(
     val component: AppNavigationComponent,
     val pageReports: PageInteractionLocks,
     val topTabs: Boolean,
+    val bottomBarStyle: GlasmioNavigationBarStyle,
     /** 系统导航栏 inset；标签根另加底栏留白。 */
     val navigationInset: Dp,
+    val bottomBarInset: Dp,
     val currentLogin: String,
     val accounts: StateFlow<List<AccountAvatar>>,
     val onAddAccount: () -> Unit,
@@ -170,7 +172,7 @@ internal fun AppRouteContent(entry: RouteEntry, navigator: AppNavigator) {
     // 只有标签根且底栏可见时在这里预留悬浮底栏的空间。
     val bottomPadding =
         if (tab != null && !args.topTabs) {
-            floatingBottomInset(args.navigationInset) + NavigationBarClearance
+            args.bottomBarInset + mainBottomBarClearance(args.bottomBarStyle)
         } else args.navigationInset
     // host 只能按真正会变的入参重建，否则 CompositionLocal 每次都换人。
     val hasTopTabs = tab != null && args.topTabs

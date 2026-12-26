@@ -3,7 +3,6 @@ package moe.yumeyuka.yumehub.navigation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
@@ -17,7 +16,6 @@ import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
-import moe.yumeyuka.yumehub.ui.navigation.floatingBottomInset
 
 /** 可用宽度由 Glasmio 根据两侧操作组的实测宽度计算。 */
 @Composable
@@ -32,32 +30,44 @@ internal fun MainTopTabs(navigator: AppNavigator) {
     )
 }
 
-/** 每个标签由 Glasmio 常驻；底栏与自己的列表共用滚动状态和采样层。 */
+/** Keep one selection indicator above the retained pages, outside their crossfade. */
 @Composable
-internal fun MainScreen(tab: MainTab, entry: RouteEntry, navigator: AppNavigator) {
+internal fun MainNavigationLayout(
+    navigator: AppNavigator,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val args = LocalNavigationShellArgs.current
-    val fallbackListState = rememberLazyListState()
+    val selectedTab = navigator.mainTab
+    val showBottomBar = !args.topTabs && navigator.activeStack.size == 1
+    val scrollEnabled = showBottomBar && !args.keepBottomBarExpanded
     val navigationScrollState =
         rememberGlasmioNavigationScrollState(
-            listState = args.component.state.mainListStates[tab] ?: fallbackListState,
-            enabled = !args.topTabs && !args.keepBottomBarExpanded,
+            scrollState = args.component.state.mainListStates[selectedTab],
+            enabled = scrollEnabled,
         )
+    val onSelected = remember(navigator) { navigator::selectTab }
     val onExpand = remember(navigationScrollState) { navigationScrollState::expand }
     val expandedProgress = remember { mutableFloatStateOf(0f) }
+    val scrollModifier =
+        if (scrollEnabled) Modifier.nestedScroll(navigationScrollState.nestedScrollConnection)
+        else Modifier
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().nestedScroll(navigationScrollState.nestedScrollConnection)) {
-            AppRouteContent(entry, navigator)
-        }
-        if (!args.topTabs) {
+    Box(modifier) {
+        Box(Modifier.fillMaxSize().then(scrollModifier)) { content() }
+        if (showBottomBar) {
             val navBackdrop =
-                rememberSharedGlassBackdrop(args.glassBase, args.pageBackdrops.getValue(tab))
+                rememberSharedGlassBackdrop(
+                    args.glassBase,
+                    args.pageBackdrops.getValue(selectedTab),
+                )
             CompositionLocalProvider(LocalBlurBackdrop provides navBackdrop) {
                 MainBottomBar(
-                    selectedTab = tab,
-                    onSelected = navigator::selectTab,
+                    selectedTab = selectedTab,
+                    onSelected = onSelected,
                     backdrop = navBackdrop,
-                    bottomInset = floatingBottomInset(args.navigationInset),
+                    style = args.bottomBarStyle,
+                    bottomInset = args.bottomBarInset,
                     accounts = args.accounts,
                     compactProgress =
                         if (args.keepBottomBarExpanded) expandedProgress

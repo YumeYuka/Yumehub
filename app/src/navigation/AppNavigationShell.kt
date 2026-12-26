@@ -4,11 +4,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -30,15 +32,17 @@ import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationDefaults
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationLayout
+import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationLayout
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
-import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import io.github.yumeyucca.lucide.*
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.data.storage.mmkv.AccountAvatar
@@ -47,6 +51,7 @@ import moe.yumeyuka.yumehub.locale.AppStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AccountAvatars
 import moe.yumeyuka.yumehub.ui.component.AppIcon
+import moe.yumeyuka.yumehub.ui.navigation.floatingBottomInset
 
 internal enum class MainTab(val icon: ImageVector? = null) {
     Home(Lucide.House),
@@ -63,20 +68,19 @@ internal enum class MainTab(val icon: ImageVector? = null) {
         }
 }
 
-/** MeiloX 底栏同款：62dp 主胶囊、20dp 外侧边距与 8dp 底部悬浮。 */
-private val BottomBarHorizontalPadding = 20.dp
 private val BottomBarBottomMargin = 8.dp
 
 /**
  * List inset above the system navigation inset, as in MeiloX: capsule + its bottom margin.
  * GlasmioPinnedListPage adds its own 24dp gap on top of this.
  */
-internal val NavigationBarClearance = NavigationBarSurfaceHeight + BottomBarBottomMargin
+internal fun mainBottomBarClearance(style: GlasmioNavigationBarStyle): Dp =
+    style.surfaceHeight + BottomBarBottomMargin
 
 /**
  * 已登录外壳：只负责脚手架、玻璃采样源和路由环境。
  *
- * 底栏属于各标签的根页面，与页面一起参与详情转场。
+ * 底栏由导航外壳持有，标签页淡入时不替换指示器。
  */
 @Composable
 internal fun AppNavigationShell(
@@ -110,7 +114,12 @@ internal fun AppNavigationShell(
     val adaptiveNavigation = rememberGlasmioAdaptiveNavigationState()
     val navigationLayout = glasmioNavigationLayout()
     val topTabs = navigationLayout == GlasmioNavigationLayout.TopTabs
-    val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomBarStyle = glasmioNavigationBarStyle()
+    val navigationBars = WindowInsets.navigationBars
+    val navigationInset = navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomBarSafeArea = navigationBars.union(WindowInsets.displayCutout)
+    val bottomBarInset =
+        floatingBottomInset(bottomBarSafeArea.asPaddingValues().calculateBottomPadding())
     val pageReports =
         remember(navigationComponent) { PageInteractionLocks(navigationComponent.state) }
     val latestOnSignOut by rememberUpdatedState(onSignOut)
@@ -121,7 +130,9 @@ internal fun AppNavigationShell(
             navigationComponent,
             pageReports,
             topTabs,
+            bottomBarStyle,
             navigationInset,
+            bottomBarInset,
             currentLogin,
             accounts,
             onAddAccount,
@@ -134,7 +145,9 @@ internal fun AppNavigationShell(
                 component = navigationComponent,
                 pageReports = pageReports,
                 topTabs = topTabs,
+                bottomBarStyle = bottomBarStyle,
                 navigationInset = navigationInset,
+                bottomBarInset = bottomBarInset,
                 currentLogin = currentLogin,
                 accounts = accounts,
                 onAddAccount = onAddAccount,
@@ -177,6 +190,7 @@ internal fun MainBottomBar(
     compactProgress: State<Float>,
     scrollHintProgress: State<Float>,
     onExpand: () -> Unit,
+    style: GlasmioNavigationBarStyle,
     bottomInset: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -219,6 +233,10 @@ internal fun MainBottomBar(
                 },
             )
         }
+    val horizontalMargin =
+        if (style == GlasmioNavigationBarStyle.Horizontal)
+            GlasmioAdaptiveNavigationDefaults.HorizontalLayoutSideMargin
+        else GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin
     Box(modifier) {
         GlasmioBackdropProvider(backdrop) {
             GlasmioNavigationBarWithTrailingItem(
@@ -228,15 +246,17 @@ internal fun MainBottomBar(
                 onSelected = onSelected,
                 onExpand = onExpand,
                 compactProgress = compactProgress,
+                style = style,
+                detachTrailingItem = false,
                 compactSize = CompactBottomControlSize,
                 backdrop = backdrop,
                 modifier =
                     Modifier.fillMaxWidth()
-                        .padding(horizontal = BottomBarHorizontalPadding)
+                        .padding(horizontal = horizontalMargin)
                         .padding(bottom = BottomBarBottomMargin)
                         .glasmioNavigationScrollHint(scrollHintProgress)
                         .windowInsetsPadding(
-                            WindowInsets.navigationBars
+                            WindowInsets.safeDrawing
                                 .only(WindowInsetsSides.Horizontal)
                                 .union(WindowInsets(bottom = bottomInset)),
                         ),

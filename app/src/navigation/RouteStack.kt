@@ -74,7 +74,9 @@ internal fun AppNavContainer(component: AppNavigationComponent, modifier: Modifi
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcher) {
         val navigator = component.navigator
         key(component.navigationSessionId) {
-            NavigationDisplay(navigator, locked, modifier)
+            MainNavigationLayout(navigator, modifier) {
+                NavigationDisplay(navigator, locked, Modifier.fillMaxSize())
+            }
         }
     }
 }
@@ -205,8 +207,7 @@ private fun RouteContent(
                 .then(if (top) Modifier else Modifier.clearAndSetSemantics {})
                 .then(if (active) Modifier.recordSkeletonEntrance(entrance) else Modifier),
         ) {
-            if (tab == null) AppRouteContent(entry, navigator)
-            else MainScreen(tab, entry, navigator)
+            AppRouteContent(entry, navigator)
             GlasmioPageTitle(entry.id)
         }
     }
