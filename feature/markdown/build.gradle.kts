@@ -41,7 +41,6 @@ dependencies {
     implementation(libs.sketch.compose)
     implementation(libs.okhttp)
     testImplementation("junit:junit:4.13.2")
-    testImplementation(libs.jsoup)
     testImplementation(libs.kotlinx.coroutines.android)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

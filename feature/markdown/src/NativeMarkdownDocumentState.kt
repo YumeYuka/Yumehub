@@ -21,8 +21,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import moe.yumeyuka.markdown.core.GithubHtmlParser
-import moe.yumeyuka.markdown.core.HtmlDocument
+import moe.yumeyuka.markdown.core.Document
+import moe.yumeyuka.markdown.core.DocumentParser
 import moe.yumeyuka.markdown.core.HtmlElement
 import moe.yumeyuka.markdown.core.HtmlNode
 import moe.yumeyuka.markdown.core.HtmlParseOptions
@@ -41,7 +41,7 @@ internal class NativeMarkdownRevision
 internal data class NativeMarkdownDocument(
     val request: MarkdownContent,
     val revision: NativeMarkdownRevision,
-    val content: HtmlDocument,
+    val content: Document,
     val geometry: DocumentGeometry,
     val cacheNamespace: String,
     val viewport: MarkdownImageViewport? = null,
@@ -81,7 +81,7 @@ private data class NativeMarkdownDocumentCacheKey(
 
 internal data class CachedNativeMarkdownDocument(
     val html: String,
-    val content: HtmlDocument,
+    val content: Document,
     val geometry: DocumentGeometry = DocumentGeometry(),
 )
 
@@ -131,7 +131,7 @@ internal class NativeMarkdownDocumentCache {
         request: MarkdownContent,
         viewerLogin: String?,
         html: String,
-        content: HtmlDocument,
+        content: Document,
     ): CachedNativeMarkdownDocument {
         clearForAccount(viewerLogin)
         val key = NativeMarkdownDocumentCacheKey(request, viewerLogin)
@@ -243,7 +243,7 @@ internal fun rememberNativeMarkdownDocument(
             stage = NativeMarkdownFailure.PARSE
             suspend fun parse(value: String) =
                 withContext(Dispatchers.Default) {
-                    GithubHtmlParser.parse(
+                    DocumentParser.Html.parse(
                         value,
                         HtmlParseOptions(
                             pageUrl = request.pageUrl,
@@ -340,7 +340,7 @@ internal fun rememberNativeMarkdownDocument(
 
 internal fun shouldUnfurlNativeMarkdownReferences(
     request: MarkdownContent,
-    document: HtmlDocument,
+    document: Document,
 ): Boolean {
     if (request.html == null || request.preview || request.readme) return false
     // 评论调用方也会传父议题 URL；没有对象 ID 时不能用父正文替换评论。

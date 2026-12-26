@@ -12,8 +12,8 @@ For an existing checkout, run `git submodule update --init --recursive`.
 See the [README](README.md) for an overview of the project.
 
 Glasmio (`third_party/glasmio`) and YumeMarkdown (`markdown`) are independent
-Gradle builds. To test the renderer on its own, run `./gradlew :core:test
-:compose:testDebugUnitTest` from `markdown/`.
+Gradle builds. To test the renderer on its own, run
+`./gradlew :core:jvmTest :compose:desktopTest :compose:testAndroidHostTest` from `markdown/`.
 
 When updating either submodule, publish the commit to its repository in
 `.gitmodules` first. Stage the submodule at that exact commit, not the latest branch tip.
