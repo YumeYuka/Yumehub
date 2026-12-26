@@ -11,8 +11,6 @@ class SettingsViewModel(private val settingsStore: SettingsStore) : ViewModel() 
     val liquidGlassEnabled: StateFlow<Boolean> = settingsStore.liquidGlassEnabled.state
     val reduceTransparency: StateFlow<Boolean> = settingsStore.reduceTransparency.state
     val topBarBlurEnabled: StateFlow<Boolean> = settingsStore.topBarBlurEnabled.state
-    val predictiveBackEnabled: StateFlow<Boolean> = settingsStore.predictiveBackEnabled.state
-    val predictiveBackMaxProgress: StateFlow<Float> = settingsStore.predictiveBackMaxProgress.state
     val keepBottomBarExpanded: StateFlow<Boolean> = settingsStore.keepBottomBarExpanded.state
     val glassHdrEnabled: StateFlow<Boolean> = settingsStore.glassHdrEnabled.state
 
@@ -30,14 +28,6 @@ class SettingsViewModel(private val settingsStore: SettingsStore) : ViewModel() 
 
     fun setReduceTransparency(enabled: Boolean) {
         settingsStore.reduceTransparency.set(enabled)
-    }
-
-    fun setPredictiveBackEnabled(enabled: Boolean) {
-        settingsStore.predictiveBackEnabled.set(enabled)
-    }
-
-    fun setPredictiveBackMaxProgress(progress: Float) {
-        settingsStore.predictiveBackMaxProgress.set(progress)
     }
 
     fun setKeepBottomBarExpanded(enabled: Boolean) {

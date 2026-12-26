@@ -4,14 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -30,12 +26,9 @@ import io.github.neoruaa.glasmio.ui.GlasmioColorPicker
 import io.github.neoruaa.glasmio.ui.GlasmioColorPickerLabels
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
-import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.data.storage.mmkv.DefaultAccentColorArgb
-import moe.yumeyuka.yumehub.data.storage.mmkv.MaxPredictiveBackProgress
-import moe.yumeyuka.yumehub.data.storage.mmkv.MinPredictiveBackProgress
 import moe.yumeyuka.yumehub.data.storage.mmkv.ThemeMode
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.SettingsStrings
@@ -51,7 +44,6 @@ internal fun LazyListScope.SettingsContent(
     item(key = "settings-accent") { AccentSection(viewModel, onShowAccentPicker) }
     item(key = "settings-downloads") { DownloadDirectorySection(viewModel) }
     item(key = "settings-interface") { InterfaceSection(viewModel) }
-    item(key = "settings-navigation") { NavigationSection(viewModel) }
     item(key = "settings-link-handling") { LinkHandlingSection() }
 }
 
@@ -227,59 +219,6 @@ private fun InterfaceSection(viewModel: SettingsPageViewModel) {
             onCheckedChange = viewModel::setTopBarBlurEnabled,
             enabled = !reduceTransparency,
             tint = accent,
-        )
-    }
-}
-
-@Composable
-private fun NavigationSection(viewModel: SettingsPageViewModel) {
-    val predictiveBackEnabled by viewModel.predictiveBackEnabled.collectAsStateWithLifecycle()
-    val progress by viewModel.predictiveBackMaxProgress.collectAsStateWithLifecycle()
-    val accent = GlasmioTheme.colors.accent
-    val strings = LocalAppStrings.current.Settings
-
-    ListSection(strings.Navigation) {
-        ToggleRow(
-            title = strings.PredictiveBack,
-            subtitle = strings.NextLaunch,
-            checked = predictiveBackEnabled,
-            onCheckedChange = viewModel::setPredictiveBackEnabled,
-            tint = accent,
-        )
-        PredictiveBackProgressRow(
-            progress = progress,
-            enabled = predictiveBackEnabled,
-            onProgressChange = viewModel::setPredictiveBackMaxProgress,
-        )
-    }
-}
-
-@Composable
-private fun PredictiveBackProgressRow(
-    progress: Float,
-    enabled: Boolean,
-    onProgressChange: (Float) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = LocalAppStrings.current.Settings.BackProgress,
-                style = GlasmioTheme.textStyles.body,
-                color = GlasmioTheme.colors.content,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "${progress.toInt()}%",
-                style = GlasmioTheme.textStyles.body,
-                color = GlasmioTheme.colors.secondaryContent,
-            )
-        }
-        GlasmioSlider(
-            value = progress,
-            onValueChange = onProgressChange,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            valueRange = MinPredictiveBackProgress..MaxPredictiveBackProgress,
-            enabled = enabled,
         )
     }
 }

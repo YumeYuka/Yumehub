@@ -2,7 +2,6 @@ package moe.yumeyuka.yumehub.data.storage.mmkv
 
 import android.util.Log
 import com.tencent.mmkv.MMKV
-import kotlin.properties.ReadOnlyProperty
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -16,11 +15,6 @@ enum class ThemeMode {
 
 /** GitHub green; kept as a plain ARGB int so the storage layer stays UI-free. */
 const val DefaultAccentColorArgb: Int = 0xFF3FB950.toInt()
-
-/** Predictive back amplitude, as a percentage of the full gesture distance. */
-const val DefaultPredictiveBackProgress: Float = 100f
-const val MinPredictiveBackProgress: Float = 1f
-const val MaxPredictiveBackProgress: Float = 100f
 
 class SettingsStore internal constructor(storage: KeyValueStorage) :
     MMKVPreference(mmkv = storage) {
@@ -62,15 +56,6 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
     // 默认开启：玻璃合成在低端机/长列表滚动下开销明显，默认走纯色更稳。
     val reduceTransparency by boolFlow(true)
     val topBarBlurEnabled by boolFlow(false)
-    val predictiveBackEnabled by boolFlow(false)
-    val predictiveBackMaxProgress by
-        normalizedFloatFlow(DefaultPredictiveBackProgress) { value ->
-            if (value.isFinite()) {
-                value.coerceIn(MinPredictiveBackProgress, MaxPredictiveBackProgress)
-            } else {
-                DefaultPredictiveBackProgress
-            }
-        }
     val keepBottomBarExpanded by boolFlow(false)
     val glassHdrEnabled by boolFlow(false)
     val exploreFeedFilters by
@@ -91,47 +76,9 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
         liquidGlassEnabled
         reduceTransparency
         topBarBlurEnabled
-        predictiveBackEnabled
-        predictiveBackMaxProgress
         keepBottomBarExpanded
         glassHdrEnabled
         homeWorkItems
         homeWorkLayout
-    }
-
-    private fun normalizedFloatFlow(default: Float, normalize: (Float) -> Float) =
-        normalizedFlow(
-            default = default,
-            getter = { key, fallback -> mmkv.decodeFloat(key, fallback) },
-            setter = { key, value -> mmkv.encode(key, value) },
-            normalize = normalize,
-        )
-
-    // 读取时直接归一化，不依赖协程或回写；写入前也归一化，保证 StateFlow 只发布合法值
-    private fun <T> normalizedFlow(
-        default: T,
-        getter: (String, T) -> T,
-        setter: (String, T) -> Unit,
-        normalize: (T) -> T,
-    ): ReadOnlyProperty<MMKVPreference, Preference<T>> {
-        val delegate =
-            MMKVFlowProperty(
-                default = default,
-                getter = { key, fallback -> normalize(getter(key, fallback)) },
-                setter = setter,
-            )
-        var cached: Preference<T>? = null
-        return ReadOnlyProperty { thisRef, property ->
-            cached
-                ?: delegate.getValue(thisRef, property).let { preference ->
-                    Preference(
-                            state = preference.state,
-                            update = { preference.set(normalize(it)) },
-                            get = { preference.value },
-                            refreshState = { preference.refresh() },
-                        )
-                        .also { cached = it }
-                }
-        }
     }
 }

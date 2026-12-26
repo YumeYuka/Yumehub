@@ -3,8 +3,6 @@ package moe.yumeyuka.yumehub.feature.settings
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.data.download.DownloadStore
-import moe.yumeyuka.yumehub.data.storage.mmkv.MaxPredictiveBackProgress
-import moe.yumeyuka.yumehub.data.storage.mmkv.MinPredictiveBackProgress
 import moe.yumeyuka.yumehub.data.storage.mmkv.SettingsStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.ThemeMode
 
@@ -21,8 +19,6 @@ internal class SettingsPageViewModel(
     val liquidGlassEnabled: StateFlow<Boolean> = settingsStore.liquidGlassEnabled.state
     val reduceTransparency: StateFlow<Boolean> = settingsStore.reduceTransparency.state
     val topBarBlurEnabled: StateFlow<Boolean> = settingsStore.topBarBlurEnabled.state
-    val predictiveBackEnabled: StateFlow<Boolean> = settingsStore.predictiveBackEnabled.state
-    val predictiveBackMaxProgress: StateFlow<Float> = settingsStore.predictiveBackMaxProgress.state
     val keepBottomBarExpanded: StateFlow<Boolean> = settingsStore.keepBottomBarExpanded.state
     val glassHdrEnabled: StateFlow<Boolean> = settingsStore.glassHdrEnabled.state
 
@@ -44,16 +40,6 @@ internal class SettingsPageViewModel(
 
     fun setTopBarBlurEnabled(value: Boolean) {
         settingsStore.topBarBlurEnabled.set(value)
-    }
-
-    fun setPredictiveBackEnabled(value: Boolean) {
-        settingsStore.predictiveBackEnabled.set(value)
-    }
-
-    fun setPredictiveBackMaxProgress(value: Float) {
-        settingsStore.predictiveBackMaxProgress.set(
-            value.coerceIn(MinPredictiveBackProgress, MaxPredictiveBackProgress),
-        )
     }
 
     fun setKeepBottomBarExpanded(value: Boolean) {
