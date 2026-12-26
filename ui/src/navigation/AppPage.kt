@@ -24,6 +24,8 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderGroup
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderScrollState
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderCollapseState
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.yumeyucca.lucide.ChevronLeft
 import io.github.yumeyucca.lucide.Lucide
@@ -121,11 +123,16 @@ fun AppPage(
     DisposableEffect(host.onDispose) { onDispose { host.onDispose() } }
 
     val header = LocalPageHeader.current
-    val topBarState =
-        if (editorContent == null && showTitle && pageStateHolder != null) {
-            val titleScrollKey =
-                if (viewportContent != null) pageStateHolder.listState else pageState
-            pageStateHolder.topBarState(titleScrollKey)
+    val scrollState =
+        if (editorContent == null) {
+            val collapse = if (showTitle) rememberGlasmioHeaderCollapseState(pageState) else null
+            val edge = rememberGlasmioHeaderScrollEdgeState(pageState)
+            remember(collapse, edge) {
+                GlasmioHeaderScrollState(
+                    collapseProgress = { collapse?.value ?: 1f },
+                    scrollEdgeProgress = { edge.value },
+                )
+            }
         } else null
     val latestLocked = rememberUpdatedState(locked)
     val latestOnBack = rememberUpdatedState(onBack)
@@ -173,11 +180,7 @@ fun AppPage(
                 editorContent != null -> title
                 else -> smallTitle ?: if (showTitle) title else ""
             },
-            remember(topBarState) {
-                topBarState?.let { state ->
-                    GlasmioHeaderScrollState(collapseProgress = { state.collapsedFraction })
-                }
-            },
+            scrollState,
             leadingGroup,
             headerActions,
             actionsSink,
@@ -223,7 +226,7 @@ fun AppPage(
                     onClick = titleOnClick,
                 ),
             listState = pageState,
-            topBarState = topBarState,
+            scrollState = requireNotNull(scrollState),
             bottomPadding = host.bottomPadding,
             navigation = navigation,
             actions = {

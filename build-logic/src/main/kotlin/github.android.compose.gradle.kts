@@ -19,12 +19,9 @@ dependencies {
     add("implementation", platform(library("androidx-compose-bom")))
     add("implementation", library("androidx-compose-ui"))
     add("implementation", library("androidx-compose-ui-graphics"))
-    add("implementation", library("miuix-ui"))
-    add("implementation", library("miuix-glass"))
     add("implementation", library("glasmio-core"))
     add("implementation", library("glasmio-glass"))
     add("implementation", library("glasmio-ui"))
-    add("implementation", library("glasmio-scaffold"))
     add("implementation", library("glasmio-icons"))
     add("implementation", library("lucide-compose"))
 }

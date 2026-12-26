@@ -282,12 +282,14 @@ fun RepositoryPage(
                     anchorRequestVersion++
                 },
             )
+        // AppPage 的大标题现在是列表首项，目录跳转和阅读位置都从正文首块计数。
         val readmeStart =
-            when (state.page) {
-                RepositoryDetailPage.Overview ->
-                    if (state.repository is RepositoryLoad.Error) 2 else 3
-                RepositoryDetailPage.Readme -> if (activeRepo != null) 2 else 1
-            }
+            1 +
+                when (state.page) {
+                    RepositoryDetailPage.Overview ->
+                        if (state.repository is RepositoryLoad.Error) 2 else 3
+                    RepositoryDetailPage.Readme -> if (activeRepo != null) 2 else 1
+                }
         LaunchedEffect(
             currentReadmeAnchor,
             anchorRequestVersion,

@@ -138,7 +138,6 @@ android {
         includeInBundle = false
     }
 
-    // miuix is published with JVM 21 bytecode; keep the app target aligned.
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_21
@@ -217,13 +216,10 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
 
-    // Glasmio UI and Miuix text primitive.
-    implementation(libs.miuix.ui)
-    implementation(libs.miuix.glass)
+    // Glasmio UI.
     implementation(libs.glasmio.core)
     implementation(libs.glasmio.glass)
     implementation(libs.glasmio.ui)
-    implementation(libs.glasmio.scaffold)
     implementation(libs.glasmio.icons)
     implementation(libs.lucide.compose)
 

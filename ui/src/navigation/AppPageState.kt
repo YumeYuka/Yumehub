@@ -5,18 +5,13 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.util.LinkedHashMap
 import moe.yumeyuka.yumehub.ui.component.PagingSlotKeys
-import top.yukonga.miuix.kmp.basic.TopAppBarState
 
 internal const val MaxKeyedListStates = 16
 
 /** 列表离开组合时的真实位置；分页重新收集数据首帧为空，不能指望 LazyListState 自己保住。 */
 internal data class ListScrollAnchor(val index: Int, val offset: Int)
 
-/**
- * 滚动状态随路由子项存活，不因页面暂时移出组合而重置。
- *
- * 顶栏折叠偏移按列表身份保存：页面被覆盖后回来，顶栏与正文位置一起恢复，不会出现大标题 展开而正文已经在中间的状态。
- */
+/** 滚动位置随路由子项存活；Glasmio 根据对应列表的位置恢复标题折叠状态。 */
 @Stable
 class AppPageState {
     val listState = LazyListState()
@@ -31,11 +26,9 @@ class AppPageState {
     internal fun refreshGate(owner: Any): PageRefreshGate =
         refreshGates.getOrPut(owner) { PageRefreshGate() }
 
-    private val keyedTopBarStates = lruMap<LazyListState, TopAppBarState>()
     private val keyedScrollAnchors = lruMap<String, ListScrollAnchor>()
     private val keyedListStates =
-        lruMap<String, LazyListState> { evictedKey, evictedState ->
-            keyedTopBarStates.remove(evictedState)
+        lruMap<String, LazyListState> { evictedKey, _ ->
             keyedScrollAnchors.remove(evictedKey)
         }
 
@@ -46,16 +39,6 @@ class AppPageState {
 
     /** 按数据源或页面模式复用状态；超出上限时淘汰最久未访问的 key，默认状态不参与淘汰。 */
     fun listState(key: String): LazyListState = keyedListStates.getOrPut(key) { LazyListState() }
-
-    /** 顶栏折叠状态与列表一一对应，同一列表回到组合时沿用上次的偏移。 */
-    internal fun topBarState(listState: LazyListState): TopAppBarState =
-        keyedTopBarStates.getOrPut(listState) {
-            TopAppBarState(
-                initialHeightOffsetLimit = -Float.MAX_VALUE,
-                initialHeightOffset = 0f,
-                initialContentOffset = 0f,
-            )
-        }
 
     /** 页面离开组合时记下位置；首项回到顶部后不再保留旧锚点。 */
     internal fun rememberScrollAnchor(key: String, listState: LazyListState) {

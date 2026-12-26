@@ -40,17 +40,6 @@ dependencyResolutionManagement {
             content { includeGroup("com.github.YarikSOffice") }
         }
         maven {
-            name = "GitHubPackagesMiuix"
-            url = uri("https://maven.pkg.github.com/compose-miuix-ui/miuix")
-            content { includeGroup("top.yukonga.miuix.kmp") }
-            if (gprUser.isPresent && gprKey.isPresent) {
-                credentials {
-                    username = gprUser.get()
-                    password = gprKey.get()
-                }
-            }
-        }
-        maven {
             name = "GitHubPackagesLucide"
             url = uri("https://maven.pkg.github.com/YumeYucca/lucide-compose")
             content { includeGroup("io.github.YumeYucca") }

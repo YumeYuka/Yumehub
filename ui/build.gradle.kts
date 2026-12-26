@@ -63,6 +63,9 @@ dependencies {
 
     // 页面级返回统一走 NavigationEvent；共享 wrapper 的 API 同时供 app 与 feature 使用。
     api(libs.androidx.navigationevent.compose)
+    // Glasmio 的导航接口使用 AndroidX Scene；应用不需要它传递引入的另一套 UI。
+    api(libs.glasmio.scaffold) { exclude(group = "top.yukonga.miuix.kmp") }
+    api(libs.androidx.navigation3.ui)
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(platform(libs.androidx.compose.bom))

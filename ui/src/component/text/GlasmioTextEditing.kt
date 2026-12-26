@@ -21,6 +21,7 @@ package moe.yumeyuka.yumehub.ui.component.text
 
 import android.view.View
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -213,6 +214,7 @@ internal fun rememberGlasmioTextEditingHost(): GlasmioTextEditingHost {
  * 换行模式包含完整逻辑行和预取范围；不换行模式还按水平视口裁剪。连续区间可能包含中间整行， 换行模式的超长单逻辑行也可能回报全文；这不是文本布局虚拟化。调用方保留完整原文和全局选区， 仅限制颜色
  * annotations。已有预取范围内的滚动和单独更换回调不会重复回报。 无 host 时保留原生 BasicTextField，只回报初始视图及布局/尺寸变化；无法读取其内部滚动位置。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlasmioEditableText(
     value: TextFieldValue,
@@ -895,7 +897,6 @@ fun GlasmioEditableText(
                             }
                         }
                         val viewportContent: @Composable () -> Unit = {
-                            // The host supplies the same tracked Miuix factory used by the demo.
                             val overscrollFactory = LocalOverscrollFactory.current
                             val overscroll =
                                 remember(overscrollFactory) {

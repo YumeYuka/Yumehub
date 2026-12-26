@@ -28,9 +28,6 @@ import io.github.neoruaa.glasmio.icons.GlasmioIconProvider
 import moe.yumeyuka.yumehub.data.storage.mmkv.DefaultAccentColorArgb
 import moe.yumeyuka.yumehub.locale.ProvideAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIconResolver
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
-import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 
 /** Accent seeds offered in 设置 → 强调色 (iOS palette + GitHub green). */
 val AccentPalette: List<Color> =
@@ -81,31 +78,16 @@ fun YumehubTheme(
                     reduceTransparency = reduceTransparency,
                 ),
         ) {
-            val glassColors = GlasmioTheme.colors
-            val miuixColors =
-                remember(isDark, glassColors) {
-                    val base = if (isDark) miuixDarkColorScheme() else miuixLightColorScheme()
-                    base.copy(
-                        primary = glassColors.accent,
-                        background = glassColors.groupedBackground,
-                        onBackground = glassColors.content,
-                        surface = glassColors.elevatedBackground,
-                        onSurface = glassColors.content,
-                        onSurfaceVariantSummary = glassColors.secondaryContent,
-                    )
-                }
-            MiuixTheme(colors = miuixColors) {
-                CompositionLocalProvider(LocalTopBarBlurEnabled provides topBarBlurEnabled) {
-                    GlasmioIconProvider(
-                        resolver = AppIconResolver,
-                        defaultTint = {
-                            LocalGroupedListIconColor.current
-                                ?: LocalGlassContentColor.current
-                                ?: LocalGlassColors.current.content
-                        },
-                        content = content,
-                    )
-                }
+            CompositionLocalProvider(LocalTopBarBlurEnabled provides topBarBlurEnabled) {
+                GlasmioIconProvider(
+                    resolver = AppIconResolver,
+                    defaultTint = {
+                        LocalGroupedListIconColor.current
+                            ?: LocalGlassContentColor.current
+                            ?: LocalGlassColors.current.content
+                    },
+                    content = content,
+                )
             }
         }
     }

@@ -1,5 +1,6 @@
 package moe.yumeyuka.yumehub.ui.component.text
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.geometry.Offset
@@ -74,6 +75,7 @@ internal class EditorOutputFormatter(
     var presentation: EditorTextPresentation? = null
         private set
 
+    @OptIn(ExperimentalFoundationApi::class)
     override fun TextFieldBuffer.transformOutput() {
         with(transform) { transformOutput() }
         val count = changes.changeCount

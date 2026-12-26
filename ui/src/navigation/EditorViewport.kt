@@ -6,15 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -31,10 +28,11 @@ import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.glassBackdropSource
+import io.github.neoruaa.glasmio.glass.progressiveBlurBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
+import io.github.neoruaa.glasmio.scaffold.GlasmioScaffold
+import moe.yumeyuka.yumehub.ui.theme.LocalTopBarBlurEnabled
 
 /** 传给编辑器内部的 contentPadding，使首行避开顶栏且仍可随正文滚入模糊区。 */
 val LocalEditorContentInsets = compositionLocalOf<PaddingValues> { PaddingValues(0.dp) }
@@ -55,18 +53,8 @@ internal fun EditorViewport(
     titleContent: (@Composable () -> Unit)?,
 ) {
     val backdrop = LocalPageBackdrop.current ?: rememberLayerBackdrop()
-    val barState =
-        rememberTopAppBarState(
-            initialHeightOffsetLimit = -Float.MAX_VALUE,
-            initialHeightOffset = -Float.MAX_VALUE,
-        )
-    val scrollBehavior = MiuixScrollBehavior(state = barState, canScroll = { false })
+    val blur = LocalTopBarBlurEnabled.current && GlasmioTheme.appearance.usesBackdrop
     val colors = GlasmioTheme.colors
-    val appearance = GlasmioTheme.appearance
-    val statusHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val headerHeight = statusHeight + 54.dp
-    val blurTail = if (appearance.usesBackdrop) 34.dp else 0.dp
-    val contentInsets = PaddingValues(top = headerHeight + blurTail)
     val reservedActionWidth = with(LocalDensity.current) { 104.dp.roundToPx() }
     var navigationWidth by remember { mutableIntStateOf(reservedActionWidth) }
     var actionsWidth by remember { mutableIntStateOf(reservedActionWidth) }
@@ -74,11 +62,52 @@ internal fun EditorViewport(
         with(LocalDensity.current) { maxOf(navigationWidth, actionsWidth).toDp() } + 24.dp
 
     // 键盘和导航栏在布局阶段统一消费，收起末段也不能低于导航栏的安全边界。
-    Box(
-        Modifier.fillMaxSize()
-            .background(colors.elevatedBackground)
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
-    ) {
+    GlasmioScaffold(
+        modifier =
+            Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = colors.elevatedBackground,
+        topBar = {
+            CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                PageTopBar(
+                    title = title,
+                    solidBackground = if (blur) null else colors.elevatedBackground,
+                    navigation = {
+                        Box(
+                            Modifier.onSizeChanged {
+                                navigationWidth = maxOf(reservedActionWidth, it.width)
+                            },
+                        ) {
+                            navigation()
+                        }
+                    },
+                    actions = {
+                        Row(
+                            Modifier.onSizeChanged {
+                                actionsWidth = maxOf(reservedActionWidth, it.width)
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            actions()
+                        }
+                    },
+                    titleContent =
+                        titleContent?.let {
+                            {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(horizontal = titleSidePadding),
+                                ) {
+                                    it()
+                                }
+                            }
+                        },
+                )
+            }
+        },
+    ) { padding ->
+        val headerHeight = padding.calculateTopPadding()
+        val contentInsets = PaddingValues(top = headerHeight + if (blur) 34.dp else 0.dp)
         CompositionLocalProvider(
             LocalEditorContentInsets provides contentInsets,
             LocalEditorHeaderHeight provides headerHeight,
@@ -91,50 +120,12 @@ internal fun EditorViewport(
         ) {
             content()
         }
-        CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-            PageTopBar(
-                title = if (titleContent == null) title else "",
-                backgroundColor = colors.elevatedBackground,
-                largeTitle = "",
-                scrollBehavior = scrollBehavior,
-                isContentScrolled = true,
-                contentModifier =
-                    Modifier.onSizeChanged { barState.heightOffset = barState.heightOffsetLimit },
-                navigation = {
-                    if (LocalPageHeader.current == null) {
-                        Box(
-                            Modifier.onSizeChanged {
-                                navigationWidth = maxOf(reservedActionWidth, it.width)
-                            },
-                        ) {
-                            navigation()
-                        }
-                    }
-                },
-                actions = {
-                    if (LocalPageHeader.current == null) {
-                        Row(
-                            Modifier.onSizeChanged {
-                                actionsWidth = maxOf(reservedActionWidth, it.width)
-                            },
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            actions()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
+        if (blur) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .height(contentInsets.calculateTopPadding())
+                    .progressiveBlurBackdrop(backdrop, progress = 1f),
             )
-            if (titleContent != null) {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(54.dp)
-                        .padding(horizontal = titleSidePadding),
-                ) {
-                    titleContent()
-                }
-            }
         }
     }
 }
