@@ -9,6 +9,7 @@ class SettingsViewModel(private val settingsStore: SettingsStore) : ViewModel() 
     val themeMode: StateFlow<ThemeMode> = settingsStore.themeMode.state
     val accentColor: StateFlow<Int> = settingsStore.accentColor.state
     val liquidGlassEnabled: StateFlow<Boolean> = settingsStore.liquidGlassEnabled.state
+    val glassDiffusion: StateFlow<Float> = settingsStore.glassDiffusion.state
     val reduceTransparency: StateFlow<Boolean> = settingsStore.reduceTransparency.state
     val topBarBlurEnabled: StateFlow<Boolean> = settingsStore.topBarBlurEnabled.state
     val keepBottomBarExpanded: StateFlow<Boolean> = settingsStore.keepBottomBarExpanded.state

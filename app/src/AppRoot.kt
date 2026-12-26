@@ -86,6 +86,7 @@ internal fun AppRoot(
     val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
     val accentArgb by settingsViewModel.accentColor.collectAsStateWithLifecycle()
     val liquidGlassEnabled by settingsViewModel.liquidGlassEnabled.collectAsStateWithLifecycle()
+    val glassDiffusion by settingsViewModel.glassDiffusion.collectAsStateWithLifecycle()
     val reduceTransparency by settingsViewModel.reduceTransparency.collectAsStateWithLifecycle()
     val topBarBlurEnabled by settingsViewModel.topBarBlurEnabled.collectAsStateWithLifecycle()
     val glassHdrEnabled by settingsViewModel.glassHdrEnabled.collectAsStateWithLifecycle()
@@ -134,6 +135,7 @@ internal fun AppRoot(
         isDark = isDark,
         accent = Color(accentArgb),
         liquidGlassEnabled = liquidGlassEnabled,
+        glassDiffusion = glassDiffusion,
         reduceTransparency = reduceTransparency,
         topBarBlurEnabled = topBarBlurEnabled,
     ) {
@@ -228,9 +230,10 @@ internal fun LoginRoot(
 ) {
     val settings: SettingsStore = koinInject()
     val themeMode by settings.themeMode.state.collectAsStateWithLifecycle()
+    val glassDiffusion by settings.glassDiffusion.state.collectAsStateWithLifecycle()
     val isDark = themeMode.isDark()
     LaunchedEffect(isDark) { updateSystemBarAppearance(isDark) }
-    YumehubTheme(isDark = isDark) {
+    YumehubTheme(isDark = isDark, glassDiffusion = glassDiffusion) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             sampledContent = {

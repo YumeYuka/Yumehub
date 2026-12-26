@@ -56,6 +56,8 @@ import moe.yumeyuka.yumehub.feature.repository.RepositoryRoute
 import moe.yumeyuka.yumehub.feature.repositoryactivity.*
 import moe.yumeyuka.yumehub.feature.search.ExploreSearchPage
 import moe.yumeyuka.yumehub.feature.search.ExploreSearchRoute
+import moe.yumeyuka.yumehub.feature.settings.LiquidGlassPage
+import moe.yumeyuka.yumehub.feature.settings.LiquidGlassRoute
 import moe.yumeyuka.yumehub.feature.settings.SettingsPage
 import moe.yumeyuka.yumehub.feature.settings.SettingsRoute
 import moe.yumeyuka.yumehub.feature.starred.StarredPage
@@ -355,7 +357,12 @@ internal fun AppRouteContent(entry: RouteEntry, navigator: AppNavigator) {
                         openRoute(UserProfileRoute(login, avatarUrl, name, organization = true))
                     },
                 )
-            SettingsRoute -> SettingsPage(onSignOut = { if (canNavigate()) latestArgs.onSignOut() })
+            SettingsRoute ->
+                SettingsPage(
+                    onOpenLiquidGlass = { openRoute(LiquidGlassRoute) },
+                    onSignOut = { if (canNavigate()) latestArgs.onSignOut() },
+                )
+            LiquidGlassRoute -> LiquidGlassPage()
             MyRepositoriesRoute ->
                 MyRepositoriesPage(
                     login = args.currentLogin,

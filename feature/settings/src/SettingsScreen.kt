@@ -39,17 +39,27 @@ import moe.yumeyuka.yumehub.ui.theme.readableForeground
 internal fun LazyListScope.SettingsContent(
     viewModel: SettingsPageViewModel,
     onShowAccentPicker: () -> Unit,
+    onOpenLiquidGlass: () -> Unit,
 ) {
-    item(key = "settings-appearance") { AppearanceSection(viewModel) }
-    item(key = "settings-accent") { AccentSection(viewModel, onShowAccentPicker) }
+    item(key = "settings-appearance") {
+        AppearanceSection(viewModel, onShowAccentPicker, onOpenLiquidGlass)
+    }
+    item(key = "settings-layout") { LayoutSection(viewModel) }
     item(key = "settings-downloads") { DownloadDirectorySection(viewModel) }
-    item(key = "settings-interface") { InterfaceSection(viewModel) }
     item(key = "settings-link-handling") { LinkHandlingSection() }
 }
 
 @Composable
-private fun AppearanceSection(viewModel: SettingsPageViewModel) {
+private fun AppearanceSection(
+    viewModel: SettingsPageViewModel,
+    onShowAccentPicker: () -> Unit,
+    onOpenLiquidGlass: () -> Unit,
+) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val reduceTransparency by viewModel.reduceTransparency.collectAsStateWithLifecycle()
+    val liquidGlassEnabled by viewModel.liquidGlassEnabled.collectAsStateWithLifecycle()
+    val glassHdrEnabled by viewModel.glassHdrEnabled.collectAsStateWithLifecycle()
+    val accent = GlasmioTheme.colors.accent
     val strings = LocalAppStrings.current.Settings
     ListSection(strings.Appearance) {
         AppLanguageRow()
@@ -64,6 +74,30 @@ private fun AppearanceSection(viewModel: SettingsPageViewModel) {
                     label = { it.label(strings) },
                 )
             },
+        )
+        AccentRow(viewModel, onShowAccentPicker)
+        GlasmioListRow(
+            title = strings.LiquidGlass,
+            leading = { AppIcon(Lucide.Droplets) },
+            detail = strings.glassDiffusionLabel(GlasmioTheme.appearance.resolvedGlassDiffusion),
+            onClick = onOpenLiquidGlass,
+        )
+        ToggleRow(
+            title = strings.ReduceTransparency,
+            icon = Lucide.Contrast,
+            subtitle = strings.ReduceTransparencyHint,
+            checked = reduceTransparency,
+            onCheckedChange = viewModel::setReduceTransparency,
+            tint = accent,
+        )
+        ToggleRow(
+            title = strings.Hdr,
+            subtitle = if (!liquidGlassEnabled) strings.HdrRequiresRefraction else strings.HdrHint,
+            checked = glassHdrEnabled,
+            onCheckedChange = viewModel::setGlassHdrEnabled,
+            enabled = liquidGlassEnabled && !reduceTransparency,
+            tint = accent,
+            icon = Lucide.Sun,
         )
     }
 }
@@ -83,39 +117,37 @@ private fun ThemeMode.icon(): ImageVector =
     }
 
 @Composable
-private fun AccentSection(viewModel: SettingsPageViewModel, onShowPicker: () -> Unit) {
+private fun AccentRow(viewModel: SettingsPageViewModel, onShowPicker: () -> Unit) {
     val accentArgb by viewModel.accentColor.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current.Settings
 
-    ListSection(strings.Accent) {
-        GlasmioListRow(
-            title = strings.Accent,
-            leading = { AppIcon(Lucide.Palette, contentDescription = null) },
-            trailing = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        Modifier.size(22.dp)
-                            .background(Color(accentArgb), CircleShape)
-                            .border(1.dp, GlasmioTheme.colors.separator, CircleShape)
-                            .semantics { contentDescription = strings.CurrentAccent },
-                    )
-                    SettingsPopUpButton(
-                        selected = accentArgb != DefaultAccentColorArgb,
-                        items = listOf(false, true),
-                        label = { if (it) strings.Custom else strings.Default },
-                        onSelected = { custom ->
-                            if (custom) onShowPicker()
-                            else viewModel.setAccentColor(DefaultAccentColorArgb)
-                        },
-                    )
-                }
-            },
-            onClick = onShowPicker,
-        )
-    }
+    GlasmioListRow(
+        title = strings.Accent,
+        leading = { AppIcon(Lucide.Palette, contentDescription = null) },
+        trailing = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier.size(22.dp)
+                        .background(Color(accentArgb), CircleShape)
+                        .border(1.dp, GlasmioTheme.colors.separator, CircleShape)
+                        .semantics { contentDescription = strings.CurrentAccent },
+                )
+                SettingsPopUpButton(
+                    selected = accentArgb != DefaultAccentColorArgb,
+                    items = listOf(false, true),
+                    label = { if (it) strings.Custom else strings.Default },
+                    onSelected = { custom ->
+                        if (custom) onShowPicker()
+                        else viewModel.setAccentColor(DefaultAccentColorArgb)
+                    },
+                )
+            }
+        },
+        onClick = onShowPicker,
+    )
 }
 
 @Composable
@@ -165,16 +197,14 @@ internal fun SettingsDialogs(
 }
 
 @Composable
-private fun InterfaceSection(viewModel: SettingsPageViewModel) {
-    val liquidGlassEnabled by viewModel.liquidGlassEnabled.collectAsStateWithLifecycle()
+private fun LayoutSection(viewModel: SettingsPageViewModel) {
     val reduceTransparency by viewModel.reduceTransparency.collectAsStateWithLifecycle()
     val topBarBlurEnabled by viewModel.topBarBlurEnabled.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current.Settings
     val keepBottomBarExpanded by viewModel.keepBottomBarExpanded.collectAsStateWithLifecycle()
-    val glassHdrEnabled by viewModel.glassHdrEnabled.collectAsStateWithLifecycle()
     val accent = GlasmioTheme.colors.accent
 
-    ListSection(strings.Interface) {
+    ListSection(strings.Layout) {
         ToggleRow(
             title = strings.PinBottomBar,
             subtitle = strings.PinBottomBarHint,
@@ -182,32 +212,6 @@ private fun InterfaceSection(viewModel: SettingsPageViewModel) {
             onCheckedChange = viewModel::setKeepBottomBarExpanded,
             tint = accent,
             icon = Lucide.PanelBottom,
-        )
-        ToggleRow(
-            title = strings.LiquidGlass,
-            icon = Lucide.Droplets,
-            subtitle = strings.LiquidGlassHint,
-            checked = liquidGlassEnabled,
-            onCheckedChange = viewModel::setLiquidGlassEnabled,
-            tint = accent,
-            enabled = !reduceTransparency,
-        )
-        ToggleRow(
-            title = strings.Hdr,
-            subtitle = strings.HdrHint,
-            checked = glassHdrEnabled,
-            onCheckedChange = viewModel::setGlassHdrEnabled,
-            enabled = liquidGlassEnabled && !reduceTransparency,
-            tint = accent,
-            icon = Lucide.Sun,
-        )
-        ToggleRow(
-            title = strings.ReduceTransparency,
-            icon = Lucide.Contrast,
-            subtitle = strings.ReduceTransparencyHint,
-            checked = reduceTransparency,
-            onCheckedChange = viewModel::setReduceTransparency,
-            tint = accent,
         )
         ToggleRow(
             title = strings.TopBarBlur,
@@ -238,7 +242,7 @@ internal fun ToggleRow(
         subtitle = subtitle,
         leading =
             if (icon != null) {
-                { AppIcon(icon, contentDescription = title) }
+                { AppIcon(icon) }
             } else {
                 null
             },

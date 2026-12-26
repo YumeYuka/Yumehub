@@ -22,6 +22,7 @@ import moe.yumeyuka.yumehub.feature.repositories.MyRepositoriesRoute
 import moe.yumeyuka.yumehub.feature.repository.RepositoryRoute
 import moe.yumeyuka.yumehub.feature.repositoryactivity.RepositoryActivityRoute
 import moe.yumeyuka.yumehub.feature.search.ExploreSearchRoute
+import moe.yumeyuka.yumehub.feature.settings.LiquidGlassRoute
 import moe.yumeyuka.yumehub.feature.settings.SettingsRoute
 import moe.yumeyuka.yumehub.feature.starred.StarredRoute
 import moe.yumeyuka.yumehub.feature.workdetail.WorkDetailRoute
@@ -41,6 +42,7 @@ private fun AppRoute.arguments(): Bundle? {
         SocialLinksRoute -> bundleOf("type" to "social-links")
         EditProfileRoute -> bundleOf("type" to "edit-profile")
         SettingsRoute -> bundleOf("type" to "settings")
+        LiquidGlassRoute -> bundleOf("type" to "liquid-glass")
         MyRepositoriesRoute -> bundleOf("type" to "repos")
         StarredRoute -> bundleOf("type" to "starred")
         ExploreSearchRoute -> bundleOf("type" to "search")
@@ -154,6 +156,7 @@ private fun Bundle.route(): AppRoute? {
         "social-links" -> SocialLinksRoute
         "edit-profile" -> EditProfileRoute
         "settings" -> SettingsRoute
+        "liquid-glass" -> LiquidGlassRoute
         "repos" -> MyRepositoriesRoute
         "starred" -> StarredRoute
         "search" -> ExploreSearchRoute

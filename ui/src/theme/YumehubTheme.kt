@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -60,6 +61,7 @@ fun YumehubTheme(
     isDark: Boolean = isSystemInDarkTheme(),
     accent: Color = Color(DefaultAccentColorArgb),
     liquidGlassEnabled: Boolean = false,
+    glassDiffusion: Float = DefaultGlassDiffusion,
     reduceTransparency: Boolean = false,
     topBarBlurEnabled: Boolean = false,
     content: @Composable () -> Unit,
@@ -75,6 +77,7 @@ fun YumehubTheme(
             appearance =
                 GlassAppearance(
                     liquidGlassEnabled = liquidGlassEnabled,
+                    glassDiffusion = glassDiffusion,
                     reduceTransparency = reduceTransparency,
                 ),
         ) {

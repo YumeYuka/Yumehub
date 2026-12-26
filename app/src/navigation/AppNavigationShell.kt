@@ -32,6 +32,7 @@ import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationDefaults
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
@@ -42,6 +43,7 @@ import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import io.github.yumeyucca.lucide.*
 import kotlinx.coroutines.flow.StateFlow
@@ -53,11 +55,11 @@ import moe.yumeyuka.yumehub.ui.component.AccountAvatars
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.navigation.floatingBottomInset
 
-internal enum class MainTab(val icon: ImageVector? = null) {
-    Home(Lucide.House),
-    Notifications(Lucide.Inbox),
-    Explore(Lucide.Telescope),
-    Profile;
+internal enum class MainTab(val symbol: SfSymbol, val icon: ImageVector? = null) {
+    Home(SfSymbol.House, Lucide.House),
+    Notifications(SfSymbol.RadioWaves, Lucide.Inbox),
+    Explore(SfSymbol.Safari, Lucide.Telescope),
+    Profile(SfSymbol.PersonFilled);
 
     fun title(strings: AppStrings): String =
         when (this) {
@@ -195,35 +197,28 @@ internal fun MainBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    val mainTabSelected by rememberUpdatedState(selectedTab != MainTab.Profile)
     val mainTabItems =
         remember(strings) {
-            MainTab.entries.mapNotNull { tab ->
-                val icon = tab.icon ?: return@mapNotNull null
-                val title = tab.title(strings)
-                GlasmioTabItem(
-                    key = tab,
-                    label = title,
-                    iconContent = { iconModifier, iconSize, tint ->
-                        AppIcon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            size = iconSize,
-                            // The collapsed main capsule is an expand control on the profile tab.
-                            tint = if (mainTabSelected) tint else LocalGlassColors.current.content,
-                            modifier = iconModifier,
-                        )
-                    },
-                )
-            }
+            MainTab.entries
+                .filterNot { it == MainTab.Profile }
+                .map { tab ->
+                    GlasmioTabItem(tab, tab.title(strings), tab.symbol)
+                }
         }
-    val label = strings.Profile.Title
     val profile =
-        remember(label, accounts, compactProgress) {
-            GlasmioTabItem(
-                MainTab.Profile,
-                label = label,
-                iconContent = { iconModifier, size, _ ->
+        remember(strings) {
+            GlasmioTabItem(MainTab.Profile, strings.Profile.Title, MainTab.Profile.symbol)
+        }
+    val iconOverrides =
+        remember(accounts, compactProgress) {
+            buildMap<MainTab, GlasmioNavigationIcon> {
+                for (tab in MainTab.entries) {
+                    val icon = tab.icon ?: continue
+                    put(tab) { iconModifier, size, tint ->
+                        AppIcon(icon, modifier = iconModifier, size = size, tint = tint)
+                    }
+                }
+                put(MainTab.Profile) { iconModifier, size, _ ->
                     val avatars by accounts.collectAsStateWithLifecycle()
                     AccountAvatars(
                         avatars,
@@ -232,8 +227,8 @@ internal fun MainBottomBar(
                         compactProgress = compactProgress,
                         modifier = iconModifier,
                     )
-                },
-            )
+                }
+            }
         }
     val horizontalMargin =
         if (style == GlasmioNavigationBarStyle.Horizontal)
@@ -244,6 +239,7 @@ internal fun MainBottomBar(
             GlasmioNavigationBarWithTrailingItem(
                 items = mainTabItems,
                 trailingItem = profile,
+                iconOverrides = iconOverrides,
                 selectedKey = selectedTab,
                 onSelected = onSelected,
                 onExpand = onExpand,

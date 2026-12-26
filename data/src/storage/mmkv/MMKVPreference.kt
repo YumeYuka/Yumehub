@@ -34,6 +34,13 @@ internal constructor(
             setter = { key, value -> mmkv.encode(key, value) },
         )
 
+    protected fun floatFlow(default: Float) =
+        MMKVFlowProperty(
+            default = default,
+            getter = { key, defaultValue -> mmkv.decodeFloat(key, defaultValue) },
+            setter = { key, value -> mmkv.encode(key, value) },
+        )
+
     protected inline fun <reified T : Enum<T>> enumFlow(default: T) =
         MMKVFlowProperty(
             default = default,

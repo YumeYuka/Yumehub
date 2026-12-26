@@ -17,13 +17,17 @@ import org.koin.androidx.compose.koinViewModel
 object SettingsRoute : AppRoute
 
 @Composable
-fun SettingsPage(onSignOut: () -> Unit) {
+fun SettingsPage(onOpenLiquidGlass: () -> Unit, onSignOut: () -> Unit) {
     val viewModel: SettingsPageViewModel = koinViewModel()
     var showAccentPicker by rememberSaveable { mutableStateOf(false) }
     var showSignOutDialog by rememberSaveable { mutableStateOf(false) }
     val strings = LocalAppStrings.current
     AppPage(title = strings.Profile.Settings) {
-        SettingsContent(viewModel, onShowAccentPicker = { showAccentPicker = true })
+        SettingsContent(
+            viewModel,
+            onShowAccentPicker = { showAccentPicker = true },
+            onOpenLiquidGlass = onOpenLiquidGlass,
+        )
         item(key = "settings-account-actions") {
             ListSection(strings.Settings.AccountActions) {
                 GlasmioListRow(

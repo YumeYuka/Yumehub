@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.feature.settings
 
 import androidx.lifecycle.ViewModel
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.data.download.DownloadStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.SettingsStore
@@ -32,6 +33,10 @@ internal class SettingsPageViewModel(
 
     fun setLiquidGlassEnabled(value: Boolean) {
         settingsStore.liquidGlassEnabled.set(value)
+    }
+
+    fun setGlassDiffusion(value: Float) {
+        settingsStore.glassDiffusion.set(normalizeGlassDiffusion(value))
     }
 
     fun setReduceTransparency(value: Boolean) {
