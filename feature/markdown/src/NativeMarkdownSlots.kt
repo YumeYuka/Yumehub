@@ -58,6 +58,7 @@ import moe.yumeyuka.markdown.compose.NativeHtmlIconRequest
 import moe.yumeyuka.markdown.compose.NativeHtmlImageRequest
 import moe.yumeyuka.markdown.compose.NativeHtmlMediaRequest
 import moe.yumeyuka.markdown.compose.NativeHtmlSlots
+import moe.yumeyuka.markdown.compose.NativeSvgImage
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.LoadFailureToast
@@ -311,7 +312,15 @@ private fun NativeMarkdownImageContent(
         }
     when (val loaded = source) {
         is NativeMarkdownImageSource.Svg -> {
-            NativeMarkdownSvgImage(request, modifier, loaded, isCurrentDocument, mediaActive)
+            NativeSvgImage(
+                source = loaded.image,
+                request = request,
+                modifier = modifier,
+                active = mediaActive(),
+                isCurrentDocument = isCurrentDocument,
+                failureText = strings.Markdown.ImageLoadFailed,
+                failureStyle = GlasmioTheme.textStyles.footnote,
+            )
             return
         }
         NativeMarkdownImageSource.Loading -> {

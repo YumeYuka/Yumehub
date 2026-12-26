@@ -26,7 +26,6 @@ import kotlinx.coroutines.withContext
 import moe.yumeyuka.markdown.compose.NativeHtmlBlockSlice
 import moe.yumeyuka.markdown.compose.NativeHtmlImageCandidate
 import moe.yumeyuka.markdown.compose.collectNativeHtmlImageCandidates
-import moe.yumeyuka.markdown.core.resolveSvgIntrinsicDimensions
 import okhttp3.OkHttpClient
 
 internal object NativeMarkdownImageMetaCache {
@@ -90,9 +89,7 @@ internal object NativeMarkdownImageMetaCache {
             }
             val cachedSource = getSource(remoteSourceKey(namespace, target))
             if (cachedSource is NativeMarkdownImageSource.Svg) {
-                return resolveSvgIntrinsicDimensions(cachedSource.document)?.let { (w, h) ->
-                    IntSize(svgBoundarySize(w), svgBoundarySize(h))
-                }
+                return cachedSource.image.intrinsicSize
             }
             return null
         }
@@ -325,21 +322,8 @@ private suspend fun prefetchOneMarkdownImage(
         )
     when (source) {
         is NativeMarkdownImageSource.Svg -> {
-            if (source.document.typing == null && source.document.rectAnimation == null) {
-                val dimensions = resolveSvgIntrinsicDimensions(source.document) ?: return
-                val pixels =
-                    svgPixelSize(
-                        dimensions.first,
-                        dimensions.second,
-                        density,
-                        appContext.resources.displayMetrics.widthPixels,
-                    )
-                speculativeRenders.withPermit {
-                    SvgBitmapCache.load(source, pixels)
-                    source.document.timeline?.scene?.let { scene ->
-                        SvgBitmapCache.background(source.contentHash, scene.background, pixels)
-                    }
-                }
+            speculativeRenders.withPermit {
+                source.image.prefetch(density, appContext.resources.displayMetrics.widthPixels)
             }
         }
         NativeMarkdownImageSource.Bitmap -> {

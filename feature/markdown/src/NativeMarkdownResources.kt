@@ -3,6 +3,7 @@ package moe.yumeyuka.yumehub.feature.markdown
 import android.content.ComponentCallbacks2
 import java.util.WeakHashMap
 import moe.yumeyuka.markdown.compose.trimNativeHtmlLayoutCaches
+import moe.yumeyuka.markdown.compose.trimNativeSvgBitmapCache
 
 /**
  * Application callbacks and document owners both run on the main thread. Never recycle a bitmap
@@ -28,7 +29,7 @@ object NativeMarkdownResources {
     fun clear() = trim(true)
 
     private fun trim(clear: Boolean) {
-        SvgBitmapCache.trim(clear)
+        trimNativeSvgBitmapCache(clear)
         NativeMarkdownImageMetaCache.trim(clear)
         trimNativeHtmlLayoutCaches(clear)
         documents.keys.toList().forEach { it.trim(clear) }

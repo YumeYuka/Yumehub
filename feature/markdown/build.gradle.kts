@@ -40,8 +40,6 @@ dependencies {
     implementation(libs.markdown.compose)
     implementation(libs.sketch.compose)
     implementation(libs.okhttp)
-    // 只用到 SvgRenderer；未引用的 Coil 解码类由 R8 剪除，不额外排除以免缺类告警。
-    implementation(libs.resvg)
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.jsoup)
     testImplementation(libs.kotlinx.coroutines.android)

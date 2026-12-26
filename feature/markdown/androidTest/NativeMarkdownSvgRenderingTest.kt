@@ -63,6 +63,40 @@ class NativeMarkdownSvgRenderingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun inlineSvgRendersWithoutHostImageSlotAndReplacesPreviousPixels() {
+        val fill = mutableStateOf("#ff0000")
+        compose.setContent {
+            val content =
+                remember(fill.value) {
+                    GithubHtmlParser.parse(
+                        """<svg width="80" height="40"><rect width="80" height="40" fill="${fill.value}"/></svg>""",
+                    )
+                }
+            NativeHtmlDocument(
+                content,
+                HtmlStyles(
+                    HtmlPalette(
+                        Color.Black,
+                        Color.Gray,
+                        Color.White,
+                        Color.Blue,
+                        Color.Gray,
+                        Color.White,
+                    ),
+                ),
+                Modifier.width(80.dp).background(Color.White).testTag("fixture"),
+            )
+        }
+        fun center(): Color {
+            val pixels = capture().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2]
+        }
+        compose.waitUntil(10_000) { center().let { it.red > .9f && it.blue < .1f } }
+        compose.runOnIdle { fill.value = "#0000ff" }
+        compose.waitUntil(10_000) { center().let { it.blue > .9f && it.red < .1f } }
+    }
+
+    @Test
     fun staticClassStyledTextUsesNativeBitmapAtOriginalFontSize() {
         val intrinsic = AtomicInteger()
         val failures = AtomicInteger()

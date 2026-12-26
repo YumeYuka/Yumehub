@@ -33,7 +33,6 @@ lucide = "1.0.0-SNAPSHOT"
 
 appauth = "0.11.1"
 okhttp = "5.5.1"
-resvg = "1.2.0"
 retrofit = "3.0.0"
 lyricist = "1.9.0"
 sora = "0.24.7"
@@ -104,7 +103,6 @@ retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit
 retrofit-converter-kotlinx-serialization = { module = "com.squareup.retrofit2:converter-kotlinx-serialization", version.ref = "retrofit" }
 okhttp-bom = { module = "com.squareup.okhttp3:okhttp-bom", version.ref = "okhttp" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
-resvg = { module = "com.hashsequence:coil-resvg", version.ref = "resvg" }
 
 sora-language-textmate = { module = "io.github.rosemoe:language-textmate", version.ref = "sora" }
 sora-oniguruma-native = { module = "io.github.rosemoe:oniguruma-native", version.ref = "sora" }

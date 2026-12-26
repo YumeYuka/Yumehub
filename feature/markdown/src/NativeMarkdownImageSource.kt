@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import moe.yumeyuka.markdown.compose.NativeSvgSource
 import moe.yumeyuka.markdown.core.SanitizedSvgDocument
 import moe.yumeyuka.markdown.core.SvgResponseKind
 import moe.yumeyuka.markdown.core.classifySvgResponse
@@ -27,8 +28,7 @@ internal sealed interface NativeMarkdownImageSource {
     data object Failed : NativeMarkdownImageSource
 
     data class Svg(val document: SanitizedSvgDocument) : NativeMarkdownImageSource {
-        // Computed once on the parser worker, not for every composition of this image.
-        val contentHash = svgContentHash(document.markup)
+        val image = NativeSvgSource(document)
     }
 }
 
