@@ -37,14 +37,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out pinned Glasmio
+      - name: Check out pinned submodules
         run: |
-          revision="$(git rev-parse HEAD:third_party/glasmio)"
-          echo "Glasmio: $revision"
-          if ! git submodule update --init --recursive --checkout; then
-            echo "::error file=.gitmodules::Cannot check out Glasmio $revision. Verify the submodule URL and publish the pinned commit before pushing Yumehub."
-            exit 1
-          fi
+          for path in third_party/glasmio markdown; do
+            revision="$(git rev-parse "HEAD:$path")"
+            echo "$path: $revision"
+            if ! git submodule update --init --recursive --checkout -- "$path"; then
+              echo "::error file=.gitmodules::Cannot check out $path at $revision. Verify the submodule URL and publish the pinned commit before pushing Yumehub."
+              exit 1
+            fi
+          done
 
       - name: Setup Java
         uses: actions/setup-java@v6.3.0

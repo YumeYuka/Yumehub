@@ -79,6 +79,11 @@ includeBuild("third_party/glasmio") {
     }
 }
 
+check(file("markdown/settings.gradle.kts").isFile) {
+    "YumeMarkdown 子模块未初始化，请在仓库根目录运行 git submodule update --init --recursive"
+}
+includeBuild("markdown")
+
 include(":core:model")
 
 include(":data")
@@ -136,10 +141,6 @@ include(":feature:workdetail")
 include(":feature:worklist")
 
 include(":feature:workspaces")
-
-include(":markdown:core")
-
-include(":markdown:compose")
 
 include(":pack")
 

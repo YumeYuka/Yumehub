@@ -37,8 +37,7 @@ configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
 dependencies {
     // 原生正文库只在这里适配后经 :ui 契约暴露，其他 feature 不直接依赖。
     // core 负责 HTML→不可变语义树，compose 负责排版。
-    implementation(project(":markdown:core"))
-    implementation(project(":markdown:compose"))
+    implementation(libs.markdown.compose)
     implementation(libs.sketch.compose)
     implementation(libs.okhttp)
     // 只用到 SvgRenderer；未引用的 Coil 解码类由 R8 剪除，不额外排除以免缺类告警。

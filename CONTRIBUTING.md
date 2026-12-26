@@ -11,8 +11,12 @@ git clone --recurse-submodules https://github.com/YumeYuka/Yumehub.git
 For an existing checkout, run `git submodule update --init --recursive`.
 See the [README](README.md) for an overview of the project.
 
-When updating Glasmio, publish the commit to the fork in `.gitmodules` first.
-Stage `third_party/glasmio` at that exact commit, not the latest branch tip.
+Glasmio (`third_party/glasmio`) and YumeMarkdown (`markdown`) are independent
+Gradle builds. To test the renderer on its own, run `./gradlew :core:test
+:compose:testDebugUnitTest` from `markdown/`.
+
+When updating either submodule, publish the commit to its repository in
+`.gitmodules` first. Stage the submodule at that exact commit, not the latest branch tip.
 After committing, test the same checkout CI uses without relying on your local
 submodule objects:
 
