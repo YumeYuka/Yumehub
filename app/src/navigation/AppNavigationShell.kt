@@ -195,6 +195,7 @@ internal fun MainBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val mainTabSelected by rememberUpdatedState(selectedTab != MainTab.Profile)
     val mainTabItems =
         remember(strings) {
             MainTab.entries.mapNotNull { tab ->
@@ -208,7 +209,8 @@ internal fun MainBottomBar(
                             imageVector = icon,
                             contentDescription = title,
                             size = iconSize,
-                            tint = tint,
+                            // The collapsed main capsule is an expand control on the profile tab.
+                            tint = if (mainTabSelected) tint else LocalGlassColors.current.content,
                             modifier = iconModifier,
                         )
                     },
@@ -247,7 +249,7 @@ internal fun MainBottomBar(
                 onExpand = onExpand,
                 compactProgress = compactProgress,
                 style = style,
-                detachTrailingItem = false,
+                detachTrailingItem = true,
                 compactSize = CompactBottomControlSize,
                 backdrop = backdrop,
                 modifier =
