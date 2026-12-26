@@ -83,7 +83,7 @@ internal fun mainBottomBarClearance(style: GlasmioNavigationBarStyle): Dp =
 /**
  * 已登录外壳：只负责脚手架、玻璃采样源和路由环境。
  *
- * 底栏由导航外壳持有，标签页淡入时不替换指示器。
+ * 底栏由导航外壳持有，翻页时不替换指示器。
  */
 @Composable
 internal fun AppNavigationShell(

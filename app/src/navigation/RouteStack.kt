@@ -1,9 +1,5 @@
 package moe.yumeyuka.yumehub.navigation
 
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
@@ -17,32 +13,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.scene.Scene
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioPageTitle
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioDecoratedNavDisplay
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
-import io.github.neoruaa.glasmio.scaffold.navigation.iosPopTransitionSpec
-import io.github.neoruaa.glasmio.scaffold.navigation.iosPredictivePopTransitionSpec
-import io.github.neoruaa.glasmio.scaffold.navigation.iosTransitionSpec
 import moe.yumeyuka.yumehub.ui.component.LocalEditorFocusReady
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
@@ -52,13 +42,12 @@ import moe.yumeyuka.yumehub.ui.navigation.LocalPageHeader
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 import moe.yumeyuka.yumehub.ui.navigation.PageHeader
 
-private val tabKeys = MainTab.entries.mapTo(mutableSetOf<Any>()) { it.name }
+private const val MainTabsKey = "MainTabs"
+private val retainedKeys = setOf<Any>(MainTabsKey)
 private val emptyHeader = GlasmioHeaderSpec(title = "")
 
-private fun isTabChange(from: Any, to: Any) = from in tabKeys && to in tabKeys
-
-private fun AnimatedContentTransitionScope<Scene<RouteEntry>>.changesTab() =
-    isTabChange(initialState.entries.last().contentKey, targetState.entries.last().contentKey)
+private val RouteEntry.sceneKey: String
+    get() = if (route.mainTab() != null) MainTabsKey else id
 
 @Composable
 internal fun AppNavContainer(component: AppNavigationComponent, modifier: Modifier = Modifier) {
@@ -78,19 +67,8 @@ internal fun AppNavContainer(component: AppNavigationComponent, modifier: Modifi
 
 @Composable
 private fun NavigationDisplay(navigator: AppNavigator, locked: Boolean, modifier: Modifier) {
-    val motion =
-        remember(navigator) {
-            GlasmioNavHeaderMotion(navigator.current.id) { from, to, pop ->
-                when {
-                    isTabChange(from, to) -> GlasmioNavigationOperation.Tab
-                    pop -> GlasmioNavigationOperation.Pop
-                    else -> GlasmioNavigationOperation.Push
-                }
-            }
-        }
+    val motion = remember(navigator) { GlasmioNavHeaderMotion(navigator.current.sceneKey) }
     val headers = remember(navigator) { mutableStateMapOf<Any, PageHeader>() }
-    val direction = LocalLayoutDirection.current
-    val density = LocalDensity.current.density
     val focus = LocalFocusManager.current
     val selected = navigator.mainTab
     val args = LocalNavigationShellArgs.current
@@ -101,7 +79,7 @@ private fun NavigationDisplay(navigator: AppNavigator, locked: Boolean, modifier
         modifier = modifier,
         motion = motion,
         contentBackdrop = args.navigationBackdrop,
-        header = { headers[it]?.spec ?: emptyHeader },
+        header = { headers[if (it == MainTabsKey) selected.name else it]?.spec ?: emptyHeader },
         topBarPreferredWidth = if (topTabs) 400.dp else null,
         topBar = if (topTabs) ({ _ -> MainTopTabs(navigator) }) else null,
     ) {
@@ -130,31 +108,37 @@ private fun NavigationDisplay(navigator: AppNavigator, locked: Boolean, modifier
                     }
                 }
             }
+        // Glasmio 只保留一个主场景，切换标签时不再叠加第二次转场。
+        val latestTabs by rememberUpdatedState(tabs)
+        val mainScene =
+            remember(navigator) {
+                NavEntry(
+                    key = navigator.stacks.getValue(MainTab.Home).first(),
+                    contentKey = MainTabsKey,
+                ) {
+                    val state = LocalNavigationShellArgs.current.component.state
+                    val idle by remember {
+                        derivedStateOf { motion.frame.value.phase == GlasmioNavigationPhase.Idle }
+                    }
+                    MainTabPager(
+                        navigator,
+                        enabled = navigator.activeStack.size == 1 && !state.locked && idle,
+                    ) { tab ->
+                        latestTabs.getValue(tab).first().Content()
+                    }
+                    GlasmioPageTitle(MainTabsKey)
+                }
+            }
         val stack = tabs.getValue(selected)
-        val entries = if (selected == MainTab.Home) stack else tabs.getValue(MainTab.Home) + stack
         val current = navigator.current
         GlasmioDecoratedNavDisplay(
-            entries = entries,
+            entries = listOf(mainScene) + stack.drop(1),
             motion = motion,
             modifier = Modifier.fillMaxSize(),
-            retainedTabKeys = tabKeys,
+            retainedTabKeys = retainedKeys,
             swipeBackEnabled = stack.size > 1 && !locked && !current.backHandlers.active,
             onBack = {
                 if (navigator.current === current && !current.backHandlers.active) navigator.pop()
-            },
-            transitionSpec = {
-                if (changesTab()) fadeIn() togetherWith fadeOut()
-                else iosTransitionSpec<RouteEntry>(direction, density).invoke(this)
-            },
-            popTransitionSpec = {
-                if (changesTab()) fadeIn() togetherWith fadeOut()
-                else iosPopTransitionSpec<RouteEntry>(direction, density).invoke(this)
-            },
-            predictivePopTransitionSpec = { edge ->
-                if (changesTab()) fadeIn() togetherWith fadeOut()
-                else
-                    iosPredictivePopTransitionSpec<RouteEntry>(direction, density)
-                        .invoke(this, edge)
             },
         )
     }
@@ -175,7 +159,7 @@ private fun RouteContent(
         remember(entry, motion) {
             derivedStateOf {
                 val frame = motion.frame.value
-                frame.phase == GlasmioNavigationPhase.Idle && frame.toEntryKey == entry.id
+                frame.phase == GlasmioNavigationPhase.Idle && frame.toEntryKey == entry.sceneKey
             }
         }
     val active = top && settled
@@ -200,7 +184,7 @@ private fun RouteContent(
                 .then(if (top) Modifier else Modifier.clearAndSetSemantics {}),
         ) {
             AppRouteContent(entry, navigator, isCurrent)
-            GlasmioPageTitle(entry.id)
+            if (entry.sceneKey != MainTabsKey) GlasmioPageTitle(entry.id)
         }
     }
 }

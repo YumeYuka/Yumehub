@@ -3,7 +3,7 @@ package moe.yumeyuka.yumehub.navigation
 import moe.yumeyuka.yumehub.feature.profile.ProfileRoute
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 
-/** 主标签的根页面分别由 Glasmio 常驻。 */
+/** 四个根页面共用一个翻页容器，各自保留导航状态。 */
 internal data object HomeTabRoute : AppRoute
 
 internal data object NotificationsTabRoute : AppRoute
