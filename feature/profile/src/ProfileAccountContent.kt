@@ -10,11 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,6 +30,8 @@ import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioSheetToolbarButton
+import io.github.neoruaa.glasmio.ui.GlasmioTopBar
 import io.github.neoruaa.glasmio.ui.LocalGlasmioSidebarPressReset
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
 import io.github.yumeyucca.lucide.*
@@ -157,79 +166,179 @@ private fun ProfileActionButton(
     }
 }
 
-/** 资料卡统一 60dp 行高，图标放左侧，组织在第一行、地点在第二行。 */
+/** 资料卡仅显示简介、用户名、组织与地点；完整资料和联系方式在同一张弹层中查看。 */
 @Composable
 internal fun ProfileDetailsSection(
     profile: ProfileDto?,
     strings: ProfileStrings,
 ) {
-    // 外壳保留；已知资料按实际行数测量，未知时的估算仅用于加载阶段。
+    var expanded by remember(profile?.login) { mutableStateOf(false) }
     LoadingCard(
         loading = profile == null,
         placeholder = { ProfileDetailsPlaceholder() },
     ) {
-        if (profile != null) ProfileDetailsRows(profile, strings)
+        if (profile != null) {
+            Column(
+                Modifier.clickable(role = Role.Button, onClickLabel = strings.Details) {
+                    expanded = true
+                },
+            ) {
+                val bio = profile.bio?.trim().orEmpty()
+                if (bio.isNotEmpty()) ProfileDetailRow(bio, strings.Biography, false, Lucide.User)
+                ProfileDetailRow(
+                    profile.login,
+                    strings.Username,
+                    bio.isNotEmpty(),
+                    Lucide.AtSign,
+                    trailingIcon = Lucide.ChevronRight,
+                )
+                val company = profile.company?.trim().orEmpty()
+                val location = profile.location?.trim().orEmpty()
+                if (company.isNotEmpty() || location.isNotEmpty()) {
+                    ProfileDetailRow(
+                        title = company.ifBlank { location },
+                        subtitle = location.takeIf { company.isNotEmpty() && it.isNotEmpty() },
+                        showSeparator = true,
+                        icon = Lucide.MapPin,
+                    )
+                }
+            }
+        }
+    }
+    if (profile != null) {
+        ProfileDetailsSheet(profile, strings, expanded, onDismiss = { expanded = false })
     }
 }
 
 @Composable
-private fun ProfileDetailsRows(profile: ProfileDto, strings: ProfileStrings) {
-    val open = rememberExternalUriHandler()
-    val bio = profile.bio?.trim().orEmpty()
-    Column {
-        if (bio.isNotEmpty())
-            ProfileDetailRow(bio, strings.Biography, false, Lucide.User, multiline = true)
-        ProfileDetailRow(profile.login, strings.Username, bio.isNotEmpty(), Lucide.AtSign)
-        profile.company
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let {
-                ProfileDetailRow(it, strings.Company, true, Lucide.Building2)
+private fun ProfileDetailsSheet(
+    profile: ProfileDto,
+    strings: ProfileStrings,
+    visible: Boolean,
+    onDismiss: () -> Unit,
+) {
+    AppBottomSheet(
+        title = strings.Details,
+        visible = visible,
+        fitContent = true,
+        onDismissRequest = onDismiss,
+        topBar = {
+            GlasmioTopBar(
+                title = strings.Details,
+                navigation = {
+                    GlasmioSheetToolbarButton(onClick = onDismiss) {
+                        AppIcon(Lucide.X, contentDescription = LocalAppStrings.current.Common.Close)
+                    }
+                },
+            )
+        },
+    ) {
+        val open = rememberExternalUriHandler()
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            profile.bio
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { bio ->
+                    ListSection(strings.Biography) {
+                        Text(
+                            bio,
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            style = GlasmioTheme.textStyles.body,
+                            color = GlasmioTheme.colors.content,
+                        )
+                    }
+                }
+            GlasmioGroupedList {
+                ProfileDetailRow(profile.login, strings.Username, false, Lucide.AtSign) {
+                    open("$GithubWebOrigin/${Uri.encode(profile.login)}")
+                }
+                profile.company
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let {
+                        ProfileDetailRow(
+                            it,
+                            strings.Company,
+                            true,
+                            Lucide.Building2,
+                            multiline = true,
+                        )
+                    }
+                profile.location
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let {
+                        ProfileDetailRow(
+                            it,
+                            strings.Location,
+                            true,
+                            Lucide.MapPin,
+                            multiline = true,
+                        )
+                    }
+                if (profile.isHireable)
+                    ProfileDetailRow(strings.Hireable, null, true, Lucide.Briefcase)
             }
-        profile.location
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let {
-                ProfileDetailRow(it, strings.Location, true, Lucide.MapPin)
-            }
-        if (profile.isHireable) ProfileDetailRow(strings.Hireable, null, true, Lucide.Briefcase)
-        profile.email
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { address ->
-                ProfileDetailRow(address, strings.PublicEmail, true, Lucide.Mail) {
-                    open(Uri.fromParts("mailto", address, null).toString())
+            val contacts = remember(profile, strings) { profileContacts(profile, strings) }
+            if (contacts.isNotEmpty()) {
+                GlasmioGroupedList {
+                    contacts.forEachIndexed { index, contact ->
+                        ProfileDetailRow(
+                            contact.text,
+                            contact.label,
+                            index > 0,
+                            contact.icon,
+                            multiline = true,
+                            onClick = contact.url?.let { { open(it) } },
+                        )
+                    }
                 }
             }
-        val seen = mutableSetOf<String>()
-        profile.websiteUrl
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { site ->
-                val url = profileWebUrl(site)
-                if (url != null) seen.add(socialKey(url))
-                ProfileDetailRow(
-                    site,
-                    strings.Website,
-                    true,
-                    Lucide.Globe,
-                    onClick = url?.let { { open(it) } },
-                )
-            }
-        profile.twitterUsername
-            ?.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,15}")) }
-            ?.let { handle ->
-                seen.add("https://x.com/$handle")
-                seen.add("https://twitter.com/$handle")
-                ProfileDetailRow("@$handle", strings.Twitter, true, Lucide.AtSign) {
-                    open("https://x.com/$handle")
-                }
-            }
-        profile.socialAccounts.forEach { account ->
-            val url = profileWebUrl(account.url)
-            if (url != null && seen.add(socialKey(url))) {
-                ProfileDetailRow(url, strings.SocialLinks, true, Lucide.Link) { open(url) }
-            }
+        }
+    }
+}
+
+private data class ProfileContact(
+    val text: String,
+    val label: String,
+    val icon: ImageVector,
+    val url: String?,
+)
+
+private fun profileContacts(profile: ProfileDto, strings: ProfileStrings) = buildList {
+    profile.email
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { address ->
+            val url = Uri.fromParts("mailto", address, null).toString()
+            add(ProfileContact(address, strings.PublicEmail, Lucide.Mail, url))
+        }
+    val seen = mutableSetOf<String>()
+    profile.websiteUrl
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { site ->
+            val url = profileWebUrl(site)
+            if (url != null) seen.add(socialKey(url))
+            add(ProfileContact(site, strings.Website, Lucide.Globe, url))
+        }
+    profile.twitterUsername
+        ?.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,15}")) }
+        ?.let { handle ->
+            val url = "https://x.com/$handle"
+            val legacy = "https://twitter.com/$handle"
+            val listed = url in seen || legacy in seen
+            seen.add(url)
+            seen.add(legacy)
+            if (!listed) add(ProfileContact("@$handle", strings.Twitter, Lucide.AtSign, url))
+        }
+    profile.socialAccounts.forEach { account ->
+        val url = profileWebUrl(account.url)
+        if (url != null && seen.add(socialKey(url))) {
+            add(ProfileContact(url, strings.SocialLinks, Lucide.Link, url))
         }
     }
 }
@@ -296,6 +405,7 @@ private fun ProfileDetailRow(
     showSeparator: Boolean,
     icon: ImageVector,
     multiline: Boolean = false,
+    trailingIcon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val colors = GlasmioTheme.colors
@@ -332,9 +442,10 @@ private fun ProfileDetailRow(
                 )
             }
         }
-        if (onClick != null)
+        val trailing = if (onClick != null) Lucide.ExternalLink else trailingIcon
+        if (trailing != null)
             AppIcon(
-                Lucide.ExternalLink,
+                trailing,
                 contentDescription = null,
                 size = 16.dp,
                 tint = colors.secondaryContent,
