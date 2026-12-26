@@ -46,7 +46,6 @@ import org.koin.core.parameter.parametersOf
 @Composable
 fun HomePage(
     login: String,
-    onOpenProfile: (() -> Unit)? = null,
     onOpenSearch: () -> Unit,
     onOpenRepositories: () -> Unit,
     onOpenWork: (CollaborationKind) -> Unit,
@@ -81,7 +80,6 @@ fun HomePage(
     val allStrings = LocalAppStrings.current
     val strings = allStrings.Home
     val common = allStrings.Common
-    val profileTitle = allStrings.Profile.Title
     var editingWork by rememberSaveable(login) { mutableStateOf(false) }
     val onEditWork = {
         draftOrder = currentLayout.encode()
@@ -137,11 +135,6 @@ fun HomePage(
             onOpenDiscussions = onOpenDiscussions,
         )
         val favorites = state as? HomeFavoritesState.Content
-        if (onOpenProfile != null) {
-            item(key = "home-profile") {
-                GlasmioGroupedList { GlasmioListRow(title = profileTitle, onClick = onOpenProfile) }
-            }
-        }
         item(key = "home-favorites") {
             ListSection(strings.Favorites) {
                 val failure = (state as? HomeFavoritesState.Error)?.cause

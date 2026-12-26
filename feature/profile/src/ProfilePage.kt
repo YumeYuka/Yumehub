@@ -55,7 +55,7 @@ fun ProfilePage(
     AppPage(
         title = strings.Profile.Title,
         showTitle = false,
-        back = true,
+        back = false,
         horizontalPadding = 12.dp,
         itemSpacing = 0.dp,
         actions = { ProfileAccountMenu(accounts, onAddAccount, onSwitchAccount) },

@@ -12,7 +12,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arkivanov.decompose.router.stack.navigate
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
-import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.core.model.RepositoryActivityKind
 import moe.yumeyuka.yumehub.core.model.WorkTarget
@@ -69,7 +68,6 @@ import moe.yumeyuka.yumehub.feature.workspaces.CommitHistoryPage
 import moe.yumeyuka.yumehub.feature.workspaces.CommitHistoryRoute
 import moe.yumeyuka.yumehub.feature.workspaces.WorkspacesPage
 import moe.yumeyuka.yumehub.feature.workspaces.WorkspacesRoute
-import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.navigation.AppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 import moe.yumeyuka.yumehub.ui.navigation.EditorSession
@@ -180,8 +178,9 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
             floatingBottomInset(args.navigationInset) + NavigationBarClearance
         } else args.navigationInset
     // host 只能按真正会变的入参重建，否则 CompositionLocal 每次都换人。
+    val hasTopTabs = tab != null && args.topTabs
     val host =
-        remember(child, route, navigator, bottomPadding, args.pageReports, pageOwner) {
+        remember(child, route, navigator, bottomPadding, hasTopTabs, args.pageReports, pageOwner) {
             AppPageHost(
                 bottomPadding = bottomPadding,
                 backEnabled = tab == null,
@@ -195,15 +194,7 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                         latestArgs.component.state.mainListStates[tab] = listState
                     }
                 },
-                shellActions = {
-                    if (tab != null) {
-                        PageTabSwitcher(
-                            latestArgs.topTabs,
-                            latestArgs.component.mainTab,
-                            { target -> if (canNavigate()) latestArgs.component.selectTab(target) },
-                        )
-                    }
-                },
+                hasTopTabs = hasTopTabs,
                 onOpenEditor = { session ->
                     if (canNavigate()) navigator.push(EditorRoute(session))
                 },
@@ -232,7 +223,6 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
             HomeTabRoute ->
                 HomePage(
                     login = args.currentLogin,
-                    onOpenProfile = if (args.topTabs) ({ openRoute(ProfileRoute) }) else null,
                     onOpenSearch = { openRoute(ExploreSearchRoute) },
                     onOpenProjects = {
                         openRoute(
@@ -510,24 +500,6 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                 )
             else -> Unit
         }
-    }
-}
-
-/** 顶栏标签切换：只在标签根出现，切换标签不再清空各自的返回栈。 */
-@Composable
-private fun PageTabSwitcher(
-    topTabs: Boolean,
-    currentTab: MainTab,
-    onSelectTab: (MainTab) -> Unit,
-) {
-    if (topTabs) {
-        val strings = LocalAppStrings.current
-        val items = remember(strings) { mainNavigationTabs.map { it to it.title(strings) } }
-        GlasmioSegmentedControl(
-            items = items,
-            selected = currentTab,
-            onSelected = onSelectTab,
-        )
     }
 }
 

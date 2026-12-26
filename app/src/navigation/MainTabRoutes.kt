@@ -1,8 +1,9 @@
 package moe.yumeyuka.yumehub.navigation
 
+import moe.yumeyuka.yumehub.feature.profile.ProfileRoute
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 
-/** 三个主页只在 MainTabsRoute 内左右切换，详情在外层栈打开。 */
+/** 主标签只在 MainTabsRoute 内切换，详情在外层栈打开。 */
 internal data object HomeTabRoute : AppRoute
 
 internal data object NotificationsTabRoute : AppRoute
@@ -17,6 +18,7 @@ internal fun MainTab.rootRoute(): AppRoute =
         MainTab.Home -> HomeTabRoute
         MainTab.Notifications -> NotificationsTabRoute
         MainTab.Explore -> ExploreTabRoute
+        MainTab.Profile -> ProfileRoute
     }
 
 /** 标签根所属的主标签；详情页返回 null。 */
@@ -25,5 +27,6 @@ internal fun AppRoute.mainTab(): MainTab? =
         HomeTabRoute -> MainTab.Home
         NotificationsTabRoute -> MainTab.Notifications
         ExploreTabRoute -> MainTab.Explore
+        ProfileRoute -> MainTab.Profile
         else -> null
     }

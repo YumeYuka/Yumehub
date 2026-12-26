@@ -12,7 +12,6 @@ import moe.yumeyuka.yumehub.feature.discussiondetail.DiscussionDetailRoute
 import moe.yumeyuka.yumehub.feature.issuesearch.IssueSearchRoute
 import moe.yumeyuka.yumehub.feature.profile.EditProfileRoute
 import moe.yumeyuka.yumehub.feature.profile.FollowingRoute
-import moe.yumeyuka.yumehub.feature.profile.ProfileRoute
 import moe.yumeyuka.yumehub.feature.profile.SocialLinksRoute
 import moe.yumeyuka.yumehub.feature.profile.UserProfileRoute
 import moe.yumeyuka.yumehub.feature.profilecollections.ProfileCollectionsRoute
@@ -41,7 +40,6 @@ private fun AppRoute.arguments(): Bundle? {
     return when (this) {
         SocialLinksRoute -> bundleOf("type" to "social-links")
         EditProfileRoute -> bundleOf("type" to "edit-profile")
-        ProfileRoute -> bundleOf("type" to "profile")
         SettingsRoute -> bundleOf("type" to "settings")
         MyRepositoriesRoute -> bundleOf("type" to "repos")
         StarredRoute -> bundleOf("type" to "starred")
@@ -155,7 +153,6 @@ private fun Bundle.route(): AppRoute? {
     return when (getString("type")) {
         "social-links" -> SocialLinksRoute
         "edit-profile" -> EditProfileRoute
-        "profile" -> ProfileRoute
         "settings" -> SettingsRoute
         "repos" -> MyRepositoriesRoute
         "starred" -> StarredRoute

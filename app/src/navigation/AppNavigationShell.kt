@@ -43,28 +43,26 @@ import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import io.github.yumeyucca.lucide.*
 import kotlinx.coroutines.flow.StateFlow
 import moe.yumeyuka.yumehub.data.storage.mmkv.AccountAvatar
-import moe.yumeyuka.yumehub.feature.profile.ProfileRoute
 import moe.yumeyuka.yumehub.feature.profile.SettingsViewModel
 import moe.yumeyuka.yumehub.locale.AppStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.AccountAvatars
 import moe.yumeyuka.yumehub.ui.component.AppIcon
-import moe.yumeyuka.yumehub.ui.navigation.AppRoute
 
-internal enum class MainTab(val icon: ImageVector) {
+internal enum class MainTab(val icon: ImageVector? = null) {
     Home(Lucide.House),
     Notifications(Lucide.Inbox),
-    Explore(Lucide.Telescope);
+    Explore(Lucide.Telescope),
+    Profile;
 
     fun title(strings: AppStrings): String =
         when (this) {
             Home -> strings.Home.Title
             Notifications -> strings.Notifications.Title
             Explore -> strings.Explore.Title
+            Profile -> strings.Profile.Title
         }
 }
-
-internal val mainNavigationTabs = MainTab.entries
 
 /** MeiloX 底栏同款：62dp 主胶囊、20dp 外侧边距与 8dp 底部悬浮。 */
 private val BottomBarHorizontalPadding = 20.dp
@@ -107,12 +105,14 @@ internal fun AppNavigationShell(
     val home = rememberLayerBackdrop()
     val notifications = rememberLayerBackdrop()
     val explore = rememberLayerBackdrop()
+    val profile = rememberLayerBackdrop()
     val pageBackdrops =
-        remember(home, notifications, explore) {
+        remember(home, notifications, explore, profile) {
             mapOf(
                 MainTab.Home to home,
                 MainTab.Notifications to notifications,
                 MainTab.Explore to explore,
+                MainTab.Profile to profile,
             )
         }
     val glassBase = rememberCanvasBackdrop(LocalGlassColors.current.groupedBackground)
@@ -183,7 +183,6 @@ internal fun MainBottomBar(
     onSelected: (MainTab) -> Unit,
     backdrop: Backdrop,
     accounts: StateFlow<List<AccountAvatar>>,
-    onOpenProfile: () -> Unit,
     compactProgress: State<Float>,
     scrollHintProgress: State<Float>,
     onExpand: () -> Unit,
@@ -193,14 +192,15 @@ internal fun MainBottomBar(
     val strings = LocalAppStrings.current
     val mainTabItems =
         remember(strings) {
-            mainNavigationTabs.map { tab ->
+            MainTab.entries.mapNotNull { tab ->
+                val icon = tab.icon ?: return@mapNotNull null
                 val title = tab.title(strings)
-                GlasmioTabItem<AppRoute>(
-                    key = tab.rootRoute(),
+                GlasmioTabItem(
+                    key = tab,
                     label = title,
                     iconContent = { iconModifier, iconSize, tint ->
                         AppIcon(
-                            imageVector = tab.icon,
+                            imageVector = icon,
                             contentDescription = title,
                             size = iconSize,
                             tint = tint,
@@ -213,8 +213,8 @@ internal fun MainBottomBar(
     val label = strings.Profile.Title
     val profile =
         remember(label, accounts, compactProgress) {
-            GlasmioTabItem<AppRoute>(
-                ProfileRoute,
+            GlasmioTabItem(
+                MainTab.Profile,
                 label = label,
                 iconContent = { iconModifier, size, _ ->
                     val avatars by accounts.collectAsStateWithLifecycle()
@@ -233,10 +233,8 @@ internal fun MainBottomBar(
             GlasmioNavigationBarWithTrailingItem(
                 items = mainTabItems,
                 trailingItem = profile,
-                selectedKey = selectedTab.rootRoute(),
-                onSelected = { route ->
-                    if (route == ProfileRoute) onOpenProfile() else route.mainTab()?.let(onSelected)
-                },
+                selectedKey = selectedTab,
+                onSelected = onSelected,
                 onExpand = onExpand,
                 compactProgress = compactProgress,
                 compactSize = CompactBottomControlSize,

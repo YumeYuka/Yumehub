@@ -41,7 +41,7 @@ class AppPageHost(
     backEnabled: Boolean,
     val onBack: () -> Unit,
     val onListState: (LazyListState) -> Unit,
-    val shellActions: @Composable () -> Unit = {},
+    val hasTopTabs: Boolean = false,
     val onLocked: (Boolean) -> Unit = {},
     val onOpenEditor: (EditorSession) -> Unit = {},
     private val isCurrentPage: () -> Boolean = { true },
@@ -210,7 +210,7 @@ fun AppPage(
             AppListPage(
                 title = title,
                 showTitle = showTitle,
-                smallTitle = smallTitle,
+                smallTitle = if (host.hasTopTabs) "" else smallTitle,
                 titleSuffix = titleSuffix,
                 largeTitleOptions =
                     LargeTitleOptions(
@@ -229,7 +229,6 @@ fun AppPage(
                 bottomPadding = host.bottomPadding,
                 navigation = navigation,
                 actions = {
-                    host.shellActions()
                     if (headerMotion == null || headerEntryKey == null) {
                         actions()
                     }
