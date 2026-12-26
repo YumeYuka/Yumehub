@@ -26,6 +26,9 @@ signing.properties
 /.codex/
 /.cursor/
 /.gemini/
+/.omp/
+/.planning/
+/skills-lock.json
 /AGENTS.md
 /CLAUDE.md
 /GEMINI.md

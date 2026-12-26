@@ -1,0 +1,23 @@
+# Yumehub 架构索引
+
+从变更涉及的职责开始查。模块与独立构建的实际边界见 [settings.gradle.kts](../../settings.gradle.kts)，环境、双语文案和验证要求见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+
+## 页面与导航
+
+- **应用装配**：[AppRoot](../../app/src/AppRoot.kt) 处理登录态、账号切换和导航宿主。[AppModule](../../app/src/di/AppModule.kt) 汇总各功能的 Koin 模块并绑定 Android 服务，[DataModule](../../data/src/di/DataModule.kt) 提供数据仓库、网络和存储。
+- **功能边界**：[feature 构建约定](../../build-logic/src/main/kotlin/github.android.feature.gradle.kts) 规定功能模块依赖共享层，不直接依赖另一功能模块。页面对外暴露路由、事件或回调，由 [AppRouteContent](../../app/src/navigation/AppRouteContent.kt) 负责跨功能跳转并注入 [AppPageHost](../../ui/src/navigation/AppPage.kt)。
+- **标签和返回栈**：[AppNavigationShell](../../app/src/navigation/AppNavigationShell.kt) 管理主标签和外壳，[AppNavigator](../../app/src/navigation/AppNavigator.kt) 管理导航操作，[RouteStack](../../app/src/navigation/RouteStack.kt) 连接 Navigation 3 与 Glasmio。调整转场时区分当前条目、仍在退场的页面和提交锁；验证切换标签、系统返回、重复打开同一路由及账号切换。
+- **设置与文案**：[SettingsScreen](../../feature/settings/src/SettingsScreen.kt) 用页面状态呈现设置项，[SettingsStore](../../data/src/storage/mmkv/SettingsStore.kt) 持久化偏好。全局效果还要检查应用根组件的订阅。文案和无障碍标签从 [locale](../../locale/src/) 的中英文表读取。
+
+## 账号与数据
+
+- **会话边界**：[TokenStore](../../data/src/storage/mmkv/TokenStore.kt) 和 [CacheSession](../../data/src/cache/CacheSession.kt) 同步身份与会话代际。[CachedDataRepository](../../data/src/cache/CachedDataRepository.kt) 是响应缓存入口。账号相同不保证会话相同；调整读写时检查 A → B → A、重新授权和旧请求延迟返回。
+- **身份验证**：[应用授权](../../data/src/auth/AuthRepository.kt) 与 [登录审批](../../data/src/twofactor/TwoFactorRepository.kt) 是不同流程。涉及应用身份或权限的改动先核对 [GitHub 2FA 支持范围](../github-2fa.md)。
+
+## 正文与渲染
+
+页面通过 [MarkdownRenderer](../../ui/src/component/MarkdownRenderer.kt) 使用正文能力；[NativeMarkdownRenderer](../../feature/markdown/src/NativeMarkdownRenderer.kt) 负责接入原生渲染器。正文获取、会话隔离查 [GithubMarkdownRepository](../../data/src/markdown/GithubMarkdownRepository.kt)，阅读位置查 [MarkdownReadingTools](../../feature/markdown/src/MarkdownReadingTools.kt)。解析与排版属于 [YumeMarkdown](../../markdown/)，通用玻璃组件与导航脚手架属于 [Glasmio](../../third_party/glasmio/)。先区分宿主接入问题和库本身的问题，再选择对应构建的测试。
+
+## 变更与决策
+
+入口迁移时只更新受影响的条目。跨模块、难以撤销的取舍应记录背景、选择、放弃的方案及影响；替代既有决定时链接原记录。临时排查进度、聊天内容和本机配置不属于架构文档。
