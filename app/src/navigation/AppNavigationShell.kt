@@ -239,8 +239,7 @@ internal fun MainBottomBar(
                             WindowInsets.navigationBars
                                 .only(WindowInsetsSides.Horizontal)
                                 .union(WindowInsets(bottom = bottomInset)),
-                        )
-                        .mainTabTapOnly(),
+                        ),
             )
         }
     }

@@ -28,7 +28,7 @@ internal fun MainTopTabs(navigator: AppNavigator) {
         selected = navigator.mainTab,
         onSelected = navigator::selectTab,
         backdrop = LocalGlassBackdrop.current,
-        modifier = Modifier.fillMaxWidth().mainTabTapOnly(),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
