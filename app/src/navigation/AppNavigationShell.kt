@@ -35,13 +35,13 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationDefaults
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationLayout
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationLayout
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
@@ -199,15 +199,7 @@ internal fun MainBottomBar(
     val strings = LocalAppStrings.current
     val mainTabItems =
         remember(strings) {
-            MainTab.entries
-                .filterNot { it == MainTab.Profile }
-                .map { tab ->
-                    GlasmioTabItem(tab, tab.title(strings), tab.symbol)
-                }
-        }
-    val profile =
-        remember(strings) {
-            GlasmioTabItem(MainTab.Profile, strings.Profile.Title, MainTab.Profile.symbol)
+            MainTab.entries.map { tab -> GlasmioTabItem(tab, tab.title(strings), tab.symbol) }
         }
     val iconOverrides =
         remember(accounts, compactProgress) {
@@ -236,16 +228,15 @@ internal fun MainBottomBar(
         else GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin
     Box(modifier) {
         GlasmioBackdropProvider(backdrop) {
-            GlasmioNavigationBarWithTrailingItem(
+            GlasmioNavigationBar(
                 items = mainTabItems,
-                trailingItem = profile,
                 iconOverrides = iconOverrides,
                 selectedKey = selectedTab,
                 onSelected = onSelected,
                 onExpand = onExpand,
                 compactProgress = compactProgress,
                 style = style,
-                detachTrailingItem = true,
+                equalHorizontalTabs = true,
                 compactSize = CompactBottomControlSize,
                 backdrop = backdrop,
                 modifier =
