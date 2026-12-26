@@ -5,9 +5,11 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 
 @Composable
 fun MutationAcknowledgementDialog(onDismiss: () -> Unit, onAcknowledge: () -> Unit) {
+    if (LocalAppPageHost.current?.isCurrent == false) return
     val strings = LocalAppStrings.current.Common
     GlasmioAlertDialog(
         visible = true,

@@ -96,7 +96,8 @@ internal fun MainScreen(navigator: AppNavigator) {
                         .statusBarsPadding()
                         .padding(top = 10.dp)
                         .widthIn(max = 720.dp)
-                        .fillMaxWidth(0.55f),
+                        .fillMaxWidth(0.55f)
+                        .mainTabTapOnly(),
             )
         } else {
             CompositionLocalProvider(LocalBlurBackdrop provides navBackdrop) {

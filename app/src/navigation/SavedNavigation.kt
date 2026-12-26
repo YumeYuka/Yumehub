@@ -264,8 +264,15 @@ internal fun AppNavigationComponent.saveNavigation(session: String): Bundle? {
 
 internal fun Bundle.restoreNavigation(session: String): RestoredNavigation? {
     if (session != getString("session")) return null
+    var tab = MainTab.entries.firstOrNull { it.name == getString("tab") } ?: MainTab.Home
     val routes = ArrayList<AppRoute>()
     for (entry in getParcelableArrayList("routes", Bundle::class.java).orEmpty()) {
+        // 旧版把个人主页压入详情栈；它现在是根标签，后面的设置等详情仍需恢复。
+        if (entry.getString("type") == "profile") {
+            tab = MainTab.Profile
+            routes.clear()
+            continue
+        }
         routes.add(
             try {
                 entry.route()
@@ -274,6 +281,5 @@ internal fun Bundle.restoreNavigation(session: String): RestoredNavigation? {
             } ?: break,
         )
     }
-    val tab = MainTab.entries.firstOrNull { it.name == getString("tab") } ?: MainTab.Home
     return RestoredNavigation(tab, routes)
 }

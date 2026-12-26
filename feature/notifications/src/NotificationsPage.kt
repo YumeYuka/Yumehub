@@ -235,6 +235,7 @@ fun NotificationsPage(
         },
     )
 
+    if (!host.isCurrent) return
     GlasmioAlertDialog(
         visible = acknowledgeUncertainConfirm && state.uncertainThreadIds.isNotEmpty(),
         onDismissRequest = { acknowledgeUncertainConfirm = false },

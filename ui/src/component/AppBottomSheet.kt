@@ -17,6 +17,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioSheetState
 import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetContentPadding
 import io.github.neoruaa.glasmio.ui.rememberGlasmioSheetState
 import moe.yumeyuka.yumehub.ui.component.placeholders.CardSizeSpec
+import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 
 private val LocalInAppBottomSheet = staticCompositionLocalOf { false }
 
@@ -39,6 +40,8 @@ fun AppBottomSheet(
     topBar: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    // 弹窗有独立窗口，标签停止布局并不会隐藏它。仅卸载窗口，保留上层草稿和提交任务。
+    if (LocalAppPageHost.current?.isCurrent == false) return
     GlasmioBottomSheet(
         title = title,
         onDismissRequest = onDismissRequest,
