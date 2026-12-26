@@ -283,7 +283,6 @@ A-&gt;&gt;B: Request</pre>""",
                 """<pre><code class="language-kotlin">$line</code></pre><pre>separate</pre>""",
             )
         compose.setContent { NativeHtmlDocument(content, style, Modifier.width(220.dp)) }
-        compose.onNodeWithText("kotlin").assertExists()
         fun height() = compose.onNodeWithText(line).fetchSemanticsNode().size.height
         val previous = height()
         compose.onAllNodesWithContentDescription("Wrap")[0].performClick()

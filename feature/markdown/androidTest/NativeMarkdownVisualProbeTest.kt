@@ -3,7 +3,6 @@ package moe.yumeyuka.yumehub.feature.markdown
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -58,11 +57,7 @@ class NativeMarkdownVisualProbeTest {
                         InstrumentationRegistry.getInstrumentation().targetContext,
                         client,
                     )
-                    val styles = rememberNativeMarkdownStyles().styles
-                    if (styles == null) {
-                        Box(Modifier.width(360.dp).background(Color.White).testTag("probe"))
-                        return@GlasmioTheme
-                    }
+                    val styles = rememberNativeMarkdownStyles()
                     val real =
                         rememberNativeMarkdownSlots(
                             isCurrentDocument = { true },

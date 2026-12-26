@@ -106,18 +106,17 @@ private fun rememberScopedNativeMarkdownBlockDocument(
             virtualized = true,
         )
     val document = state.document
-    val style =
+    val resolvedStyles =
         if (routeReady || document != null) {
             rememberNativeMarkdownStyles(
                 content.transparentBackground,
-                state.revision,
                 content.compactBodyTypography,
             )
         } else null
     var renderFailed by remember(state.revision) { mutableStateOf(false) }
     val failureMessage =
         when {
-            renderFailed || style?.failed == true || state.failure == NativeMarkdownFailure.PARSE ->
+            renderFailed || state.failure == NativeMarkdownFailure.PARSE ->
                 strings.Markdown.RenderingFailed
             state.failure == NativeMarkdownFailure.NETWORK -> strings.Repository.NetworkFailed
             state.failure == NativeMarkdownFailure.FETCH -> strings.Markdown.LoadFailed
@@ -125,7 +124,6 @@ private fun rememberScopedNativeMarkdownBlockDocument(
         }
     val latestJump by rememberUpdatedState(onJumpToAnchor)
     val latestOnReady by rememberUpdatedState(actions.onReady)
-    val resolvedStyles = style?.styles
     val jumpToAnchor: (String) -> Unit = remember { { anchor -> latestJump?.invoke(anchor) } }
     val blocksState: NativeHtmlBlocksState? =
         if (document != null && resolvedStyles != null && failureMessage == null) {

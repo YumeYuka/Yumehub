@@ -121,17 +121,15 @@ internal fun MarkdownSurface(
             if (routeReady || rendererReady || reserved > 0)
                 rememberNativeMarkdownStyles(
                     request.transparentBackground,
-                    state.revision,
                     request.compactBodyTypography,
                 )
             else null
-        val restored = reserved > 0 && style?.styles != null
+        val restored = reserved > 0 && style != null
         val drawable = rendererReady || restored
         val failure =
             when {
-                renderFailed ||
-                    style?.failed == true ||
-                    state.failure == NativeMarkdownFailure.PARSE -> strings.Markdown.RenderingFailed
+                renderFailed || state.failure == NativeMarkdownFailure.PARSE ->
+                    strings.Markdown.RenderingFailed
                 state.failure == NativeMarkdownFailure.NETWORK -> strings.Repository.NetworkFailed
                 state.failure == NativeMarkdownFailure.FETCH ->
                     if (viewport) strings.Markdown.PreviewLoadFailed
@@ -171,7 +169,7 @@ internal fun MarkdownSurface(
                         )
                     }
                 }
-            } else if (document != null && style?.styles != null) {
+            } else if (document != null && style != null) {
                 val ready: (NativeMarkdownRevision) -> Unit = { revision ->
                     if (isCurrentAccount() && revision === state.revision) rendererReady = true
                 }
@@ -181,7 +179,7 @@ internal fun MarkdownSurface(
                 NativeMarkdownBoundContent(
                     state = state,
                     document = document,
-                    style = style.styles,
+                    style = style,
                     modifier = if (viewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
                     actions = actions,
                     isCurrentAccount = isCurrentAccount,

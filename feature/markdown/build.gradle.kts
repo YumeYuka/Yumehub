@@ -1,5 +1,3 @@
-import dev.yume.packer.PackTextAssets
-
 plugins { id("github.android.feature") }
 
 configure<com.android.build.api.dsl.LibraryExtension> {
@@ -15,22 +13,6 @@ configure<com.android.build.api.dsl.LibraryExtension> {
     sourceSets.getByName("androidTest") {
         kotlin.directories += "androidTest"
         assets.directories += "androidTestAssets"
-    }
-}
-
-configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
-    onVariants { variant ->
-        val suffix = variant.name.replaceFirstChar(Char::uppercaseChar)
-        val pack =
-            tasks.register<PackTextAssets>("pack${suffix}TextAssets") {
-                val directory = "github-markdown"
-                val styles = "$directory/styles"
-                source.set(layout.projectDirectory.dir("assets"))
-                archiveIncludes.set(listOf("$styles/*.css"))
-                passthrough.set(emptyList())
-                archiveName.set("$directory.xz")
-            }
-        variant.sources.assets?.addGeneratedSourceDirectory(pack, PackTextAssets::output)
     }
 }
 
