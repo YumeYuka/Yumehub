@@ -5,7 +5,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,13 +22,11 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
-import moe.yumeyuka.yumehub.ui.navigation.LocalSkeletonEntrance
 
 /** 骨架交接的唯一时序与曲线；所有 Card、文档正文都从这里取参数。 */
 object SkeletonTiming {
     internal const val ShowDelayMillis = 120L
     internal const val MinVisibleMillis = 240L
-    internal const val MinPostEntryMillis = 220L
     internal val SwapSpec =
         spring(dampingRatio = 1.08f, stiffness = 220f, visibilityThreshold = 0.001f)
 }
@@ -41,11 +38,11 @@ private const val PlaceholderSlot = "skeleton-swap-placeholder"
  * The static skeleton and body crossfade on one spring. Height changes follow that same progress
  * without reflowing, blurring or scaling the text.
  *
- * 首次呈现时不论数据是否已就绪都先出骨架再交接。恢复和追加沿用已呈现的列表身份。
+ * 已有正文随页面直接呈现；只有真实等待数据时才显示骨架。
  *
  * @param loading Data is not ready; delay the skeleton only when actually waiting on data.
- * @param contentPending 正文是否暂缓组合（页面转场等）；为 true 时正文不组合，只留骨架。
- * @param entrance 是否属于页面入场；为 false 时只在等待数据时出骨架。
+ * @param contentPending 为 true 时暂缓组合正文；需要先挂载测量的文档传 false。
+ * @param entrance 入场期间立即显示等待中的骨架，其余加载短暂延迟，避免闪烁。
  * @param reservedHeight Cached pixel height for the loading slot, or 0 to measure the skeleton.
  * @param parentAnimatesHeight Report the target height when the body starts fading in. The parent
  *   animates and clips the frame; neither slot is scaled to fit it.
@@ -55,77 +52,45 @@ fun SkeletonSwap(
     loading: Boolean,
     modifier: Modifier = Modifier,
     contentPending: Boolean = loading,
-    entrance: Boolean = LocalSkeletonEntrance.current?.presented == false,
+    entrance: Boolean = loading && !LocalRouteEntryReady.current,
     reservedHeight: Int = 0,
     parentAnimatesHeight: Boolean = false,
-    animate: Boolean = LocalCardMotionEnabled.current,
+    animate: Boolean = true,
     placeholder: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val routeReady = LocalRouteEntryReady.current
     // A measured document is being remounted. Wait for this renderer, not another entrance.
     val restoring = reservedHeight > 0
-    var hasSettledBody by remember {
-        mutableStateOf(restoring || !loading && !contentPending && !entrance)
-    }
-    var entryPending by remember { mutableStateOf(entrance && !restoring) }
-    val entering = entryPending && (animate || !routeReady)
     var shownAt by remember { mutableStateOf<TimeMark?>(null) }
-    var readyAt by remember { mutableStateOf<TimeMark?>(null) }
-    LaunchedEffect(routeReady) {
-        if (routeReady) {
-            if (readyAt == null) readyAt = TimeSource.Monotonic.markNow()
-        } else {
-            readyAt = null
+    val waiting = loading || contentPending
+    val shown = shownAt
+    val showSkeleton = (waiting && entrance) || shown != null
+    val handoff =
+        if (!waiting && shown != null && animate && !restoring && LocalCardMotionEnabled.current)
+            remember { Animatable(0f) }
+        else null
+    if (waiting && shown == null) {
+        LaunchedEffect(entrance) {
+            if (!entrance) delay(SkeletonTiming.ShowDelayMillis)
+            shownAt = TimeSource.Monotonic.markNow()
         }
-    }
-    val deferBody = contentPending || !routeReady && (entering || shownAt != null)
-    val pending = loading || deferBody
-    val waiting = pending || entering
-    val showSkeleton = entering || shownAt != null
-    val reveal = if (shownAt != null && animate && !restoring) remember { Animatable(0f) } else null
-
-    LaunchedEffect(waiting, entering, animate, hasSettledBody) {
-        if (waiting) {
-            reveal?.snapTo(0f)
-            if (shownAt == null) {
-                // 首次加载先等一小段时间，解析/缓存命中时直接呈现正文，避免骨架闪现。
-                if (!entering) delay(SkeletonTiming.ShowDelayMillis)
-                shownAt = TimeSource.Monotonic.markNow()
-            }
-            if (entering) entryPending = false
-        } else {
-            val shown =
-                shownAt
-                    ?: run {
-                        hasSettledBody = true
-                        return@LaunchedEffect
-                    }
-            if (reveal != null) {
-                val minFromShown =
+    } else if (!waiting && shown != null) {
+        LaunchedEffect(handoff) {
+            if (handoff != null) {
+                val remaining =
                     SkeletonTiming.MinVisibleMillis - shown.elapsedNow().inWholeMilliseconds
-                val minFromReady =
-                    readyAt?.let {
-                        SkeletonTiming.MinPostEntryMillis - it.elapsedNow().inWholeMilliseconds
-                    } ?: 0L
-                val remaining = maxOf(minFromShown, minFromReady)
                 if (remaining > 0) delay(remaining)
-                reveal.animateTo(1f, SkeletonTiming.SwapSpec)
+                handoff.animateTo(1f, SkeletonTiming.SwapSpec)
             }
             shownAt = null
-            hasSettledBody = true
         }
     }
-
-    val handoff = reveal?.takeUnless { waiting }
     val hold = waiting || handoff != null
     Layout(
         modifier = if (parentAnimatesHeight) modifier else modifier.clipToBounds(),
         content = {
-            if (!deferBody) {
-                CompositionLocalProvider(LocalSkeletonEntrance provides null) {
-                    Column(Modifier.layoutId(BodySlot)) { content() }
-                }
+            if (!contentPending) {
+                Column(Modifier.layoutId(BodySlot)) { content() }
             }
             if (hold) {
                 // Only a still-waiting slot swallows pointers. Once the body is drawn the fading

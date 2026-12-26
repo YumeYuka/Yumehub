@@ -10,6 +10,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -17,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -48,25 +48,21 @@ import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
 import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
-import moe.yumeyuka.yumehub.ui.navigation.LocalPagingRevalidation
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
-import moe.yumeyuka.yumehub.ui.navigation.LocalSkeletonEntrance
 import moe.yumeyuka.yumehub.ui.navigation.PageRefreshEffect
-import moe.yumeyuka.yumehub.ui.navigation.PagingRevalidationBinding
-import moe.yumeyuka.yumehub.ui.navigation.SkeletonEntrance
 import moe.yumeyuka.yumehub.ui.navigation.readingItems
 
-private val LocalPagingContentKey = staticCompositionLocalOf<Any?> { null }
-private val LocalPagingViewport = staticCompositionLocalOf<PagingViewport?> { null }
+private val LocalPagingViewport = compositionLocalOf<PagingViewport?> { null }
 
 private class PagingViewport(
+    val source: Flow<*>,
+    val contentKey: Any,
     val items: LazyPagingItems<*>,
     val state: LazyListState,
     val revalidation: StateFlow<RevalidationState>,
+    val validation: RevalidationState,
+    val onRetry: (() -> Unit)?,
 )
-
-private val LocalPagingValidation =
-    staticCompositionLocalOf<RevalidationState> { RevalidationState.Idle }
 
 private fun LoadState.denialError(): Throwable? =
     (this as? LoadState.Error)?.error?.takeIf { it.invalidatesCachedContent() }
@@ -107,22 +103,20 @@ fun <T : Any> PagingContent(
         pageState?.listState(stateKey)
             ?: rememberSaveable(contentKey, saver = LazyListState.Saver) { LazyListState() }
     val active = LocalAppPageHost.current?.isCurrent != false
-    val anchor =
-        remember(pageState, stateKey, active) {
-            if (active) pageState?.scrollAnchor(stateKey) else null
-        }
+    val anchor = remember(pageState, stateKey) { pageState?.scrollAnchor(stateKey) }
     // 恢复请求提交前再次离开组合时保留原锚点，不能用被空首帧夹到 0 的位置覆盖。
-    val restorePending = remember(stateKey, listState, active) { mutableStateOf(anchor != null) }
-    val awaitingFirstPage = remember(stateKey, listState, active) { mutableStateOf(false) }
-    val previousFirst = remember(stateKey, active) { mutableStateOf<T?>(null) }
-    // 页面被覆盖后回来，分页重新收集首帧为空，LazyListState 会被夹到 0；离开时先记下真实位置。
-    DisposableEffect(pageState, stateKey, listState, active) {
+    val restorePending = remember(listState) { mutableStateOf(anchor != null) }
+    val awaitingFirstPage = remember(listState) { mutableStateOf(false) }
+    val previousFirst = remember(listState) { mutableStateOf<T?>(null) }
+    // 常驻标签直接保留列表位置。只有真正离开组合的列表才需要按锚点恢复。
+    DisposableEffect(pageState, stateKey, listState) {
         onDispose {
-            if (active && !restorePending.value && !awaitingFirstPage.value) {
+            if (!restorePending.value && !awaitingFirstPage.value) {
                 pageState?.rememberScrollAnchor(stateKey, listState)
             }
         }
     }
+    // 离场时取消整个 Paging 收集（包括当前代的加载事件），展示快照由下方的槽位保留。
     val observable = if (active) source else remember { emptyFlow<PagingData<T>>() }
     val items = key(contentKey) { observable.collectAsLazyPagingItems() }
     val validation = revalidation.collectAsState().value
@@ -152,7 +146,7 @@ fun <T : Any> PagingContent(
             listState.requestScrollToItem(0)
             awaitingFirstPage.value = false
         } else if (active && pending == null) {
-            if (loading) awaitingFirstPage.value = true
+            if (loading && previousFirst.value == null) awaitingFirstPage.value = true
             else if (awaitingFirstPage.value && items.itemCount > 0) {
                 // 骨架可以滚动，但它的位置不是首屏正文的阅读位置。
                 listState.requestScrollToItem(0)
@@ -161,16 +155,26 @@ fun <T : Any> PagingContent(
         }
     }
     val viewport =
-        remember(items, listState, revalidation) {
-            PagingViewport(items, listState, revalidation)
+        remember(
+            source,
+            contentKey,
+            items,
+            listState,
+            revalidation,
+            validation,
+            onRetryRevalidation,
+        ) {
+            PagingViewport(
+                source,
+                contentKey,
+                items,
+                listState,
+                revalidation,
+                validation,
+                onRetryRevalidation,
+            )
         }
-    CompositionLocalProvider(
-        LocalPagingContentKey provides contentKey,
-        LocalPagingViewport provides viewport,
-        LocalPagingValidation provides validation,
-        LocalPagingRevalidation provides
-            onRetryRevalidation?.let { PagingRevalidationBinding(revalidation, it) },
-    ) {
+    CompositionLocalProvider(LocalPagingViewport provides viewport) {
         content(PagingPresentation(items, listState, loading))
     }
 }
@@ -196,7 +200,6 @@ internal constructor(
     internal val insertedKeys: Set<String>,
     /** Keys at or beyond this index were appended by the next page, not inserted above. */
     internal val insertedLimit: Int,
-    internal val entrance: SkeletonEntrance,
 ) {
     val size: Int
         get() = keys.size
@@ -263,19 +266,21 @@ fun <T : Any> rememberPagingSlots(
     itemKey: (T) -> String?,
 ): PagingSlots<T> {
     val page = LocalAppPageState.current
-    val contentKey = LocalPagingContentKey.current
-    val frameKey = "$keyPrefix:$contentKey"
+    val host = LocalPagingViewport.current
+    val frameKey = "$keyPrefix:${host?.contentKey}"
     val allocator =
         remember(page, frameKey) { page?.pagingKeys(frameKey) ?: PagingSlotKeys(frameKey) }
-    val viewport = LocalPagingViewport.current?.takeIf { it.items === items }
-    val primary = viewport != null
+    val viewport = host?.takeIf { it.items === items }
     val active = LocalAppPageHost.current?.isCurrent != false
-    val previous = remember(items, frameKey, active) { mutableStateOf<List<T?>?>(null) }
+    // 同一数据源离场和重新收集的空首帧沿用已展示的不可变快照。换源、筛选或失权不能沿用。
+    val presentation = viewport?.source ?: items
+    val previous =
+        remember(presentation, frameKey, host?.contentKey) { mutableStateOf<List<T?>?>(null) }
     val current = items.itemSnapshotList
     val loads = items.loadState
     val refresh = loads.refresh
-    val validation = if (primary) LocalPagingValidation.current else RevalidationState.Idle
-    val retryValidation = if (primary) LocalPagingRevalidation.current?.onRetry else null
+    val validation = viewport?.validation ?: RevalidationState.Idle
+    val retryValidation = viewport?.onRetry
     val denialError =
         loads.denialError()
             ?: (validation as? RevalidationState.Failed)?.error?.takeIf {
@@ -320,7 +325,7 @@ fun <T : Any> rememberPagingSlots(
             snapshot.isEmpty() &&
             refresh !is LoadState.Error &&
             (hasResult || previous.value != null)
-    val history = remember(frameKey, items) { PagingDrawHistory() }
+    val history = remember(presentation, frameKey, host?.contentKey) { PagingDrawHistory() }
     val keySet = remember(keys) { keys.toSet() }
     val inserted =
         remember(history, keys) {
@@ -352,7 +357,6 @@ fun <T : Any> rememberPagingSlots(
             history,
             inserted,
             insertedLimit,
-            allocator,
         ) {
             PagingSlots(
                 items,
@@ -367,7 +371,6 @@ fun <T : Any> rememberPagingSlots(
                 history,
                 inserted,
                 insertedLimit,
-                allocator.entrance,
             )
         }
     if (autoRefresh) {
@@ -417,7 +420,7 @@ private fun RegisterPagingAnchor(viewport: PagingViewport, slots: PagingSlots<*>
     val host = LocalAppPageHost.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val latestSlots by rememberUpdatedState(slots)
-    LaunchedEffect(viewport, lifecycle, host) {
+    LaunchedEffect(viewport.state, viewport.revalidation, lifecycle, host) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             snapshotFlow {
                 if (host?.isCurrent != false) latestSlots.visibleAnchor(viewport.state) else null
@@ -464,37 +467,26 @@ fun <T : Any> LazyListScope.pagingItemsIndexed(
 ) {
     val renderItem: @Composable LazyItemScope.(Int) -> Unit = { index ->
         val active = LocalAppPageHost.current?.isCurrent != false
-        val entryReady = LocalRouteEntryReady.current
         if (active && slots.live && index < slots.items.itemCount) {
             // A retained frame can be longer or differently ordered than Paging's live generation.
             slots.items[index]
         }
         val item = slots.snapshot.getOrNull(index)
-        // Ready cached rows and cold skeleton slots share the same entrance. Keep it with the
-        // allocator so restoring this list does not replay the entrance.
+        // 只有已经画过真实行的列表才播放插入动画。
         val history = slots.drawHistory
         val motion =
             if (
                 item != null &&
-                    slots.entrance.presented &&
                     index < slots.insertedLimit &&
                     slots.keys[index] in slots.insertedKeys
             )
                 cardItemMotion()
             else Modifier
         val receipt =
-            if (
-                active &&
-                    entryReady &&
-                    item != null &&
-                    (!history.hasDrawn || !slots.entrance.presented)
-            )
+            if (active && item != null && !history.hasDrawn && LocalRouteEntryReady.current)
                 Modifier.drawWithContent {
                     drawContent()
-                    if (size.width > 0f && size.height > 0f) {
-                        history.hasDrawn = true
-                        slots.entrance.presented = true
-                    }
+                    if (size.width > 0f && size.height > 0f) history.hasDrawn = true
                 }
             else Modifier
         val semantics =
@@ -506,14 +498,8 @@ fun <T : Any> LazyListScope.pagingItemsIndexed(
                         progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
                     }
                 }
-        // 只有真正缺数据的骨架槽等页面入场。已有数据的行随页面滑入并立即可点，不因入场
-        // 结束而延迟组合，也不再用骨架层吞掉这段时间的点击。
-        CompositionLocalProvider(
-            LocalSkeletonEntrance provides if (item == null) slots.entrance else null,
-        ) {
-            Box(motion.then(receipt).then(semantics)) {
-                itemContent(item, index, slots.keys.size)
-            }
+        Box(motion.then(receipt).then(semantics)) {
+            itemContent(item, index, slots.keys.size)
         }
     }
     if (reading) {

@@ -63,7 +63,7 @@ internal fun MarkdownSurface(
             request,
             repository,
             isCurrentAccount,
-            requestEnabled = routeReady && visible && active,
+            requestEnabled = visible && active,
             virtualized = viewport,
             preview = viewport,
         )

@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import kotlinx.coroutines.flow.StateFlow
@@ -96,8 +95,7 @@ internal class NavigationShellArgs(
     val onAddAccount: () -> Unit,
     val onSwitchAccount: (String) -> Unit,
     val keepBottomBarExpanded: Boolean,
-    val pageBackdrops: Map<MainTab, LayerBackdrop>,
-    val glassBase: Backdrop,
+    val navigationBackdrop: LayerBackdrop,
     val onSignOut: () -> Unit,
 )
 
@@ -124,7 +122,7 @@ internal class PageInteractionLocks(private val state: AppNavigationState) {
  * 外壳环境经 [LocalNavigationShellArgs] 读取，页面自己持有 `AppPage`、标题与操作。
  */
 @Composable
-internal fun AppRouteContent(entry: RouteEntry, navigator: AppNavigator) {
+internal fun AppRouteContent(entry: RouteEntry, navigator: AppNavigator, isCurrent: () -> Boolean) {
     val route = entry.route
     val args = LocalNavigationShellArgs.current
     val openInBrowser = rememberExternalUriOpener()
@@ -133,13 +131,10 @@ internal fun AppRouteContent(entry: RouteEntry, navigator: AppNavigator) {
     val pageOwner = remember(entry) { Any() }
     val releasePage =
         remember(args.pageReports, pageOwner) { { args.pageReports.release(pageOwner) } }
-    // 按条目身份检查，避免旧页退场回调操作同参数的新页或另一个账号的栈。
-    val isCurrent: () -> Boolean =
-        remember(entry) { { latestArgs.component.navigator.current === entry } }
     // 返回按钮只随提交锁禁用，栈顶校验由 host.backEnabled 在动作执行时补上，避免退场灰化。
     // 页面自身发起的跳转只要求仍在栈顶，避免事件回调早于锁释放的重组时被丢弃。
     val canNavigateBack: () -> Boolean = remember { { !latestArgs.component.state.locked } }
-    val canNavigate: () -> Boolean = remember(isCurrent) { { isCurrent() } }
+    val canNavigate = isCurrent
     val tryOpenLink: (String) -> Boolean =
         remember(entry, navigator, openInBrowser) {
             { url ->

@@ -33,8 +33,6 @@ import androidx.navigation3.scene.Scene
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
@@ -50,12 +48,9 @@ import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
 import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
 import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackHandlers
-import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackdrop
 import moe.yumeyuka.yumehub.ui.navigation.LocalPageHeader
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
-import moe.yumeyuka.yumehub.ui.navigation.LocalSkeletonEntrance
 import moe.yumeyuka.yumehub.ui.navigation.PageHeader
-import moe.yumeyuka.yumehub.ui.navigation.recordSkeletonEntrance
 
 private val tabKeys = MainTab.entries.mapTo(mutableSetOf<Any>()) { it.name }
 private val emptyHeader = GlasmioHeaderSpec(title = "")
@@ -98,12 +93,14 @@ private fun NavigationDisplay(navigator: AppNavigator, locked: Boolean, modifier
     val density = LocalDensity.current.density
     val focus = LocalFocusManager.current
     val selected = navigator.mainTab
-    val topTabs = LocalNavigationShellArgs.current.topTabs && navigator.activeStack.size == 1
+    val args = LocalNavigationShellArgs.current
+    val topTabs = args.topTabs && navigator.activeStack.size == 1
     DisposableEffect(selected) { onDispose { focus.clearFocus(force = true) } }
 
     GlasmioNavigationScaffold(
         modifier = modifier,
         motion = motion,
+        contentBackdrop = args.navigationBackdrop,
         header = { headers[it]?.spec ?: emptyHeader },
         topBarPreferredWidth = if (topTabs) 400.dp else null,
         topBar = if (topTabs) ({ _ -> MainTopTabs(navigator) }) else null,
@@ -169,7 +166,11 @@ private fun RouteContent(
     navigator: AppNavigator,
     motion: GlasmioNavHeaderMotion,
 ) {
-    val top by remember(entry) { derivedStateOf { navigator.current === entry } }
+    // 页面和回调共用同一个栈顶判断，切换账号也会立即撤销旧条目的操作权。
+    val component = LocalNavigationShellArgs.current.component
+    val top by
+        remember(component, entry) { derivedStateOf { component.navigator.current === entry } }
+    val isCurrent = remember(component, entry) { { top } }
     val settled by
         remember(entry, motion) {
             derivedStateOf {
@@ -182,21 +183,13 @@ private fun RouteContent(
         if (active && !entry.entered) entry.markEntered()
     }
     val dispatcher = rememberNavigationEventDispatcherOwner(enabled = top)
-    val tab = entry.route.mainTab()
-    val backdrop =
-        if (tab == null) rememberLayerBackdrop()
-        else LocalNavigationShellArgs.current.pageBackdrops.getValue(tab)
-    val entrance = entry.pageState.skeletonEntrance
     CompositionLocalProvider(
         LocalNavigationEventDispatcherOwner provides dispatcher,
         LocalPageBackHandlers provides entry.backHandlers,
         LocalAppPageState provides entry.pageState,
-        LocalPageBackdrop provides backdrop,
-        LocalBlurBackdrop provides backdrop,
-        LocalRouteEntryReady provides (entry.entered || settled || !top),
+        LocalRouteEntryReady provides (settled || !top || entry.entered),
         LocalCardMotionEnabled provides active,
         LocalEditorFocusReady provides active,
-        LocalSkeletonEntrance provides entrance,
     ) {
         Box(
             Modifier.fillMaxSize()
@@ -204,10 +197,9 @@ private fun RouteContent(
                 .background(GlasmioTheme.colors.groupedBackground)
                 .focusProperties { onEnter = { if (!top) cancelFocusChange() } }
                 .focusGroup()
-                .then(if (top) Modifier else Modifier.clearAndSetSemantics {})
-                .then(if (active) Modifier.recordSkeletonEntrance(entrance) else Modifier),
+                .then(if (top) Modifier else Modifier.clearAndSetSemantics {}),
         ) {
-            AppRouteContent(entry, navigator)
+            AppRouteContent(entry, navigator, isCurrent)
             GlasmioPageTitle(entry.id)
         }
     }

@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -17,7 +17,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.yumeyucca.lucide.*
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 
-val LocalEditorFocusReady = staticCompositionLocalOf { true }
+val LocalEditorFocusReady = compositionLocalOf { true }
 
 private val CollapsedMarkdownEditActions =
     listOf(

@@ -1,10 +1,7 @@
 package moe.yumeyuka.yumehub.ui.component
 
-import moe.yumeyuka.yumehub.ui.navigation.SkeletonEntrance
-
 /** 首屏骨架逐槽交给真实条目；追加占位交给首个新条目，其余项按业务 ID 跟随重排。 */
 class PagingSlotKeys(private val prefix: String) {
-    internal val entrance = SkeletonEntrance()
     private val aliases = mutableMapOf<String, String>()
     private var previousIds = emptySet<String>()
     private var pendingKey: String? = null

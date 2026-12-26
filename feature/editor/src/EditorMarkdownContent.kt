@@ -1,6 +1,5 @@
 package moe.yumeyuka.yumehub.feature.editor
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,10 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
-import io.github.neoruaa.glasmio.glass.glassBackdropSource
-import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
-import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.yumeyucca.lucide.Eye
 import io.github.yumeyucca.lucide.Lucide
@@ -143,7 +137,6 @@ internal fun EditorMarkdownContent(
             )
         }
 
-    val dockBackdrop = rememberLayerBackdrop()
     val imeInsets = WindowInsets.ime
     val navigationInsets = WindowInsets.navigationBars
     val dockHeight = EditorDockActionSize
@@ -173,10 +166,7 @@ internal fun EditorMarkdownContent(
             modifier =
                 (if (split) Modifier.fillMaxWidth().fillMaxHeight(.5f)
                     else Modifier.matchParentSize())
-                    .then(LocalEditorBackdropSource.current)
-                    .glassBackdropSource(dockBackdrop)
-                    .trackBackdropPosition(dockBackdrop)
-                    .background(colors.elevatedBackground),
+                    .then(LocalEditorBackdropSource.current),
         ) {
             DisposableEffect(focusRequester) {
                 onDispose { editorPlaced = false }
@@ -299,89 +289,86 @@ internal fun EditorMarkdownContent(
                 }
             }
         }
-        CompositionLocalProvider(LocalGlassBackdrop provides dockBackdrop) {
-            Row(
-                modifier =
-                    Modifier.align(Alignment.BottomCenter)
-                        .zIndex(2f)
-                        .fillMaxWidth()
-                        .padding(
-                            start = editorContentHorizontalPadding,
-                            end = editorContentHorizontalPadding,
-                            bottom = dockBottomPadding,
-                        ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Row(
+            modifier =
+                Modifier.align(Alignment.BottomCenter)
+                    .zIndex(2f)
+                    .fillMaxWidth()
+                    .padding(
+                        start = editorContentHorizontalPadding,
+                        end = editorContentHorizontalPadding,
+                        bottom = dockBottomPadding,
+                    ),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EditorDock(height = dockHeight) {
+                GlasmioIconButton(
+                    onClick = {
+                        live = false
+                        val nextPreview = !preview
+                        if (nextPreview && editorFocused) {
+                            // 先释放输入焦点，再组合预览正文，避免 IME/选区同帧跳变。
+                            focusManager.clearFocus(force = true)
+                            keyboard?.hide()
+                        }
+                        preview = nextPreview
+                    },
+                    enabled = fileReady && !session.submitting && !session.closeRequested,
+                    navigationSurfaceColor =
+                        if (GlasmioTheme.appearance.reduceTransparency) colors.container
+                        else Color.Transparent,
+                    sampleBackdrop = false,
+                    size = dockHeight,
+                ) {
+                    AnimatedIcon(
+                        imageVector = if (preview) Lucide.Pencil else Lucide.Eye,
+                        contentDescription =
+                            when {
+                                !preview -> markdownStrings.Preview
+                                session.editable -> commonStrings.Edit
+                                else -> markdownStrings.ViewSource
+                            },
+                        size = 20.dp,
+                        tint = colors.content,
+                    )
+                }
+            }
+            if (session.editable)
                 EditorDock(height = dockHeight) {
                     GlasmioIconButton(
                         onClick = {
-                            live = false
-                            val nextPreview = !preview
-                            if (nextPreview && editorFocused) {
-                                // 先释放输入焦点，再组合预览正文，避免 IME/选区同帧跳变。
-                                focusManager.clearFocus(force = true)
-                                keyboard?.hide()
+                            if (split) {
+                                live = false
+                            } else {
+                                liveText = session.source
+                                preview = false
+                                live = true
                             }
-                            preview = nextPreview
                         },
-                        enabled = fileReady && !session.submitting && !session.closeRequested,
-                        navigationSurfaceColor =
-                            if (GlasmioTheme.appearance.reduceTransparency) colors.container
-                            else Color.Transparent,
+                        enabled = enabled,
                         sampleBackdrop = false,
                         size = dockHeight,
+                        navigationSurfaceColor = if (split) colors.container else Color.Transparent,
                     ) {
                         AnimatedIcon(
-                            imageVector = if (preview) Lucide.Pencil else Lucide.Eye,
+                            imageVector = Lucide.PanelBottom,
                             contentDescription =
-                                when {
-                                    !preview -> markdownStrings.Preview
-                                    session.editable -> commonStrings.Edit
-                                    else -> markdownStrings.ViewSource
-                                },
+                                if (split) markdownStrings.ExitLive
+                                else markdownStrings.LivePreview,
                             size = 20.dp,
                             tint = colors.content,
                         )
                     }
                 }
-                if (session.editable)
-                    EditorDock(height = dockHeight) {
-                        GlasmioIconButton(
-                            onClick = {
-                                if (split) {
-                                    live = false
-                                } else {
-                                    liveText = session.source
-                                    preview = false
-                                    live = true
-                                }
-                            },
-                            enabled = enabled,
-                            sampleBackdrop = false,
-                            size = dockHeight,
-                            navigationSurfaceColor =
-                                if (split) colors.container else Color.Transparent,
-                        ) {
-                            AnimatedIcon(
-                                imageVector = Lucide.PanelBottom,
-                                contentDescription =
-                                    if (split) markdownStrings.ExitLive
-                                    else markdownStrings.LivePreview,
-                                size = 20.dp,
-                                tint = colors.content,
-                            )
-                        }
-                    }
-                EditorDock(modifier = Modifier.weight(1f), height = dockHeight) {
-                    MarkdownEditorToolbar(
-                        hasSelection = !state.value.selection.collapsed,
-                        enabled = enabled && !preview,
-                        onAction = applyFormatting,
-                        modifier = Modifier.fillMaxHeight(),
-                        actionSize = dockHeight,
-                    )
-                }
+            EditorDock(modifier = Modifier.weight(1f), height = dockHeight) {
+                MarkdownEditorToolbar(
+                    hasSelection = !state.value.selection.collapsed,
+                    enabled = enabled && !preview,
+                    onAction = applyFormatting,
+                    modifier = Modifier.fillMaxHeight(),
+                    actionSize = dockHeight,
+                )
             }
         }
     }

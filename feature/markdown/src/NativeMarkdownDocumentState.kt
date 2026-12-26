@@ -32,6 +32,7 @@ import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRepository
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import moe.yumeyuka.yumehub.ui.component.isEmptyStateNetworkFailure
 import moe.yumeyuka.yumehub.ui.component.placeholders.DocumentGeometry
+import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 import okhttp3.OkHttpClient
 import org.koin.compose.koinInject
 
@@ -59,7 +60,7 @@ internal data class NativeMarkdownDocumentState(
     val document: NativeMarkdownDocument?,
     val loading: Boolean,
     val failure: NativeMarkdownFailure?,
-    val requestEnabled: Boolean,
+    val interactionEnabled: Boolean,
     val mediaActive: Boolean,
     val retry: () -> Unit,
 ) {
@@ -67,7 +68,7 @@ internal data class NativeMarkdownDocumentState(
         this.document === document && revision === document.revision && request == document.request
 
     fun allowsInteraction(document: NativeMarkdownDocument): Boolean =
-        requestEnabled && owns(document) && !loading && failure == null
+        interactionEnabled && owns(document) && !loading && failure == null
 }
 
 private val processId = java.util.UUID.randomUUID().toString()
@@ -303,7 +304,9 @@ internal fun rememberNativeMarkdownDocument(
             }
         }
     }
-    val mediaActive = requestEnabled && rememberNativeMarkdownResumed()
+    // 请求和后台解析与转场并行；交互、图片预取和媒体播放仍等页面稳定。
+    val interactionEnabled = requestEnabled && LocalRouteEntryReady.current
+    val mediaActive = interactionEnabled && rememberNativeMarkdownResumed()
     val viewport = document?.viewport
     if (viewport != null && mediaActive) {
         val context = LocalContext.current.applicationContext
@@ -330,7 +333,7 @@ internal fun rememberNativeMarkdownDocument(
         document,
         loading,
         failure,
-        requestEnabled,
+        interactionEnabled,
         mediaActive,
         onRetry,
     ) {
@@ -340,7 +343,7 @@ internal fun rememberNativeMarkdownDocument(
             document = document,
             loading = loading,
             failure = failure,
-            requestEnabled = requestEnabled,
+            interactionEnabled = interactionEnabled,
             mediaActive = mediaActive,
             retry = onRetry,
         )

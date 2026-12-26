@@ -15,7 +15,6 @@ internal data class ListScrollAnchor(val index: Int, val offset: Int)
 @Stable
 class AppPageState {
     val listState = LazyListState()
-    val skeletonEntrance = SkeletonEntrance()
     private val refreshGates = lruMap<Any, PageRefreshGate>()
 
     private val pagingKeys = lruMap<String, PagingSlotKeys>()

@@ -29,6 +29,7 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -97,21 +98,9 @@ internal fun AppNavigationShell(
 ) {
     val keepBottomBarExpanded by
         settingsViewModel.keepBottomBarExpanded.collectAsStateWithLifecycle()
-    // MeiloX wiring: page content is recorded into its own layer; the bar samples only the
-    // visible tab's layer over a static material, so hidden tabs never bleed into it.
-    val home = rememberLayerBackdrop()
-    val notifications = rememberLayerBackdrop()
-    val explore = rememberLayerBackdrop()
-    val profile = rememberLayerBackdrop()
-    val pageBackdrops =
-        remember(home, notifications, explore, profile) {
-            mapOf(
-                MainTab.Home to home,
-                MainTab.Notifications to notifications,
-                MainTab.Explore to explore,
-                MainTab.Profile to profile,
-            )
-        }
+    // 只录制导航实际放置的内容。顶栏、底栏和跨窗口弹层共享同一画面，不录入导航栏自身。
+    val navigationBackdrop = rememberLayerBackdrop()
+    val sharedBackdrop = rememberSharedGlassBackdrop(navigationBackdrop, navigationBackdrop)
     val glassBase = rememberCanvasBackdrop(LocalGlassColors.current.groupedBackground)
     val adaptiveNavigation = rememberGlasmioAdaptiveNavigationState()
     val navigationLayout = glasmioNavigationLayout()
@@ -140,8 +129,7 @@ internal fun AppNavigationShell(
             onAddAccount,
             onSwitchAccount,
             keepBottomBarExpanded,
-            pageBackdrops,
-            glassBase,
+            navigationBackdrop,
         ) {
             NavigationShellArgs(
                 component = navigationComponent,
@@ -155,8 +143,7 @@ internal fun AppNavigationShell(
                 onAddAccount = onAddAccount,
                 onSwitchAccount = onSwitchAccount,
                 keepBottomBarExpanded = keepBottomBarExpanded,
-                pageBackdrops = pageBackdrops,
-                glassBase = glassBase,
+                navigationBackdrop = navigationBackdrop,
                 onSignOut = signOut,
             )
         }
@@ -165,14 +152,13 @@ internal fun AppNavigationShell(
         state = adaptiveNavigation,
         layout = navigationLayout,
         sidebarEnabled = false,
-        // 主页已提供内容采样，避免脚手架再录制包含底栏的整个外壳。
-        contentBackdrop = home,
+        contentBackdrop = navigationBackdrop,
         modifier = modifier,
         sidebar = {},
     ) {
         CompositionLocalProvider(
             LocalGlassBackdrop provides glassBase,
-            LocalBlurBackdrop provides glassBase,
+            LocalBlurBackdrop provides sharedBackdrop,
             LocalNavigationShellArgs provides shellArgs,
         ) {
             AppNavContainer(

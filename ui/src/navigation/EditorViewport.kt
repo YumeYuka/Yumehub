@@ -27,8 +27,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
-import io.github.neoruaa.glasmio.glass.glassBackdropSource
 import io.github.neoruaa.glasmio.glass.progressiveBlurBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.scaffold.GlasmioScaffold
@@ -52,7 +52,7 @@ internal fun EditorViewport(
     content: @Composable () -> Unit,
     titleContent: (@Composable () -> Unit)?,
 ) {
-    val backdrop = LocalPageBackdrop.current ?: rememberLayerBackdrop()
+    val backdrop = rememberLayerBackdrop()
     val blur = LocalTopBarBlurEnabled.current && GlasmioTheme.appearance.usesBackdrop
     val colors = GlasmioTheme.colors
     val reservedActionWidth = with(LocalDensity.current) { 104.dp.roundToPx() }
@@ -114,8 +114,10 @@ internal fun EditorViewport(
             LocalGlassBackdrop provides backdrop,
             // 背景也必须录入采样层，避免代码页仅录到透明底文字而使玻璃取色异常。
             LocalEditorBackdropSource provides
-                Modifier.glassBackdropSource(backdrop)
-                    .trackBackdropPosition(backdrop)
+                (if (GlasmioTheme.appearance.usesBackdrop)
+                        Modifier.layerBackdrop(backdrop, reuseContent = true)
+                            .trackBackdropPosition(backdrop)
+                    else Modifier)
                     .background(colors.elevatedBackground),
         ) {
             content()

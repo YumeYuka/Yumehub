@@ -130,7 +130,7 @@ fun LoadingOverlay(
         modifier = modifier,
         contentPending = false,
         reservedHeight = reservedHeight,
-        animate = animateReveal && LocalCardMotionEnabled.current,
+        animate = animateReveal,
         placeholder = placeholder,
     ) {
         Box(

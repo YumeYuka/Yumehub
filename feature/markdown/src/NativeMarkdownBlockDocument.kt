@@ -1,26 +1,18 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.layout
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import kotlin.math.roundToInt
 import moe.yumeyuka.markdown.compose.NativeHtmlBlockItem
 import moe.yumeyuka.markdown.compose.NativeHtmlBlocksState
 import moe.yumeyuka.markdown.compose.rememberNativeHtmlBlocksState
@@ -31,27 +23,7 @@ import moe.yumeyuka.yumehub.ui.component.MarkdownActions
 import moe.yumeyuka.yumehub.ui.component.MarkdownBlockDocument
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
-import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
-import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 import org.koin.compose.koinInject
-
-private val RevealEasing = CubicBezierEasing(0f, 0f, 0.58f, 1f)
-
-private class MarkdownRevealTracker {
-    var sawPending = false
-}
-
-private class NativeMarkdownReveal(animating: Boolean) {
-    val active = mutableStateOf(animating)
-    val progress = mutableFloatStateOf(if (animating) 0f else 1f)
-}
-
-private fun Modifier.revealHeight(progress: () -> Float): Modifier =
-    clipToBounds().layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        val height = (placeable.height * progress().coerceIn(0f, 1f)).roundToInt()
-        layout(placeable.width, height) { placeable.placeRelative(0, 0) }
-    }
 
 @Composable
 internal fun rememberNativeMarkdownBlockDocument(
@@ -95,19 +67,18 @@ private fun rememberScopedNativeMarkdownBlockDocument(
 ): MarkdownBlockDocument {
     val page = LocalAppPageHost.current
     val active = page?.isCurrent != false
-    val routeReady = LocalRouteEntryReady.current
     val strings = LocalAppStrings.current
     val state =
         rememberNativeMarkdownDocument(
             content = content,
             repository = repository,
             isCurrentAccount = isCurrentAccount,
-            requestEnabled = routeReady && active,
+            requestEnabled = active,
             virtualized = true,
         )
     val document = state.document
     val resolvedStyles =
-        if (routeReady || document != null) {
+        if (document != null) {
             rememberNativeMarkdownStyles(
                 content.transparentBackground,
                 content.compactBodyTypography,
@@ -174,28 +145,10 @@ private fun rememberScopedNativeMarkdownBlockDocument(
 
     val isReady = blocksState != null && failureMessage == null
     val isLoading = !isReady && failureMessage == null
-    val revealTracker = remember(state.revision) { MarkdownRevealTracker() }
-    if (isLoading) revealTracker.sawPending = true
-    val animateReveal = LocalCardMotionEnabled.current
-    val reveal =
-        remember(state.revision, blocksState, animateReveal) {
-            if (blocksState != null && revealTracker.sawPending && animateReveal)
-                NativeMarkdownReveal(animating = true)
-            else null
-        }
-    LaunchedEffect(reveal) {
-        val current = reveal ?: return@LaunchedEffect
-        val animation = Animatable(0f)
-        animation.animateTo(1f, tween(durationMillis = 280, easing = RevealEasing)) {
-            current.progress.floatValue = value
-        }
-        current.progress.floatValue = 1f
-        current.active.value = false
-    }
     LaunchedEffect(state.revision, isReady) {
         if (isReady && isCurrentAccount()) latestOnReady?.invoke()
     }
-    return remember(state.revision, blocksState, isReady, isLoading, failureMessage, reveal) {
+    return remember(state.revision, blocksState, isReady, isLoading, failureMessage) {
         NativeMarkdownBlockDocumentImpl(
             blocksState = blocksState,
             document = document,
@@ -204,7 +157,6 @@ private fun rememberScopedNativeMarkdownBlockDocument(
             loading = isLoading,
             documentKey = state.revision,
             failureMessage = failureMessage,
-            reveal = reveal,
         )
     }
 }
@@ -217,13 +169,8 @@ private class NativeMarkdownBlockDocumentImpl(
     override val loading: Boolean,
     override val documentKey: Any?,
     private val failureMessage: String?,
-    private val reveal: NativeMarkdownReveal?,
 ) : MarkdownBlockDocument {
     override val blockCount: Int = blocksState?.slices?.size ?: 0
-
-    override val revealActive: State<Boolean>? = reveal?.active
-
-    override val revealProgress: State<Float>? = reveal?.progress
 
     @Composable
     override fun ReadingTools(listState: LazyListState, startIndex: Int, anchor: String?) {
@@ -254,12 +201,10 @@ private class NativeMarkdownBlockDocumentImpl(
     @Composable
     override fun Block(index: Int, modifier: Modifier) {
         val state = blocksState ?: return
-        val progress = revealProgress
-        val revealing = revealActive?.value == true && progress != null
         NativeHtmlBlockItem(
             state = state,
             index = index,
-            modifier = if (revealing) modifier.revealHeight { progress.value } else modifier,
+            modifier = modifier,
             hostedSelection = LocalMarkdownSelectionHosted.current,
         )
     }

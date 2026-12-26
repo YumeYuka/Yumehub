@@ -34,7 +34,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,31 +45,20 @@ import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosPageHorizontalPadding
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderScrollState
 import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
 import io.github.neoruaa.glasmio.scaffold.GlasmioScaffold
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
-import kotlinx.coroutines.flow.StateFlow
-import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownCardRetention
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownSelectionHosted
 import moe.yumeyuka.yumehub.ui.component.MarkdownCardRetention
 import moe.yumeyuka.yumehub.ui.theme.LocalTopBarBlurEnabled
 
-data class PagingRevalidationBinding(
-    val state: StateFlow<RevalidationState>,
-    val onRetry: () -> Unit,
-)
-
-val LocalPagingRevalidation = staticCompositionLocalOf<PagingRevalidationBinding?> { null }
-
 /** 页面内容统一外边距；分组行仍保留 Glasmio 的 16dp 内部对齐。 */
 private val PageHorizontalPadding = 12.dp
-
-/** 主标签将正文采样同时提供给本页顶栏和主根底栏；详情使用自己的源。 */
-val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 internal fun listPageContentPadding(
     topBarPadding: PaddingValues,
@@ -110,7 +98,15 @@ internal fun AppListPage(
 ) {
     val pageBackground = backgroundColor ?: GlasmioTheme.colors.groupedBackground
     val blur = LocalTopBarBlurEnabled.current && GlasmioTheme.appearance.usesBackdrop
-    val backdrop = LocalPageBackdrop.current ?: rememberLayerBackdrop()
+    // 栈内的共享顶栏在正文之外取样。只有同页悬浮栏才需要不含自身的独立录制。
+    val localBackdrop =
+        if (
+            GlasmioTheme.appearance.usesBackdrop &&
+                (bottomContent != null || LocalPageHeader.current == null)
+        )
+            rememberLayerBackdrop()
+        else null
+    val barBackdrop = localBackdrop ?: LocalGlassBackdrop.current
     var bottomContentHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val effectiveBottomPadding =
@@ -125,7 +121,7 @@ internal fun AppListPage(
             containerColor = pageBackground,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                CompositionLocalProvider(LocalGlassBackdrop provides barBackdrop) {
                     PageTopBar(
                         title = smallTitle ?: if (showTitle) title else "",
                         collapseProgress = scrollState.collapseProgress,
@@ -156,7 +152,11 @@ internal fun AppListPage(
                     scrollBarState = if (viewportContent == null) listState else null,
                     topBarBlurProgress = if (blur) scrollState.scrollEdgeProgress else ({ 0f }),
                     backgroundColor = pageBackground,
-                    backdrop = backdrop,
+                    modifier =
+                        if (localBackdrop == null) Modifier
+                        else
+                            Modifier.layerBackdrop(localBackdrop, reuseContent = true)
+                                .trackBackdropPosition(localBackdrop),
                 ) {
                     val largeTitle: (@Composable () -> Unit)? =
                         if (showTitle) {
@@ -194,7 +194,7 @@ internal fun AppListPage(
                     }
                 }
                 if (bottomContent != null) {
-                    CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                    CompositionLocalProvider(LocalGlassBackdrop provides barBackdrop) {
                         Box(
                             Modifier.align(Alignment.BottomCenter)
                                 .fillMaxWidth()
