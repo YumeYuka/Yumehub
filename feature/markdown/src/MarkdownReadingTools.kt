@@ -1,7 +1,6 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,14 +10,10 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.yumeyucca.lucide.List
 import io.github.yumeyucca.lucide.Lucide
-import java.io.File
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -30,9 +25,6 @@ import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import org.koin.compose.koinInject
 
-internal fun Context.archive(namespace: String) =
-    MarkdownArchive(File(noBackupFilesDir, "markdown-offline"), namespace)
-
 @Composable
 internal fun MarkdownReadingTools(
     blocks: NativeHtmlBlocksState,
@@ -41,27 +33,22 @@ internal fun MarkdownReadingTools(
     start: Int,
     anchor: String?,
     current: () -> Boolean,
-    offline: Boolean = false,
 ) {
     val repository: GithubMarkdownRepository = koinInject()
-    val namespace = repository.offlineNamespace
-    val context = LocalContext.current
+    val namespace = repository.storageNamespace
     val strings = LocalAppStrings.current
     val labels = strings.Markdown
-    val density = LocalDensity.current.density
-    val width = LocalConfiguration.current.screenWidthDp.toFloat()
     val scope = rememberCoroutineScope()
     val dark = blocks.style.palette.isDark
-    val url = request.pageUrl
-    val html = request.html
-    val readable =
-        !request.preview && !url.isNullOrBlank() && !html.isNullOrBlank() && namespace != null
-    val latest by rememberUpdatedState(current)
+    val trackPosition =
+        !request.preview &&
+            !request.pageUrl.isNullOrBlank() &&
+            !request.html.isNullOrBlank() &&
+            namespace != null
     var show by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
     var prepared by remember(blocks.slices, dark) { mutableStateOf<ReadingSections?>(null) }
     val sections = prepared
-    if (sections == null && (readable || show)) {
+    if (sections == null && (trackPosition || show)) {
         LaunchedEffect(blocks.slices, dark) {
             prepared =
                 withContext(Dispatchers.Default) {
@@ -69,7 +56,7 @@ internal fun MarkdownReadingTools(
                 }
         }
     }
-    if (readable && sections != null) {
+    if (trackPosition && sections != null) {
         MarkdownReadingPositionEffect(
             blocks,
             sections,
@@ -103,65 +90,6 @@ internal fun MarkdownReadingTools(
                             Text(labels.Top)
                         }
                     }
-                    if (readable && !offline)
-                        item {
-                            TextButton(
-                                enabled = !saving,
-                                onClick = {
-                                    saving = true
-                                    scope.launch {
-                                        val notice =
-                                            try {
-                                                val result =
-                                                    withContext(Dispatchers.IO) {
-                                                        val images =
-                                                            collectNativeHtmlImageCandidates(
-                                                                blocks.document,
-                                                                dark,
-                                                                density,
-                                                                width,
-                                                            )
-                                                        context
-                                                            .archive(requireNotNull(namespace))
-                                                            .save(
-                                                                ArchivePage(
-                                                                    requireNotNull(url),
-                                                                    request.repositoryRootUrl,
-                                                                    request.ref,
-                                                                    request.readme,
-                                                                    requireNotNull(html),
-                                                                ),
-                                                                images,
-                                                                {
-                                                                    latest() &&
-                                                                        repository
-                                                                            .offlineNamespace ==
-                                                                            namespace
-                                                                },
-                                                                ::downloadArchiveImage,
-                                                            )
-                                                    }
-                                                labels.OfflineSaved.format(
-                                                    result.saved,
-                                                    result.total,
-                                                )
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: Exception) {
-                                                labels.OfflineFailed
-                                            } finally {
-                                                saving = false
-                                            }
-                                        if (latest())
-                                            Toast.makeText(context, notice, Toast.LENGTH_LONG)
-                                                .show()
-                                    }
-                                },
-                            ) {
-                                Text(if (saving) labels.Saving else labels.SaveOffline)
-                            }
-                            Text(labels.OfflineNote, style = MaterialTheme.typography.bodySmall)
-                        }
                     if (headings.isNotEmpty())
                         item {
                             Text(

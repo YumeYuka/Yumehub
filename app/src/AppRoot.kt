@@ -10,8 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -22,14 +20,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,7 +54,6 @@ import moe.yumeyuka.yumehub.navigation.AppNavigationComponent
 import moe.yumeyuka.yumehub.navigation.AppNavigationShell
 import moe.yumeyuka.yumehub.navigation.NavigationSession
 import moe.yumeyuka.yumehub.navigation.openLink
-import moe.yumeyuka.yumehub.ui.component.FpsCounter
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownRenderer
 import moe.yumeyuka.yumehub.ui.component.TextSelectionHost
 import moe.yumeyuka.yumehub.ui.platform.rememberExternalUriHandler
@@ -94,7 +89,6 @@ internal fun AppRoot(
     val reduceTransparency by settingsViewModel.reduceTransparency.collectAsStateWithLifecycle()
     val topBarBlurEnabled by settingsViewModel.topBarBlurEnabled.collectAsStateWithLifecycle()
     val glassHdrEnabled by settingsViewModel.glassHdrEnabled.collectAsStateWithLifecycle()
-    val fpsCounter by settingsViewModel.fpsCounter.collectAsStateWithLifecycle()
     val hdrOutput = glassHdrEnabled && liquidGlassEnabled && !reduceTransparency
     LaunchedEffect(hdrOutput) { updateGlassHdrOutput(hdrOutput) }
     val isDark = themeMode.isDark()
@@ -188,13 +182,6 @@ internal fun AppRoot(
                                         }
                                     }
                                     AppTwoFactorOverlay(twoFactorViewModel)
-                                    if (fpsCounter) {
-                                        FpsCounter(
-                                            Modifier.align(Alignment.TopEnd)
-                                                .statusBarsPadding()
-                                                .padding(top = 70.dp, end = 12.dp),
-                                        )
-                                    }
                                 }
 
                             AuthUiState.SignedOut ->

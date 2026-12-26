@@ -184,7 +184,7 @@ internal fun rememberNativeMarkdownDocument(
         }
     val cacheNamespace =
         remember(session, retry, dark, viewerLogin) {
-            val partition = repository.offlineNamespace
+            val partition = repository.storageNamespace
             if (retry == 0 && partition != null) "persist:$partition:$session:$dark"
             else "volatile:$session:$dark:$retry:$processId"
         }

@@ -41,9 +41,6 @@ val nativeMarkdownRenderer: MarkdownRenderer = NativeMarkdownRenderer
 /** 正文与 HTML 布局由 Compose 排版。SVG 使用原生动画或 resvg 位图。 */
 internal object NativeMarkdownRenderer : MarkdownRenderer {
     @Composable
-    override fun OfflineLibrary(onDismiss: () -> Unit) = MarkdownOfflineLibrary(onDismiss)
-
-    @Composable
     override fun Render(
         content: MarkdownContent,
         modifier: Modifier,

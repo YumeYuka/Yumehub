@@ -25,7 +25,6 @@ internal class SettingsPageViewModel(
     val predictiveBackMaxProgress: StateFlow<Float> = settingsStore.predictiveBackMaxProgress.state
     val keepBottomBarExpanded: StateFlow<Boolean> = settingsStore.keepBottomBarExpanded.state
     val glassHdrEnabled: StateFlow<Boolean> = settingsStore.glassHdrEnabled.state
-    val fpsCounter: StateFlow<Boolean> = settingsStore.fpsCounter.state
 
     fun setThemeMode(value: ThemeMode) {
         settingsStore.themeMode.set(value)
@@ -63,9 +62,5 @@ internal class SettingsPageViewModel(
 
     fun setGlassHdrEnabled(value: Boolean) {
         settingsStore.glassHdrEnabled.set(value)
-    }
-
-    fun setFpsCounter(value: Boolean) {
-        settingsStore.fpsCounter.set(value)
     }
 }

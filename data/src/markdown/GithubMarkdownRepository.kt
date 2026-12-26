@@ -36,8 +36,8 @@ class GithubMarkdownRepository(
     val viewerLogin: String
         get() = tokenStore.accountLogin.value
 
-    /** Opaque storage partition. Reauthorization and account switches invalidate old copies. */
-    val offlineNamespace: String?
+    /** 按会话隔离阅读进度和图片缓存；切换账号或重新授权后不复用。 */
+    val storageNamespace: String?
         get() =
             with(tokenStore.responseCacheSession) {
                 synchronized(lock) {

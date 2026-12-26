@@ -73,7 +73,6 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
         }
     val keepBottomBarExpanded by boolFlow(false)
     val glassHdrEnabled by boolFlow(false)
-    val fpsCounter by boolFlow(false)
     val exploreFeedFilters by
         stringSetFlow(
             setOf("Announcements", "Releases", "Stars", "Repositories", "Follows"),
@@ -96,7 +95,6 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
         predictiveBackMaxProgress
         keepBottomBarExpanded
         glassHdrEnabled
-        fpsCounter
         homeWorkItems
         homeWorkLayout
     }

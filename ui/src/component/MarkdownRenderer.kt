@@ -64,8 +64,6 @@ interface MarkdownBlockDocument {
 }
 
 interface MarkdownRenderer {
-    @Composable fun OfflineLibrary(onDismiss: () -> Unit) {}
-
     @Composable
     fun Render(
         content: MarkdownContent,

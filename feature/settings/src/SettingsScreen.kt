@@ -15,9 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,7 +41,6 @@ import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.locale.SettingsStrings
 import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.ListSection
-import moe.yumeyuka.yumehub.ui.component.LocalMarkdownRenderer
 import moe.yumeyuka.yumehub.ui.theme.readableForeground
 
 internal fun LazyListScope.SettingsContent(
@@ -54,23 +50,9 @@ internal fun LazyListScope.SettingsContent(
     item(key = "settings-appearance") { AppearanceSection(viewModel) }
     item(key = "settings-accent") { AccentSection(viewModel, onShowAccentPicker) }
     item(key = "settings-downloads") { DownloadDirectorySection(viewModel) }
-    item(key = "settings-offline-markdown") {
-        val renderer = LocalMarkdownRenderer.current ?: return@item
-        val strings = LocalAppStrings.current.Markdown
-        var open by remember { mutableStateOf(false) }
-        ListSection(strings.Offline) {
-            GlasmioListRow(
-                title = strings.Offline,
-                leading = { AppIcon(Lucide.BookOpen, contentDescription = null) },
-                onClick = { open = true },
-            )
-        }
-        if (open) renderer.OfflineLibrary { open = false }
-    }
     item(key = "settings-interface") { InterfaceSection(viewModel) }
     item(key = "settings-navigation") { NavigationSection(viewModel) }
     item(key = "settings-link-handling") { LinkHandlingSection() }
-    item(key = "settings-diagnostics") { DiagnosticsSection(viewModel) }
 }
 
 @Composable
@@ -268,23 +250,6 @@ private fun NavigationSection(viewModel: SettingsPageViewModel) {
             progress = progress,
             enabled = predictiveBackEnabled,
             onProgressChange = viewModel::setPredictiveBackMaxProgress,
-        )
-    }
-}
-
-@Composable
-private fun DiagnosticsSection(viewModel: SettingsPageViewModel) {
-    val fpsCounter by viewModel.fpsCounter.collectAsStateWithLifecycle()
-    val strings = LocalAppStrings.current.Settings
-
-    ListSection(strings.Diagnostics) {
-        ToggleRow(
-            title = strings.Fps,
-            subtitle = strings.FpsHint,
-            checked = fpsCounter,
-            onCheckedChange = viewModel::setFpsCounter,
-            tint = GlasmioTheme.colors.accent,
-            icon = Lucide.Activity,
         )
     }
 }
