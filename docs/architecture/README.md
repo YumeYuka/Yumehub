@@ -27,6 +27,8 @@
 
 页面通过 [MarkdownRenderer](../../ui/src/component/MarkdownRenderer.kt) 使用正文能力；[NativeMarkdownRenderer](../../feature/markdown/src/NativeMarkdownRenderer.kt) 负责接入原生渲染器。正文获取、会话隔离查 [GithubMarkdownRepository](../../data/src/markdown/GithubMarkdownRepository.kt)，阅读位置查 [MarkdownReadingTools](../../feature/markdown/src/MarkdownReadingTools.kt)。解析与排版属于 [YumeMarkdown](../../markdown/)，通用玻璃组件与导航脚手架属于 [Glasmio](../../third_party/glasmio/)。先区分宿主接入问题和库本身的问题，再选择对应构建的测试。
 
+编辑预览在设备上解析草稿，不把草稿发给 GitHub 渲染。预览里的远程图片仍可能联网加载。已发布的正文优先使用 GitHub 返回的 HTML，以保留引用展开、状态等服务端信息。
+
 ## 变更与决策
 
 入口迁移时只更新受影响的条目。跨模块、难以撤销的取舍应记录背景、选择、放弃的方案及影响；替代既有决定时链接原记录。临时排查进度、聊天内容和本机配置不属于架构文档。

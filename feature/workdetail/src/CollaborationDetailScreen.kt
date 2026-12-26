@@ -201,7 +201,7 @@ internal fun CollaborationText(
             html = html,
             nodeId = nodeId,
             // 无节点的正文按原文走官方 POST，避免把评论 URL 解析成工作项正文。
-            preview = nodeId == null && html == null,
+            renderTextOnly = nodeId == null && html == null,
             transparentBackground = inCommentCard,
         )
     }

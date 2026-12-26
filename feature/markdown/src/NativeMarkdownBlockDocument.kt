@@ -70,7 +70,7 @@ internal fun rememberNativeMarkdownBlockDocument(
         content.repositoryRootUrl,
         content.ref,
         content.readme,
-        content.preview,
+        content.renderTextOnly,
         dark,
         actions.onTaskChanged != null,
         actions.onCommitSuggestion != null,

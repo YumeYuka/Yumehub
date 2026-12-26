@@ -31,7 +31,6 @@ import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.EmptyState
 import moe.yumeyuka.yumehub.ui.component.MarkdownActions
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
-import moe.yumeyuka.yumehub.ui.component.OfflineEmptyState
 import moe.yumeyuka.yumehub.ui.component.RetainVisibleMarkdownCard
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingOverlay
 import moe.yumeyuka.yumehub.ui.component.placeholders.MarkdownPlaceholder
@@ -55,8 +54,7 @@ internal fun MarkdownSurface(
     val page = LocalAppPageHost.current
     val active = page?.isCurrent != false
     val routeReady = LocalRouteEntryReady.current
-    // A hidden editor preview keeps its parsed document, but does not follow edits or fetch a
-    // draft.
+    // A hidden editor preview keeps its parsed document without following draft edits.
     var lastVisible by remember { mutableStateOf(content) }
     if (visible && content != lastVisible) SideEffect { lastVisible = content }
     val request = if (visible) content else lastVisible
@@ -67,6 +65,7 @@ internal fun MarkdownSurface(
             isCurrentAccount,
             requestEnabled = routeReady && visible && active,
             virtualized = viewport,
+            preview = viewport,
         )
     val strings = LocalAppStrings.current
     val density = LocalDensity.current
@@ -131,9 +130,7 @@ internal fun MarkdownSurface(
                 renderFailed || state.failure == NativeMarkdownFailure.PARSE ->
                     strings.Markdown.RenderingFailed
                 state.failure == NativeMarkdownFailure.NETWORK -> strings.Repository.NetworkFailed
-                state.failure == NativeMarkdownFailure.FETCH ->
-                    if (viewport) strings.Markdown.PreviewLoadFailed
-                    else strings.Markdown.LoadFailed
+                state.failure == NativeMarkdownFailure.FETCH -> strings.Markdown.LoadFailed
                 else -> null
             }
         val bodyVisible = visible && active && inViewport && drawable && failure == null
@@ -156,18 +153,12 @@ internal fun MarkdownSurface(
         ) {
             if (!routeReady && !drawable && failure == null) return@LoadingOverlay
             if (failure != null) {
-                if (viewport && document == null) {
-                    if (state.failure == NativeMarkdownFailure.NETWORK) {
-                        OfflineEmptyState(
-                            modifier = Modifier.fillMaxSize().padding(contentPadding),
-                        )
-                    } else {
-                        EmptyState(
-                            scene = EmptyScene.Inbox,
-                            title = failure,
-                            modifier = Modifier.fillMaxSize().padding(contentPadding),
-                        )
-                    }
+                if (viewport) {
+                    EmptyState(
+                        scene = EmptyScene.Inbox,
+                        title = failure,
+                        modifier = Modifier.fillMaxSize().padding(contentPadding),
+                    )
                 }
             } else if (document != null && style != null) {
                 val ready: (NativeMarkdownRevision) -> Unit = { revision ->

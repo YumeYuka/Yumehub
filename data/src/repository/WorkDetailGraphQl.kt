@@ -1,16 +1,16 @@
 package moe.yumeyuka.yumehub.data.repository
 
+import com.fleeksoft.ksoup.Ksoup
 import java.util.Locale
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.data.network.githubPreflight
-import org.jsoup.Jsoup
 
 internal fun String.workTaskProgress(): WorkTaskProgressDto? {
     if (!contains("task-list-item-checkbox") && !contains("tlb-")) return null
     val tasks =
-        Jsoup.parseBodyFragment(this)
+        Ksoup.parseBodyFragment(this)
             .select(
                 "input.task-list-item-checkbox, input.tlb-checkbox, input.tlb-issue-reference-number",
             )

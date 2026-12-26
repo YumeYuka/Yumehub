@@ -41,7 +41,7 @@ internal fun MarkdownReadingTools(
     val scope = rememberCoroutineScope()
     val dark = blocks.style.palette.isDark
     val trackPosition =
-        !request.preview &&
+        !request.renderTextOnly &&
             !request.pageUrl.isNullOrBlank() &&
             !request.html.isNullOrBlank() &&
             namespace != null

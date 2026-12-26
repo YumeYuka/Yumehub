@@ -2,7 +2,6 @@ package moe.yumeyuka.yumehub.locale
 
 public data class MarkdownStrings(
     val LivePreview: String,
-    val LiveNotice: String,
     val ExitLive: String,
     val ViewImage: String,
     val ShareImage: String,
@@ -15,7 +14,6 @@ public data class MarkdownStrings(
     val LoadFailed: String,
     val RenderingFailed: String,
     val UnsupportedContent: String,
-    val PreviewLoadFailed: String,
     val Preview: String,
     val ViewSource: String,
     val ApplySuggestion: String,
@@ -37,7 +35,6 @@ public data class MarkdownStrings(
 internal val ZhHansMarkdownStrings: MarkdownStrings =
     MarkdownStrings(
         LivePreview = "分屏预览",
-        LiveNotice = "开启后，每次停止输入 800 毫秒，都会将完整草稿发给 GitHub 生成预览。不会提交修改。关闭分屏即可停止。",
         ExitLive = "退出分屏",
         ViewImage = "全屏看图",
         ShareImage = "分享图片",
@@ -50,7 +47,6 @@ internal val ZhHansMarkdownStrings: MarkdownStrings =
         LoadFailed = "内容加载失败",
         RenderingFailed = "内容显示失败",
         UnsupportedContent = "此内容暂时无法显示",
-        PreviewLoadFailed = "预览加载失败",
         Preview = "预览",
         ViewSource = "查看源码",
         ApplySuggestion = "应用建议",
@@ -72,8 +68,6 @@ internal val ZhHansMarkdownStrings: MarkdownStrings =
 internal val EnMarkdownStrings: MarkdownStrings =
     MarkdownStrings(
         LivePreview = "Split preview",
-        LiveNotice =
-            "After 800 ms without edits, the entire draft is sent to GitHub for preview. No changes are submitted. Close split preview to stop.",
         ExitLive = "Close split preview",
         ViewImage = "View full screen",
         ShareImage = "Share image",
@@ -86,7 +80,6 @@ internal val EnMarkdownStrings: MarkdownStrings =
         LoadFailed = "Unable to load content",
         RenderingFailed = "Unable to display content",
         UnsupportedContent = "This content cannot be displayed yet",
-        PreviewLoadFailed = "Unable to load preview",
         Preview = "Preview",
         ViewSource = "View source",
         ApplySuggestion = "Apply suggestion",

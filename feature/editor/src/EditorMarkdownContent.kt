@@ -12,9 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -89,8 +86,6 @@ internal fun EditorMarkdownContent(
     var preview by
         rememberSaveable(session.id, session.pageUrl) { mutableStateOf(session.previewOnOpen) }
     var live by remember(session, session.pageUrl, session.editable) { mutableStateOf(false) }
-    var confirmLive by
-        remember(session, session.pageUrl, session.editable) { mutableStateOf(false) }
     var liveText by remember(session, session.pageUrl) { mutableStateOf("") }
     val split =
         live && session.editable && !preview && fileReadStatus == null && !session.closeRequested
@@ -99,28 +94,6 @@ internal fun EditorMarkdownContent(
             delay(800)
             liveText = session.source
         }
-    }
-    if (confirmLive) {
-        AlertDialog(
-            onDismissRequest = { confirmLive = false },
-            title = { Text(markdownStrings.LivePreview) },
-            text = { Text(markdownStrings.LiveNotice) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmLive = false
-                        liveText = session.source
-                        preview = false
-                        live = true
-                    },
-                ) {
-                    Text(commonStrings.Confirm)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmLive = false }) { Text(commonStrings.Cancel) }
-            },
-        )
     }
     var previousEditable by remember(session) { mutableStateOf(session.editable) }
     val focusRequester = remember(session) { FocusRequester() }
@@ -375,7 +348,15 @@ internal fun EditorMarkdownContent(
                 if (session.editable)
                     EditorDock(height = dockHeight) {
                         GlasmioIconButton(
-                            onClick = { if (split) live = false else confirmLive = true },
+                            onClick = {
+                                if (split) {
+                                    live = false
+                                } else {
+                                    liveText = session.source
+                                    preview = false
+                                    live = true
+                                }
+                            },
                             enabled = enabled,
                             sampleBackdrop = false,
                             size = dockHeight,

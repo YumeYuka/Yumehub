@@ -40,7 +40,7 @@ fun rememberLongThreadPost(
             html = html,
             pageUrl = pageUrl,
             nodeId = nodeId,
-            preview = nodeId == null && html == null,
+            renderTextOnly = nodeId == null && html == null,
             transparentBackground = true,
             compactBodyTypography = discussion,
             onJumpToAnchor = { anchor = it },

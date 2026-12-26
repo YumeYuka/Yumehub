@@ -1,12 +1,12 @@
 package moe.yumeyuka.yumehub.data.repository
 
+import com.fleeksoft.ksoup.Ksoup
+import com.fleeksoft.ksoup.nodes.Element
+import com.fleeksoft.ksoup.nodes.Node
+import com.fleeksoft.ksoup.nodes.TextNode
+import com.fleeksoft.ksoup.select.NodeVisitor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import org.jsoup.nodes.Node
-import org.jsoup.nodes.TextNode
-import org.jsoup.select.NodeVisitor
 
 data class SearchSlice<T>(val items: List<T>, val nextCursor: String?, val total: Int? = null)
 
@@ -71,12 +71,12 @@ internal fun parseSearchCodeLine(html: String): SearchCodeLine {
     val matches = mutableListOf<SearchCodeMatch>()
     var markDepth = 0
     var start = 0
-    Jsoup.parseBodyFragment(html)
+    Ksoup.parseBodyFragment(html)
         .body()
         .traverse(
             object : NodeVisitor {
                 override fun head(node: Node, depth: Int) {
-                    if (node is TextNode) text.append(node.wholeText)
+                    if (node is TextNode) text.append(node.getWholeText())
                     if (node is Element && node.normalName() == "mark" && markDepth++ == 0) {
                         start = text.length
                     }

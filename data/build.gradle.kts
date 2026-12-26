@@ -24,5 +24,5 @@ dependencies {
     implementation(libs.retrofit.converter.kotlinx.serialization)
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
-    implementation(libs.jsoup)
+    implementation(libs.ksoup)
 }

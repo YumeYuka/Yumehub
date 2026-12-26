@@ -16,7 +16,6 @@ internal data class MarkdownHtmlKey(
     val nodeId: String?,
     val readme: Boolean,
     val ref: String?,
-    val preview: Boolean,
 )
 
 // UTF-16 保留原始 String 的每个代码单元，避免非法代理字符经 UTF-8 替换后碰撞。

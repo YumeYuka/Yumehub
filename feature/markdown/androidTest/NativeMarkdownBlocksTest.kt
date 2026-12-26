@@ -23,6 +23,7 @@ import moe.yumeyuka.markdown.compose.NativeHtmlSlots
 import moe.yumeyuka.markdown.compose.NativeHtmlViewport
 import moe.yumeyuka.markdown.compose.nativeHtmlHeadings
 import moe.yumeyuka.markdown.compose.rememberNativeSvgElapsed
+import moe.yumeyuka.markdown.core.Document
 import moe.yumeyuka.markdown.core.GithubHtmlParser
 import moe.yumeyuka.yumehub.ui.component.MarkdownContent
 import org.junit.Assert.assertEquals
@@ -37,6 +38,30 @@ class NativeMarkdownBlocksTest {
             HtmlPalette(Color.Black, Color.Gray, Color.White, Color.Blue, Color.Gray, Color.White),
             strings = HtmlStrings(copyCode = "Copy", wrapCode = "Wrap", unwrapCode = "Unwrap"),
         )
+
+    @Test
+    fun localPreviewReplacesSavedHtmlWithFormattedDraft() {
+        val request = mutableStateOf(MarkdownContent("", html = "<p>Saved file</p>"))
+        compose.setContent {
+            val content = request.value
+            val parsed by
+                produceState<Document?>(null, content) {
+                    value = parseNativeMarkdownPreview(content, viewerLogin = "octocat")
+                }
+            parsed?.let { NativeHtmlViewport(it, style) }
+        }
+        fun awaitText(text: String) {
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(text).assertIsDisplayed()
+        }
+        awaitText("Saved file")
+        compose.runOnIdle { request.value = MarkdownContent("# Local draft\n\n**Changed**") }
+        awaitText("Local draft")
+        compose.onNodeWithText("Changed").assertIsDisplayed()
+        compose.onNodeWithText("Saved file").assertDoesNotExist()
+    }
 
     @Test
     fun visibleSubscribersPauseIndependentlyAndResumeOnLifecycleChange() {

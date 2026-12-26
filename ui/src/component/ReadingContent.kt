@@ -135,7 +135,7 @@ fun MarkdownBody(
     repositoryRootUrl: String? = null,
     html: String? = null,
     nodeId: String? = null,
-    preview: Boolean = false,
+    renderTextOnly: Boolean = false,
     readme: Boolean = false,
     ref: String? = null,
     scrollToAnchor: String? = null,
@@ -153,11 +153,11 @@ fun MarkdownBody(
         content =
             MarkdownContent(
                 text = text,
-                html = html.takeUnless { preview },
+                html = html.takeUnless { renderTextOnly },
                 nodeId = nodeId,
                 pageUrl = pageUrl,
                 repositoryRootUrl = repositoryRootUrl,
-                preview = preview,
+                renderTextOnly = renderTextOnly,
                 readme = readme,
                 ref = ref,
                 scrollToAnchor = scrollToAnchor,
@@ -184,7 +184,7 @@ fun rememberMarkdownBlockDocument(
     repositoryRootUrl: String? = null,
     html: String? = null,
     nodeId: String? = null,
-    preview: Boolean = false,
+    renderTextOnly: Boolean = false,
     readme: Boolean = false,
     ref: String? = null,
     scrollToAnchor: String? = null,
@@ -204,11 +204,11 @@ fun rememberMarkdownBlockDocument(
         content =
             MarkdownContent(
                 text = text,
-                html = html.takeUnless { preview },
+                html = html.takeUnless { renderTextOnly },
                 nodeId = nodeId,
                 pageUrl = pageUrl,
                 repositoryRootUrl = repositoryRootUrl,
-                preview = preview,
+                renderTextOnly = renderTextOnly,
                 readme = readme,
                 ref = ref,
                 scrollToAnchor = scrollToAnchor,
@@ -390,7 +390,7 @@ fun LazyListScope.markdownReadingGroup(
     }
 }
 
-/** 编辑器草稿预览。[text] 变化才重新请求官方 GFM 渲染；隐藏时保持放置，调用方以不透明层遮住， 重新显示时复用已解析正文和滚动状态。 */
+/** 编辑器草稿预览。隐藏时保留已解析正文和滚动状态，调用方以不透明层遮住。 */
 @Composable
 fun MarkdownPreview(
     text: String,
@@ -411,7 +411,7 @@ fun MarkdownPreview(
     if (visible && !visited) SideEffect { visited = true }
     val renderer =
         requireNotNull(LocalMarkdownRenderer.current) {
-            "MarkdownPreview 必须由 app 注册官方 HTML 渲染模块"
+            "MarkdownPreview 必须由 app 注册 Markdown 渲染模块"
         }
     val openLink = rememberPageLinkHandler()
     val handleLink: (String) -> Unit =
@@ -426,7 +426,6 @@ fun MarkdownPreview(
                 repositoryRootUrl = repositoryRootUrl,
                 scrollToAnchor = scrollToAnchor,
                 html = html,
-                preview = html == null,
                 transparentBackground = transparentBackground,
             ),
         visible = visible,

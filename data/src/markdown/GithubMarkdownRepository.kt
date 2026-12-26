@@ -25,11 +25,10 @@ import okhttp3.ResponseBody
 import retrofit2.HttpException
 
 /**
- * 读取官方 HTML，可从主线程调用。preview 总是使用 POST /markdown；其余依次使用 README、 nodeId、Issue / PR 正文查询或 POST
- * /markdown。没有本地渲染、原文降级或跨账号缓存。
+ * 读取已发布内容的官方 HTML，可从主线程调用。按 README、nodeId、Issue / PR 正文查询或 POST /markdown 选择入口。没有本地渲染、原文降级或跨账号缓存。
  *
- * 私有 GraphQL schema 不可用、无权限、对象不存在和响应不完整均抛出中文可重试异常。 nodeId / README / 正文查询返回的是已保存内容；编辑中的文本必须传
- * preview = true。成功结果短期保存在当前会话内；retry / refresh 应传 forceRefresh = true。
+ * 私有 GraphQL schema 不可用、无权限、对象不存在和响应不完整均抛出中文可重试异常。 成功结果短期保存在当前会话内；retry / refresh 应传 forceRefresh =
+ * true。
  */
 class GithubMarkdownRepository(
     private val gitHubApi: GitHubApi,
@@ -83,7 +82,7 @@ class GithubMarkdownRepository(
 
     private val requestLocks = MarkdownRequestLocks()
 
-    /** forceRefresh 用于 retry / refresh：等待同键请求结束后移除旧项并重新请求。 */
+    /** [renderTextOnly] 用于缺少 nodeId 的已发布评论，避免误取父议题正文。 [forceRefresh] 等待同键请求结束后移除旧项并重新请求。 */
     suspend fun render(
         text: String,
         pageUrl: String? = null,
@@ -91,23 +90,27 @@ class GithubMarkdownRepository(
         nodeId: String? = null,
         readme: Boolean = false,
         ref: String? = null,
-        preview: Boolean = false,
+        renderTextOnly: Boolean = false,
         forceRefresh: Boolean = false,
     ): String = withSession { session ->
         try {
             withContext(Dispatchers.IO) {
                 val page = parseMarkdownRepositoryUrl(pageUrl)
                 val repository = page ?: parseMarkdownRepositoryUrl(repositoryRootUrl)
+                val readmeSource = readme && !renderTextOnly
+                val bodyNodeId = nodeId.takeUnless { renderTextOnly || readmeSource }
+                val workPage = page?.takeIf {
+                    !renderTextOnly && !readmeSource && bodyNodeId == null && it.workNumber != null
+                }
                 val key =
                     MarkdownHtmlKey(
                         generation = session.cacheGeneration,
                         sourceVersion = markdownSourceVersion(text),
-                        page = page,
+                        page = workPage,
                         context = repository?.context,
-                        nodeId = nodeId,
-                        readme = readme,
-                        ref = ref,
-                        preview = preview,
+                        nodeId = bodyNodeId,
+                        readme = readmeSource,
+                        ref = ref.takeIf { readmeSource },
                     )
                 requestLocks.withKey(key) {
                     ensureActive()
@@ -119,8 +122,7 @@ class GithubMarkdownRepository(
                         }
                     val html =
                         when {
-                            preview -> renderText(session, text, repository?.context)
-                            readme -> {
+                            readmeSource -> {
                                 val source =
                                     repository
                                         ?: throw GithubMarkdownException(
@@ -132,18 +134,20 @@ class GithubMarkdownRepository(
                                     .requiredObject("readme")
                                     .requiredHtml("contentHTML")
                             }
-                            nodeId != null -> {
-                                if (nodeId.isBlank()) throw GithubMarkdownException("正文标识为空，请重试")
+                            bodyNodeId != null -> {
+                                if (bodyNodeId.isBlank())
+                                    throw GithubMarkdownException("正文标识为空，请重试")
                                 val node =
-                                    execute(session, nodeBodyRequest(nodeId)).requiredObject("node")
+                                    execute(session, nodeBodyRequest(bodyNodeId))
+                                        .requiredObject("node")
                                 val type = (node["__typename"] as? JsonPrimitive)?.content
                                 node.requiredHtml(
                                     if (type == "Issue" || type == "PullRequest") "bodyHtml"
                                     else "bodyHTML",
                                 )
                             }
-                            page?.workNumber != null -> {
-                                execute(session, repositoryBodyRequest(page))
+                            workPage != null -> {
+                                execute(session, repositoryBodyRequest(workPage))
                                     .requiredObject("repository")
                                     .requiredObject("work")
                                     .requiredHtml("bodyHtml")

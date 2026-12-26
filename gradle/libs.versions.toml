@@ -36,7 +36,6 @@ okhttp = "5.5.1"
 retrofit = "3.0.0"
 lyricist = "1.9.0"
 sora = "0.24.7"
-jsoup = "1.24.1"
 desugarJdk = "2.1.5"
 
 [libraries]
@@ -66,7 +65,7 @@ androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graph
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
 android-desugar-jdk-nio = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugarJdk" }
-jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+ksoup = { module = "com.fleeksoft.ksoup:ksoup", version = "0.2.6" }
 
 # Locale-aware Compose strings (same runtime as YumeBox).
 lyricist = { module = "cafe.adriel.lyricist:lyricist", version.ref = "lyricist" }

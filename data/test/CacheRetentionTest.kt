@@ -266,7 +266,7 @@ class CacheRetentionTest {
     @Test
     fun markdownHasItsOwnCountAndByteLimitsAndCanBeTrimmedWithoutChangingSession() {
         val html = MarkdownHtmlCache("alice", "a", 1L) { 0L }
-        fun key(n: Int) = MarkdownHtmlKey(0, "version-$n", null, null, null, false, null, false)
+        fun key(n: Int) = MarkdownHtmlKey(0, "version-$n", null, null, null, false, null)
         repeat(9) { html.put(key(it), "doc-$it") }
         assertNull(html.get(key(0)))
         assertEquals("doc-1", html.get(key(1)))

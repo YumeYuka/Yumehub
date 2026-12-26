@@ -56,7 +56,7 @@ internal object NativeMarkdownRenderer : MarkdownRenderer {
             content.repositoryRootUrl,
             content.ref,
             content.readme,
-            content.preview,
+            content.renderTextOnly,
             GlasmioTheme.colors.isDark,
             actions.onTaskChanged != null,
             actions.onCommitSuggestion != null,

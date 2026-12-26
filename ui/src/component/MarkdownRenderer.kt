@@ -17,7 +17,8 @@ data class MarkdownContent(
     val nodeId: String? = null,
     val pageUrl: String? = null,
     val repositoryRootUrl: String? = null,
-    val preview: Boolean = false,
+    /** Render published text rather than fetching its parent work item's HTML. */
+    val renderTextOnly: Boolean = false,
     val readme: Boolean = false,
     val ref: String? = null,
     val scrollToAnchor: String? = null,
@@ -71,7 +72,7 @@ interface MarkdownRenderer {
         actions: MarkdownActions,
     )
 
-    /** 编辑器预览：铺满给定区域、在自身视口内滚动。[visible] 为 false 时仍保持放置和绘制， 由调用方用 z 序遮住，渲染器只暂停媒体，不暂停正文。 */
+    /** 编辑器预览：本地解析草稿或已提供的 HTML；隐藏时保留正文和滚动状态。 */
     @Composable
     fun Preview(
         content: MarkdownContent,

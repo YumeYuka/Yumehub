@@ -1,5 +1,6 @@
 package moe.yumeyuka.yumehub.data.repository
 
+import com.fleeksoft.ksoup.Ksoup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -13,7 +14,6 @@ import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.network.SingleSubmission
 import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
-import org.jsoup.Jsoup
 
 /** 官方移动端 Feed 查询；不以 received_events 冒充包含关注、讨论和推荐的首页动态。 */
 class DashboardFeedRepository(
@@ -448,7 +448,7 @@ internal fun dashboardFeedEvent(node: JsonObject): FeedEventDto? {
                             htmlUrl = it.text("url"),
                             body =
                                 it.text("shortDescriptionHTML")?.let { html ->
-                                    Jsoup.parseBodyFragment(html).body().text()
+                                    Ksoup.parseBodyFragment(html).body().text()
                                 },
                             socialPreviewImageUrl = it.obj("repository")?.text("openGraphImageUrl"),
                             usesCustomOpenGraphImage =

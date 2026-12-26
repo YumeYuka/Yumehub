@@ -89,7 +89,7 @@ internal class NativeMarkdownDocumentCacheViewModel : ViewModel() {
     val documents = NativeMarkdownDocumentCache()
 }
 
-// 只共享由业务缓存提供完整 HTML 的 README。草稿、预览和需要网络解析的正文仍归路由持有。
+// 只共享由业务缓存提供完整 HTML 的 README。
 private val readmeDocuments = NativeMarkdownDocumentCache()
 
 internal class NativeMarkdownDocumentCache {
@@ -168,7 +168,7 @@ internal class NativeMarkdownDocumentCache {
     }
 }
 
-/** HTML 获取沿用数据仓库；解析在 Default 上执行，状态和回调不进入可复用库。 */
+/** 编辑预览只保留在当前视口；已发布正文仍沿用官方 HTML 及原有缓存。 */
 @Composable
 internal fun rememberNativeMarkdownDocument(
     content: MarkdownContent,
@@ -176,12 +176,17 @@ internal fun rememberNativeMarkdownDocument(
     isCurrentAccount: () -> Boolean,
     requestEnabled: Boolean = true,
     virtualized: Boolean = false,
+    preview: Boolean = false,
 ): NativeMarkdownDocumentState {
     val request = content.copy(scrollToAnchor = null)
     val viewerLogin = repository.viewerLogin
     val dark = GlasmioTheme.colors.isDark
     val documentCache =
-        if (virtualized && request.readme && !request.preview && request.html != null) {
+        if (preview) {
+            null
+        } else if (
+            virtualized && request.readme && !request.renderTextOnly && request.html != null
+        ) {
             readmeDocuments
         } else {
             viewModel<NativeMarkdownDocumentCacheViewModel>(key = "github-markdown-document-cache")
@@ -190,7 +195,7 @@ internal fun rememberNativeMarkdownDocument(
     val session = repository.sessionRevision.value
     var retry by remember(request) { mutableIntStateOf(0) }
     val revision =
-        remember(request, retry, viewerLogin, dark, session, virtualized) {
+        remember(request, retry, viewerLogin, dark, session, virtualized, preview) {
             NativeMarkdownRevision()
         }
     val cacheNamespace =
@@ -201,21 +206,24 @@ internal fun rememberNativeMarkdownDocument(
         }
     val cachedDocument =
         remember(request, viewerLogin, retry, documentCache, session) {
-            documentCache.bindSession(session)
-            if (retry == 0) documentCache.get(request, viewerLogin) else null
+            documentCache?.bindSession(session)
+            if (retry == 0) documentCache?.get(request, viewerLogin) else null
         }
-    fun CachedNativeMarkdownDocument.mount() =
+    fun mount(content: Document, geometry: DocumentGeometry) =
         NativeMarkdownDocument(
             request,
             revision,
-            this.content,
+            content,
             geometry,
             cacheNamespace,
-            if (virtualized && this.content.hasRemoteImages) MarkdownImageViewport() else null,
+            if (virtualized && content.hasRemoteImages) MarkdownImageViewport() else null,
         )
     val latestRevision = rememberUpdatedState(revision)
     val latestAccount = rememberUpdatedState(isCurrentAccount)
-    var document by remember(revision) { mutableStateOf(cachedDocument?.mount()) }
+    var document by
+        remember(revision) {
+            mutableStateOf(cachedDocument?.let { mount(it.content, it.geometry) })
+        }
     var loading by remember(revision) { mutableStateOf(cachedDocument == null) }
     var failure by remember(revision) { mutableStateOf<NativeMarkdownFailure?>(null) }
     var finished by remember(revision) { mutableStateOf(cachedDocument != null) }
@@ -227,52 +235,53 @@ internal fun rememberNativeMarkdownDocument(
         failure = null
         var stage = NativeMarkdownFailure.FETCH
         try {
-            var html =
-                request.html?.takeUnless { request.preview }
-                    ?: repository.render(
-                        text = request.text,
-                        pageUrl = request.pageUrl,
-                        repositoryRootUrl = request.repositoryRootUrl,
-                        nodeId = request.nodeId,
-                        readme = request.readme,
-                        ref = request.ref,
-                        preview = request.preview,
-                        forceRefresh = retry > 0,
-                    )
-            ensureActive()
-            stage = NativeMarkdownFailure.PARSE
-            suspend fun parse(value: String) =
-                withContext(Dispatchers.Default) {
-                    DocumentParser.Html.parse(
-                        value,
-                        HtmlParseOptions(
+            val parsed: Document
+            val html: String?
+            if (preview) {
+                stage = NativeMarkdownFailure.PARSE
+                parsed = parseNativeMarkdownPreview(request, viewerLogin)
+                html = null
+            } else {
+                var officialHtml =
+                    request.html?.takeUnless { request.renderTextOnly }
+                        ?: repository.render(
+                            text = request.text,
                             pageUrl = request.pageUrl,
                             repositoryRootUrl = request.repositoryRootUrl,
+                            nodeId = request.nodeId,
                             readme = request.readme,
                             ref = request.ref,
-                            viewerLogin = viewerLogin,
-                        ),
-                    )
-                }
-            var parsed = parse(html)
-            if (shouldUnfurlNativeMarkdownReferences(request, parsed)) {
-                // REST body_html 只有 #编号；使用现有官方字段取得标题与实时状态图标。
-                stage = NativeMarkdownFailure.FETCH
-                html =
-                    repository.render(
-                        text = request.text,
-                        pageUrl = request.pageUrl,
-                        repositoryRootUrl = request.repositoryRootUrl,
-                        nodeId = request.nodeId,
-                        forceRefresh = retry > 0,
-                    )
+                            renderTextOnly = request.renderTextOnly,
+                            forceRefresh = retry > 0,
+                        )
                 ensureActive()
                 stage = NativeMarkdownFailure.PARSE
-                parsed = parse(html)
+                val options = request.parseOptions(viewerLogin)
+                suspend fun parse(value: String) =
+                    withContext(Dispatchers.Default) { DocumentParser.Html.parse(value, options) }
+                var officialDocument = parse(officialHtml)
+                if (shouldUnfurlNativeMarkdownReferences(request, officialDocument)) {
+                    // REST body_html 只有 #编号；使用现有官方字段取得标题与实时状态图标。
+                    stage = NativeMarkdownFailure.FETCH
+                    officialHtml =
+                        repository.render(
+                            text = request.text,
+                            pageUrl = request.pageUrl,
+                            repositoryRootUrl = request.repositoryRootUrl,
+                            nodeId = request.nodeId,
+                            forceRefresh = retry > 0,
+                        )
+                    ensureActive()
+                    stage = NativeMarkdownFailure.PARSE
+                    officialDocument = parse(officialHtml)
+                }
+                parsed = officialDocument
+                html = officialHtml
             }
             ensureActive()
             if (latestAccount.value() && latestRevision.value === revision) {
-                document = documentCache.put(request, viewerLogin, html, parsed).mount()
+                val cached = html?.let { documentCache?.put(request, viewerLogin, it, parsed) }
+                document = mount(parsed, cached?.geometry ?: DocumentGeometry())
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -338,11 +347,31 @@ internal fun rememberNativeMarkdownDocument(
     }
 }
 
+internal suspend fun parseNativeMarkdownPreview(
+    request: MarkdownContent,
+    viewerLogin: String,
+): Document =
+    withContext(Dispatchers.Default) {
+        val options = request.parseOptions(viewerLogin)
+        val html = request.html
+        if (html == null) DocumentParser.Gfm.parse(request.text, options)
+        else DocumentParser.Html.parse(html, options)
+    }
+
+private fun MarkdownContent.parseOptions(viewerLogin: String) =
+    HtmlParseOptions(
+        pageUrl = pageUrl,
+        repositoryRootUrl = repositoryRootUrl,
+        readme = readme,
+        ref = ref,
+        viewerLogin = viewerLogin,
+    )
+
 internal fun shouldUnfurlNativeMarkdownReferences(
     request: MarkdownContent,
     document: Document,
 ): Boolean {
-    if (request.html == null || request.preview || request.readme) return false
+    if (request.html == null || request.renderTextOnly || request.readme) return false
     // 评论调用方也会传父议题 URL；没有对象 ID 时不能用父正文替换评论。
     if (request.nodeId.isNullOrBlank()) return false
     // Release 的 descriptionHTML 无展开参数，不能用工作项正文查询替换。

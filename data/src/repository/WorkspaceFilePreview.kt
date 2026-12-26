@@ -1,10 +1,10 @@
 package moe.yumeyuka.yumehub.data.repository
 
+import com.fleeksoft.ksoup.Ksoup
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import org.jsoup.Jsoup
 
 /** 展示文本不保留原始编码和换行，不能用作提交草稿。 */
 @Serializable
@@ -26,7 +26,7 @@ internal fun parseWorkspaceFilePreview(repository: JsonObject): WorkspaceFilePre
                 }
                 val html =
                     row.graphText("html") ?: throw SerializationException("Missing file line")
-                if ('<' in html || '&' in html) Jsoup.parseBodyFragment(html).body().wholeText()
+                if ('<' in html || '&' in html) Ksoup.parseBodyFragment(html).body().wholeText()
                 else html
             }
             ?.joinToString("\n")
