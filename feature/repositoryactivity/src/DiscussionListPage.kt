@@ -81,6 +81,7 @@ internal fun DiscussionListPage(
                 items,
                 "discussions:$filter",
                 paging.initialLoading,
+                pollWhileVisible = !filtered,
                 refreshDomains = emptySet(),
             ) {
                 it.nodeId ?: "${it.repository}#${it.number}"

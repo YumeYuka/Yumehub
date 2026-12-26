@@ -3,6 +3,8 @@ package moe.yumeyuka.yumehub.data.repository
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.data.api.GitHubApi
+import moe.yumeyuka.yumehub.data.network.githubPreflight
+import moe.yumeyuka.yumehub.data.network.httpException
 import moe.yumeyuka.yumehub.data.network.useResponse
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.HttpUrl
@@ -122,12 +124,17 @@ internal constructor(
         val url = workflowApi(owner, name).addPathSegments("jobs/$job/logs").build()
         var redirect: HttpUrl? = null
         val result =
-            client.workflowRequest(tokens, account, url) { response ->
+            client.workflowRequest(tokens, account, url, generation = generation) { response ->
                 if (response.code == 302) {
                     redirect =
                         logDownloadUrl(response.header("Location")) ?: throw GithubPageException()
                     null
-                } else readLogs(response)
+                } else {
+                    if (!response.isSuccessful) {
+                        throw GithubPageException(cause = response.httpException())
+                    }
+                    readLogs(response)
+                }
             }
         checkSession()
         // The one-use download URL must not receive the API Authorization header.
@@ -148,7 +155,8 @@ internal constructor(
     }
 
     suspend fun review(env: PendingEnvironment, approve: Boolean, comment: String) {
-        api.reviewDeployment(owner, name, run, auth(), deploymentReview(env, approve, comment))
+        val review = githubPreflight { deploymentReview(env, approve, comment) }
+        api.reviewDeployment(owner, name, run, auth(), review)
         checkSession()
     }
 

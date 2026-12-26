@@ -109,9 +109,28 @@ class RepositoryDetailViewModel(
     fun retryRepository() = loadRepository(force = true)
 
     fun refresh() {
-        loadRepository(force = true)
-        // 页面激活和仓库关系变更也会走这里；只重新校验过期或被提交失效的正文。
-        loadReadme()
+        val account = activeAccount
+        if (!isCurrentAccount(account)) return
+        val details = contentRepository.details(account, owner, repository)
+        val request = details.refresh { contentRepository.loadDetails(account, owner, repository) }
+        val generation = accountGeneration
+        viewModelScope.launch {
+            request.join()
+            if (
+                generation != accountGeneration ||
+                    !isCurrentAccount(account) ||
+                    details.cached == null
+            )
+                return@launch
+            if (readmeObserver == null) {
+                loadReadme()
+            } else {
+                val ref = mutableUiState.value.selectedRef
+                contentRepository.readme(account, owner, repository, ref).refresh {
+                    contentRepository.loadReadme(account, owner, repository, ref)
+                }
+            }
+        }
     }
 
     fun retryReadme() = loadReadme(force = true)

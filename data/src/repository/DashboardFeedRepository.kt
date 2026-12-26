@@ -1,19 +1,17 @@
 package moe.yumeyuka.yumehub.data.repository
 
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
-import moe.yumeyuka.yumehub.data.cache.relationshipCacheTag
 import moe.yumeyuka.yumehub.data.network.SingleSubmission
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import org.jsoup.Jsoup
 
@@ -30,6 +28,10 @@ class DashboardFeedRepository(
 
     fun trackStar(account: String, slug: String, row: RepositoryDto?) =
         cache.starredRows(account).track(slug, row)
+
+    fun starredResource(account: String, slug: String) = cache.starredState(account, slug)
+
+    fun followingResource(account: String, login: String) = cache.followingState(account, login)
 
     fun effectiveFilters(account: String) = pages(account).filters
 
@@ -114,7 +116,7 @@ class DashboardFeedRepository(
             traceExplore("Explore.${request.operationName ?: "GraphQL"}") {
                 api.execute(
                     request,
-                    headers = DashboardFeedHeaders + tokens.authorization(account, generation),
+                    headers = tokens.authorization(account, generation, DashboardFeedHeaders),
                     policy = if (write) SingleSubmission else null,
                 )
             }
@@ -190,8 +192,10 @@ class DashboardFeedRepository(
                 checkAccount(account)
                 tokens.responseCacheSession.generation
             }
-        val resolved = if (event.subjectId != null) event else refreshCard(account, event)
-        val id = resolved.subjectId ?: throw DashboardFeedException()
+        val resolved = githubPreflight {
+            if (event.subjectId != null) event else refreshCard(account, event)
+        }
+        val id = githubPreflight { resolved.subjectId ?: throw DashboardFeedException() }
         val user =
             resolved.payload.target?.takeIf {
                 resolved.type == "FollowEvent" || resolved.type == "FollowRecommendationEvent"
@@ -220,6 +224,8 @@ class DashboardFeedRepository(
                 relationship = "viewerHasStarred"
             }
         }
+        val slug =
+            if (user == null) githubPreflight { requireNotNull(resolved.repo?.name) } else null
         val countField = if (user == null) " ... on Repository { stargazerCount }" else ""
         val response =
             execute(
@@ -238,14 +244,7 @@ class DashboardFeedRepository(
                 ?: throw DashboardFeedException(response.errors)
         if (result.text("id") != id) throw DashboardFeedException(response.errors)
         val actual = result.flag(relationship) ?: throw DashboardFeedException(response.errors)
-        val key =
-            if (user != null) "following-state:${user.login?.lowercase(Locale.ROOT)}"
-            else "starred-state:${event.repo?.name?.lowercase(Locale.ROOT)}"
-        val stateTag =
-            if (user != null) relationshipCacheTag(user.login.orEmpty())
-            else relationshipCacheTag(event.repo?.name.orEmpty())
-        if (user == null) {
-            val slug = requireNotNull(resolved.repo?.name)
+        if (slug != null) {
             val stars =
                 (result["stargazerCount"] as? JsonPrimitive)?.intOrNull
                     ?: throw DashboardFeedException()
@@ -268,9 +267,8 @@ class DashboardFeedRepository(
         }
         synchronized(tokens.responseCacheSession.lock) {
             tokens.requireSession(account, generation)
-            cache
-                .resource(account, key, Boolean.serializer(), tags = setOf(stateTag))
-                .update(actual)
+            if (slug != null) starredResource(account, slug).update(actual)
+            else user?.login?.let { followingResource(account, it).update(actual) }
         }
         return actual
     }
@@ -308,36 +306,41 @@ class DashboardFeedRepository(
             ensureSession()
             return api.execute(
                     request,
-                    headers = DashboardFeedHeaders + tokens.authorization(account, generation),
+                    headers = tokens.authorization(account, generation, DashboardFeedHeaders),
                     policy = if (write) SingleSubmission else null,
                 )
                 .also { ensureSession() }
         }
-        val response =
-            execute(
-                GraphQlRequest(
-                    """
-                    query FeedOrganization(${'$'}login: String!) {
-                                    organization(login: ${'$'}login) { id viewerIsFollowing }
-                                }
-                    """
-                        .trimIndent(),
-                    buildJsonObject { put("login", login) },
-                    operationName = "FeedOrganization",
-                ),
-            )
-        if (response.errors.isNotEmpty()) throw DashboardFeedException(response.errors)
-        val organization =
-            (response.data as? JsonObject)?.obj("organization")
-                ?: throw DashboardFeedException(response.errors)
-        val id =
-            organization.text("id")?.takeIf(String::isNotBlank)
-                ?: throw DashboardFeedException(response.errors)
-        val following =
-            organization.flag("viewerIsFollowing") ?: throw DashboardFeedException(response.errors)
-        if (selected == null || selected == following) return following
-        val operation = if (selected) "FollowOrganization" else "UnfollowOrganization"
-        val field = if (selected) "followOrganization" else "unfollowOrganization"
+        val id = githubPreflight {
+            val response =
+                execute(
+                    GraphQlRequest(
+                        """
+                        query FeedOrganization(${'$'}login: String!) {
+                            organization(login: ${'$'}login) { id viewerIsFollowing }
+                        }
+                        """
+                            .trimIndent(),
+                        buildJsonObject { put("login", login) },
+                        operationName = "FeedOrganization",
+                    ),
+                )
+            if (response.errors.isNotEmpty()) throw DashboardFeedException(response.errors)
+            val organization =
+                (response.data as? JsonObject)?.obj("organization")
+                    ?: throw DashboardFeedException(response.errors)
+            val id =
+                organization.text("id")?.takeIf(String::isNotBlank)
+                    ?: throw DashboardFeedException(response.errors)
+            val following =
+                organization.flag("viewerIsFollowing")
+                    ?: throw DashboardFeedException(response.errors)
+            if (selected == null || selected == following) return following
+            id
+        }
+        val follow = selected == true
+        val operation = if (follow) "FollowOrganization" else "UnfollowOrganization"
+        val field = if (follow) "followOrganization" else "unfollowOrganization"
         val updated =
             execute(
                 GraphQlRequest(
@@ -361,14 +364,7 @@ class DashboardFeedRepository(
             result.flag("viewerIsFollowing") ?: throw DashboardFeedException(updated.errors)
         synchronized(tokens.responseCacheSession.lock) {
             tokens.requireSession(account, generation)
-            cache
-                .resource(
-                    account,
-                    "following-state:${login.lowercase(Locale.ROOT)}",
-                    Boolean.serializer(),
-                    tags = setOf(relationshipCacheTag(login)),
-                )
-                .update(actual)
+            followingResource(account, login).update(actual)
         }
         return actual
     }

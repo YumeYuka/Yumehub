@@ -37,7 +37,7 @@ fun LazyListScope.collaborationPagingStatus(
                     retry =
                         when {
                             validationError === failure -> slots.retryRevalidation
-                            failure.invalidatesCachedContent() -> slots.items::refresh
+                            failure.invalidatesCachedContent() -> slots::refresh
                             else -> onRetryPaging ?: slots.items::retry
                         },
                     modifier = Modifier.fillParentMaxHeight(),

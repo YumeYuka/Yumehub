@@ -365,6 +365,7 @@ private fun <T : Any> CommitSource<T>.collectRows(id: (T) -> String): CommitRows
             autoRefresh = false,
             accessDenied =
                 (sync as? RevalidationState.Failed)?.error?.invalidatesCachedContent() == true,
+            revalidationFlow = revalidation,
             itemKey = id,
         )
     return remember(this, items, slots, sync) { CommitRows(this, items, slots, sync) }
@@ -385,7 +386,7 @@ private fun LazyListScope.commitPageStatus(
         val retry =
             when {
                 coldFailure === validationError -> rows.source.retryRevalidation
-                rows.slots.accessDeniedError != null -> rows.pages::refresh
+                rows.slots.accessDeniedError != null -> rows.slots::refresh
                 else -> rows.pages::retry
             }
         item(key = "${rows.source.key}:empty-error") {

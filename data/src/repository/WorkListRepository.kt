@@ -29,12 +29,14 @@ import moe.yumeyuka.yumehub.data.api.dto.MilestoneOptionDto
 import moe.yumeyuka.yumehub.data.api.dto.UserDto
 import moe.yumeyuka.yumehub.data.api.dto.WorkCreationDraft
 import moe.yumeyuka.yumehub.data.api.dto.workTarget
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.cache.workListCacheTag
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 data class WorkCardContent(
@@ -95,9 +97,9 @@ class WorkListRepository(
         assigneeIds: List<String> = emptyList(),
         issueTemplate: String? = null,
     ): Int {
-        require(title.isNotBlank())
+        githubPreflight { require(title.isNotBlank()) }
         val session = GithubGraphQlSession(api, tokens, account)
-        val repositoryId = repositoryId(session, owner, repository)
+        val repositoryId = githubPreflight { repositoryId(session, owner, repository) }
         return session
             .execute(
                 """
@@ -178,9 +180,11 @@ class WorkListRepository(
         title: String,
         body: String,
     ): Int {
-        require(title.isNotBlank() && base.isNotBlank() && head.isNotBlank() && base != head)
+        githubPreflight {
+            require(title.isNotBlank() && base.isNotBlank() && head.isNotBlank() && base != head)
+        }
         val session = GithubGraphQlSession(api, tokens, account)
-        val repositoryId = repositoryId(session, owner, repository)
+        val repositoryId = githubPreflight { repositoryId(session, owner, repository) }
         return session
             .execute(
                 """
@@ -459,13 +463,14 @@ class WorkListRepository(
 
     fun card(account: String, row: CollaborationItemDto): WorkCardContent {
         val id = row.nodeId ?: return WorkCardContent(row, kotlinx.coroutines.flow.emptyFlow())
-        val tag = CacheTag(DataDomain.Work, row.repositoryName?.lowercase())
+        val tag = CacheTag(DataDomain.Work, row.repositoryName?.lowercase(Locale.ROOT))
         val resource =
             cache.resource(
                 account,
                 "work-card.v1:$id:${row.updatedAt}",
                 CollaborationItemDto.serializer(),
                 tags = setOf(tag),
+                retention = CacheRetention.Memory,
             )
         fun enrich(rich: CollaborationItemDto?): CollaborationItemDto? =
             rich

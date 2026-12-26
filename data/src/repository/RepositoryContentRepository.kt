@@ -21,6 +21,7 @@ import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.data.api.GitHubApi
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedResource
@@ -67,7 +68,28 @@ class RepositoryContentRepository(
     }
 
     fun details(account: String, owner: String, name: String): CachedResource<RepositoryDto> =
-        resource(account, owner, name, "details-graphql", null, "", RepositoryDto.serializer())
+        resource(
+                account,
+                owner,
+                name,
+                "details-graphql",
+                null,
+                "",
+                RepositoryDto.serializer(),
+                tag = repositoryCacheTag(owner, name),
+                retention = CacheRetention.Snapshot,
+            )
+            .onAccepted { previous, current ->
+                if (
+                    previous.updatedAt != current.updatedAt ||
+                        previous.defaultBranch != current.defaultBranch
+                ) {
+                    cache.invalidateAndPersist(
+                        account,
+                        setOf(repositoryContentCacheTag(owner, name)),
+                    )
+                }
+            }
 
     fun refs(account: String, owner: String, name: String): CachedResource<List<String>> =
         resource(account, owner, name, "refs", null, "", ListSerializer(String.serializer()))
@@ -86,7 +108,6 @@ class RepositoryContentRepository(
             ref,
             "",
             RepositoryTextContent.serializer(),
-            tag = repositoryContentCacheTag(owner, name),
         )
 
     fun preview(account: String, owner: String, name: String, ref: String, path: String) =
@@ -133,7 +154,7 @@ class RepositoryContentRepository(
                 forksCount = node["forkCount"]?.jsonPrimitive?.intOrNull,
                 openIssuesCount =
                     node.graphObject("issues")["totalCount"]?.jsonPrimitive?.intOrNull,
-                updatedAt = node.graphText("updatedAt"),
+                updatedAt = node.graphRequiredText("updatedAt"),
             )
     }
 
@@ -149,9 +170,10 @@ class RepositoryContentRepository(
                 if (branch != null) put("branchName", branch)
             }
         val resolvedRef =
-            ref ?: node.graphNullableObject("defaultBranchRef")?.let {
-                "refs/heads/${it.graphRequiredText("name")}"
-            }
+            ref
+                ?: node.graphNullableObject("defaultBranchRef")?.let {
+                    "refs/heads/${it.graphRequiredText("name")}"
+                }
         val readme = node["readme"]
         if (readme == JsonNull) {
             RepositoryTextContent(null, node.graphRequiredText("url"), readmeRef = resolvedRef)
@@ -234,7 +256,8 @@ class RepositoryContentRepository(
         ref: String?,
         path: String,
         serializer: KSerializer<T>,
-        tag: CacheTag = repositoryCacheTag(owner, name),
+        tag: CacheTag = repositoryContentCacheTag(owner, name),
+        retention: CacheRetention = CacheRetention.InFlight,
     ): CachedResource<T> {
         require(account.isNotBlank())
         // 长度与分隔符由 JSON 编码，ref/path 大小写及 null/空串都保持独立。
@@ -256,6 +279,7 @@ class RepositoryContentRepository(
             key = key,
             serializer = serializer,
             tags = setOf(tag),
+            retention = retention,
         )
     }
 

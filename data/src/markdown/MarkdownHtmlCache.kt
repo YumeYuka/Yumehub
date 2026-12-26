@@ -144,15 +144,20 @@ internal class MarkdownHtmlCache(
         }
     }
 
-    private fun invalidate() {
+    @Synchronized
+    fun clear() {
         entries.clear()
         htmlBytes = 0
+    }
+
+    private fun invalidate() {
+        clear()
         revision.value++
     }
 
     private companion object {
         const val TtlNanos = 60_000_000_000L
-        const val MaxEntries = 16
-        const val MaxTotalBytes = 8 * 1024 * 1024
+        const val MaxEntries = 8
+        const val MaxTotalBytes = 4 * 1024 * 1024
     }
 }

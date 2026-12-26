@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
@@ -106,6 +107,7 @@ class DiscoveryRepository(
                 DiscoveryLanguages.serializer(),
                 maxAgeMillis = 24 * 60 * 60_000L,
                 tags = setOf(CacheTag(DataDomain.Content, null)),
+                retention = CacheRetention.Memory,
             )
             .await { loadLanguages(account, includeSpoken) }
 

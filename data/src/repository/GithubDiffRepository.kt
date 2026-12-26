@@ -1,6 +1,5 @@
 package moe.yumeyuka.yumehub.data.repository
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,6 +14,7 @@ import moe.yumeyuka.yumehub.data.api.dto.StructuredDiffDto
 import moe.yumeyuka.yumehub.data.api.dto.StructuredDiffLineDto
 import moe.yumeyuka.yumehub.data.api.dto.StructuredDiffLineType
 import moe.yumeyuka.yumehub.data.api.dto.StructuredDiffUnavailableReason
+import moe.yumeyuka.yumehub.data.api.executeInSession
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 class GithubDiffRepository(
@@ -87,21 +87,10 @@ class GithubDiffRepository(
     }
 
     private fun session(account: String): Session =
-        synchronized(tokens.responseCacheSession.lock) {
-            Session(account, tokens.responseCacheSession.generation, tokens.accessToken.value)
-                .also(::checkSession)
-        }
+        Session(account, tokens.sessionGeneration.value).also(::checkSession)
 
     private fun checkSession(session: Session) =
-        synchronized(tokens.responseCacheSession.lock) {
-            if (
-                session.account.isBlank() ||
-                    session.token.isBlank() ||
-                    !tokens.accountLogin.value.equals(session.account, true) ||
-                    tokens.responseCacheSession.generation != session.generation
-            )
-                throw CancellationException("Diff session changed")
-        }
+        tokens.requireSession(session.account, session.generation)
 
     private suspend fun execute(
         session: Session,
@@ -110,13 +99,19 @@ class GithubDiffRepository(
     ): JsonObject {
         currentCoroutineContext().ensureActive()
         checkSession(session)
-        val response = api.execute(GraphQlRequest(query, variables))
+        val response =
+            api.executeInSession(
+                tokens,
+                session.account,
+                session.generation,
+                GraphQlRequest(query, variables),
+            )
         currentCoroutineContext().ensureActive()
         checkSession(session)
         return response.requireDiffData()
     }
 
-    private data class Session(val account: String, val generation: Long, val token: String)
+    private data class Session(val account: String, val generation: Long)
 }
 
 @Serializable

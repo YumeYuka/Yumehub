@@ -121,9 +121,11 @@ fun RepositoryPage(
         DataDomain.Repositories,
         DataDomain.Content,
         refreshOnFirstActivation = false,
+        pollWhileVisible = true,
+        checksFreshness = true,
     ) {
         viewModel.refresh()
-        overviewViewModel.refresh(force = true)
+        overviewViewModel.refresh()
     }
     val forkViewModel: RepositoryForkViewModel = koinViewModel(key = "repository-fork-$owner-$name")
     val listsViewModel: RepositoryListsViewModel =

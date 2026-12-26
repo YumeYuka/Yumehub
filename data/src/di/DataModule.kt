@@ -1,5 +1,6 @@
 package moe.yumeyuka.yumehub.data.di
 
+import android.content.pm.ApplicationInfo
 import com.tencent.mmkv.MMKV
 import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.data.auth.AuthRepository
@@ -7,8 +8,10 @@ import moe.yumeyuka.yumehub.data.auth.GitHubAuthRepository
 import moe.yumeyuka.yumehub.data.auth.SessionFailures
 import moe.yumeyuka.yumehub.data.auth.defaultAuthBrowserConfiguration
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
+import moe.yumeyuka.yumehub.data.cache.GithubMetrics
 import moe.yumeyuka.yumehub.data.download.DownloadStore
 import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRepository
+import moe.yumeyuka.yumehub.data.network.GithubRequestPolicy
 import moe.yumeyuka.yumehub.data.network.NetworkModule
 import moe.yumeyuka.yumehub.data.repository.CommentSuggestions
 import moe.yumeyuka.yumehub.data.repository.CommitRepository
@@ -40,6 +43,7 @@ import moe.yumeyuka.yumehub.data.storage.mmkv.HomeFavoritesStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.MMKVProvider
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.SettingsStore
+import moe.yumeyuka.yumehub.data.storage.mmkv.SnapshotStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import moe.yumeyuka.yumehub.data.twofactor.DeviceKeyManager
 import moe.yumeyuka.yumehub.data.twofactor.GitHubTwoFactorRepository
@@ -76,9 +80,16 @@ val dataModule = module {
         }
     }
     single { SessionFailures() }
-    single { NetworkModule.provideOkHttpClient(androidContext(), get(), get()) }
+    single {
+        if (androidContext().applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            GithubMetrics.enable()
+        }
+        GithubRequestPolicy()
+    }
+    single { NetworkModule.provideOkHttpClient(androidContext(), get(), get(), get()) }
     single { ReleasePreviewImages() }
     single { HomeFavoritesStore(get(), get()) }
+    single { SnapshotStore(androidContext().cacheDir.resolve("github-snapshots"), get()) }
     single { PagingSnapshotStore(get(), get()) }
     single { CachedDataRepository(get(), get(), get(), get()) }
     single { PagingRepository(get(), get()) }
@@ -94,26 +105,31 @@ val dataModule = module {
     single { WorkflowRepository(get(), get(), get(), get(), get(), get()) }
     single { NetworkModule.provideRetrofit(get(), get(), get()) }
     single { NetworkModule.provideGitHubApi(get()) }
-    single { NetworkModule.provideGitHubGraphQlApi(get()) }
+    single { NetworkModule.provideGitHubGraphQlApi(get(), get(), get()) }
+    single(named("login-graphql")) {
+        NetworkModule.provideGitHubGraphQlApi(get(), get(), get(), login = true)
+    }
     single { GithubMarkdownRepository(get(), get(), get()) }
     single { RepositoryContentRepository(get(), get(), get(), get()) }
     single { WorkspacesRepository(get(), get(), get()) }
-    single { RepositoryOverviewRepository(get(), get(), get(), get(), get(), get()) }
+    single { RepositoryOverviewRepository(get(), get(), get(), get(), get()) }
     single { RepositoryCreator(get(), get(), get()) }
     single { CommentSuggestions(get(), get()) }
-    single { RepositoryForkRepository(get(), get(), get(), get(), get()) }
+    single { RepositoryForkRepository(get(), get(), get(), get()) }
     single { GithubDiffRepository(get(), get()) }
     single { WorkDetailRepository(get(), get(), get(), get(), get(), get()) }
     single { WorkItemSubscriptionRepository(get(), get(), get()) }
     single { ProfileRepository(get(), get(), get(), get(), get()) }
     single { ProfileCollectionsRepository(get(), get(), get(), get()) }
     single { NotificationsRepository(get(), get(), get()) }
-    single { HomeFavoritesRepository(get(), get(), get()) }
+    single { HomeFavoritesRepository(get(), get(), get(), get()) }
     single { DeviceKeyManager(androidContext(), get()) }
     single<moe.yumeyuka.yumehub.data.twofactor.TwoFactorDeviceKeyStore> {
         get<DeviceKeyManager>()
     }
-    single<AuthRepository> { GitHubAuthRepository(get(), get(), get(), get(), get(), get()) }
+    single<AuthRepository> {
+        GitHubAuthRepository(get(), get(named("login-graphql")), get(), get(), get(), get())
+    }
     single<TwoFactorRepository> { GitHubTwoFactorRepository(get(), get(), get(), get(), get()) }
 }
 

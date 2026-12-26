@@ -6,4 +6,5 @@ data class CachedDataState<T>(
     val error: Throwable? = null,
     val updatedAt: Long = 0L,
     val refreshing: Boolean = false,
+    val invalidated: Boolean = false,
 )

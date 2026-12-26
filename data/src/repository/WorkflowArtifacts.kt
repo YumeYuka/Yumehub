@@ -3,7 +3,10 @@ package moe.yumeyuka.yumehub.data.repository
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.cache.RemoteFetch
+import moe.yumeyuka.yumehub.data.network.GithubCall
 import moe.yumeyuka.yumehub.data.network.NetworkModule
+import moe.yumeyuka.yumehub.data.network.QuotaBucket
+import moe.yumeyuka.yumehub.data.network.httpException
 import moe.yumeyuka.yumehub.data.network.useResponse
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.HttpUrl
@@ -37,14 +40,15 @@ internal suspend fun <T> OkHttpClient.workflowRequest(
     account: String,
     url: HttpUrl,
     validator: String? = null,
+    generation: Long = tokens.sessionGeneration.value,
     read: (Response) -> T,
 ): T {
-    val generation =
-        synchronized(tokens.responseCacheSession.lock) { tokens.responseCacheSession.generation }
+    val call = GithubCall(generation, QuotaBucket.Core)
     val headers = tokens.authorization(account, generation)
     val request =
         Request.Builder()
             .url(url)
+            .tag(GithubCall::class.java, call)
             .header("Accept", "application/vnd.github+json")
             .apply {
                 headers.forEach { (key, value) -> header(key, value) }
@@ -52,7 +56,14 @@ internal suspend fun <T> OkHttpClient.workflowRequest(
                 validator?.let { header("If-None-Match", it) }
             }
             .build()
-    return newCall(request).useResponse(read).also { tokens.requireSession(account, generation) }
+    try {
+        return newCall(request).useResponse { response ->
+            tokens.requireSession(account, generation)
+            read(response)
+        }
+    } finally {
+        tokens.requireSession(account, generation)
+    }
 }
 
 internal suspend fun listWorkflowArtifacts(
@@ -74,7 +85,7 @@ internal suspend fun listWorkflowArtifacts(
             .build()
     return client.workflowRequest(tokens, account, url, validator) { response ->
         if (response.code == 304) return@workflowRequest RemoteFetch.NotModified
-        if (!response.isSuccessful) throw GithubPageException()
+        if (!response.isSuccessful) throw GithubPageException(cause = response.httpException())
         val data = Json.parseToJsonElement(response.body.string()).jsonObject
         val files =
             data.getValue("artifacts").jsonArray.map {
@@ -113,7 +124,9 @@ internal suspend fun workflowArtifactDownload(
         workflowApi(owner, name).addPathSegments("artifacts/$id/zip").build(),
     ) {
         if (it.code == 410) throw WorkflowArtifactExpired()
-        if (it.code != 302) throw GithubPageException()
+        if (it.code != 302) {
+            throw GithubPageException(cause = if (it.isSuccessful) null else it.httpException())
+        }
         val location = it.header("Location")?.toHttpUrlOrNull() ?: throw GithubPageException()
         if (!location.isHttps || location.username.isNotEmpty() || location.password.isNotEmpty())
             throw GithubPageException()

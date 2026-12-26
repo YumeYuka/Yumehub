@@ -3,7 +3,6 @@ package moe.yumeyuka.yumehub.ui.navigation
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.paging.ItemSnapshotList
 import java.util.LinkedHashMap
 import moe.yumeyuka.yumehub.ui.component.PagingSlotKeys
 import top.yukonga.miuix.kmp.basic.TopAppBarState
@@ -24,11 +23,6 @@ class AppPageState {
     val skeletonEntrance = SkeletonEntrance()
     private val refreshGates = lruMap<Any, PageRefreshGate>()
 
-    internal fun forgetPagingFrame(key: String) {
-        pagingFrames.remove(key)
-    }
-
-    private val pagingFrames = lruMap<String, List<Any?>>()
     private val pagingKeys = lruMap<String, PagingSlotKeys>()
 
     internal fun pagingKeys(key: String): PagingSlotKeys =
@@ -36,13 +30,6 @@ class AppPageState {
 
     internal fun refreshGate(owner: Any): PageRefreshGate =
         refreshGates.getOrPut(owner) { PageRefreshGate() }
-
-    @Suppress("UNCHECKED_CAST")
-    internal fun <T : Any> pagingFrame(key: String): List<T?>? = pagingFrames[key] as? List<T?>
-
-    internal fun retainPagingFrame(key: String, items: ItemSnapshotList<*>) {
-        pagingFrames[key] = items
-    }
 
     private val keyedTopBarStates = lruMap<LazyListState, TopAppBarState>()
     private val keyedScrollAnchors = lruMap<String, ListScrollAnchor>()

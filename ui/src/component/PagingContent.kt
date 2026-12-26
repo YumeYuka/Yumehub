@@ -7,12 +7,16 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -21,6 +25,9 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.CombinedLoadStates
 import androidx.paging.LoadState
 import androidx.paging.PagingData
@@ -34,6 +41,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.repository.RevalidationState
 import moe.yumeyuka.yumehub.data.repository.invalidatesCachedContent
+import moe.yumeyuka.yumehub.data.repository.requestPagingCheck
+import moe.yumeyuka.yumehub.data.repository.updatePagingAnchor
 import moe.yumeyuka.yumehub.ui.component.placeholders.CardEnterSpec
 import moe.yumeyuka.yumehub.ui.component.placeholders.LoadingContent
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
@@ -48,7 +57,14 @@ import moe.yumeyuka.yumehub.ui.navigation.SkeletonEntrance
 import moe.yumeyuka.yumehub.ui.navigation.readingItems
 
 private val LocalPagingContentKey = staticCompositionLocalOf<Any?> { null }
-private val LocalPrimaryPagingItems = staticCompositionLocalOf<LazyPagingItems<*>?> { null }
+private val LocalPagingViewport = staticCompositionLocalOf<PagingViewport?> { null }
+
+private class PagingViewport(
+    val items: LazyPagingItems<*>,
+    val state: LazyListState,
+    val revalidation: StateFlow<RevalidationState>,
+)
+
 private val LocalPagingValidation =
     staticCompositionLocalOf<RevalidationState> { RevalidationState.Idle }
 
@@ -90,37 +106,30 @@ fun <T : Any> PagingContent(
     val listState =
         pageState?.listState(stateKey)
             ?: rememberSaveable(contentKey, saver = LazyListState.Saver) { LazyListState() }
-    val retained = remember(pageState, stateKey) { pageState?.pagingFrame<T>(stateKey) != null }
+    val active = LocalAppPageHost.current?.isCurrent != false
     val anchor =
-        remember(pageState, stateKey) {
-            // With retained rows, LazyListState already has both the entity key and the pixel
-            // offset.
-            if (!retained) pageState?.scrollAnchor(stateKey) else null
+        remember(pageState, stateKey, active) {
+            if (active) pageState?.scrollAnchor(stateKey) else null
         }
     // 恢复请求提交前再次离开组合时保留原锚点，不能用被空首帧夹到 0 的位置覆盖。
-    val restorePending = remember(stateKey, listState) { mutableStateOf(anchor != null) }
-    val awaitingFirstPage = remember(stateKey, listState) { mutableStateOf(false) }
-    val previousFirst =
-        remember(pageState, stateKey) {
-            mutableStateOf(pageState?.pagingFrame<T>(stateKey)?.firstOrNull())
-        }
+    val restorePending = remember(stateKey, listState, active) { mutableStateOf(anchor != null) }
+    val awaitingFirstPage = remember(stateKey, listState, active) { mutableStateOf(false) }
+    val previousFirst = remember(stateKey, active) { mutableStateOf<T?>(null) }
     // 页面被覆盖后回来，分页重新收集首帧为空，LazyListState 会被夹到 0；离开时先记下真实位置。
-    DisposableEffect(pageState, stateKey, listState) {
+    DisposableEffect(pageState, stateKey, listState, active) {
         onDispose {
-            if (!restorePending.value && !awaitingFirstPage.value) {
+            if (active && !restorePending.value && !awaitingFirstPage.value) {
                 pageState?.rememberScrollAnchor(stateKey, listState)
             }
         }
     }
-    val active = LocalAppPageHost.current?.isCurrent != false
     val observable = if (active) source else remember { emptyFlow<PagingData<T>>() }
     val items = key(contentKey) { observable.collectAsLazyPagingItems() }
     val validation = revalidation.collectAsState().value
     val denied =
         items.loadState.denialError() != null ||
             (validation as? RevalidationState.Failed)?.error?.invalidatesCachedContent() == true
-    val loading =
-        !denied && !retained && items.itemCount == 0 && items.loadState.refresh is LoadState.Loading
+    val loading = !denied && items.itemCount == 0 && items.loadState.refresh is LoadState.Loading
     SideEffect {
         val pending = anchor
         val first = items.itemSnapshotList.firstOrNull()
@@ -142,7 +151,7 @@ fun <T : Any> PagingContent(
             // Keep the viewport at the top, not on the entity that used to be first.
             listState.requestScrollToItem(0)
             awaitingFirstPage.value = false
-        } else if (!retained && pending == null) {
+        } else if (active && pending == null) {
             if (loading) awaitingFirstPage.value = true
             else if (awaitingFirstPage.value && items.itemCount > 0) {
                 // 骨架可以滚动，但它的位置不是首屏正文的阅读位置。
@@ -151,9 +160,13 @@ fun <T : Any> PagingContent(
             }
         }
     }
+    val viewport =
+        remember(items, listState, revalidation) {
+            PagingViewport(items, listState, revalidation)
+        }
     CompositionLocalProvider(
         LocalPagingContentKey provides contentKey,
-        LocalPrimaryPagingItems provides items,
+        LocalPagingViewport provides viewport,
         LocalPagingValidation provides validation,
         LocalPagingRevalidation provides
             onRetryRevalidation?.let { PagingRevalidationBinding(revalidation, it) },
@@ -177,6 +190,7 @@ internal constructor(
     val accessDeniedError: Throwable?,
     internal val revalidation: RevalidationState,
     internal val retryRevalidation: (() -> Unit)?,
+    private val revalidationFlow: StateFlow<RevalidationState>?,
     internal val live: Boolean,
     internal val drawHistory: PagingDrawHistory,
     internal val insertedKeys: Set<String>,
@@ -186,6 +200,11 @@ internal constructor(
 ) {
     val size: Int
         get() = keys.size
+
+    /** Prefer the registered server check so a user refresh can join an active validation. */
+    fun refresh() {
+        if (revalidationFlow?.let { requestPagingCheck(it, force = true) } != true) items.refresh()
+    }
 
     private val keyIndices by
         lazy(LazyThreadSafetyMode.NONE) {
@@ -197,6 +216,36 @@ internal constructor(
         state.layoutInfo.visibleItemsInfo.mapNotNull { info ->
             keyIndices[info.key]?.let(snapshot::getOrNull)
         }
+
+    internal fun visibleAnchor(state: LazyListState): Pair<Int, T>? {
+        if (!live) return null
+        val current = items.itemSnapshotList
+        return state.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { info ->
+            val index =
+                loadedPagingIndex(
+                    info.key,
+                    keyIndices,
+                    current.placeholdersBefore,
+                    current.items.size,
+                ) ?: return@firstNotNullOfOrNull null
+            val position = index + current.placeholdersBefore
+            val item = items.peek(position)
+            // Layout can still describe the previous frame while Paging presents the new one.
+            if (item != null && item == snapshot.getOrNull(position)) index to item else null
+        }
+    }
+}
+
+/** Lazy-list indices include headers and footers; Paging indices may also include placeholders. */
+internal fun loadedPagingIndex(
+    visibleKey: Any,
+    slots: Map<String, Int>,
+    placeholdersBefore: Int,
+    loadedCount: Int,
+): Int? {
+    val key = visibleKey as? String ?: return null
+    val index = (slots[key] ?: return null) - placeholdersBefore
+    return index.takeIf { it >= 0 && it < loadedCount }
 }
 
 /** 首屏提供可见的骨架区域；追加使用单个尾槽，已显示的正文按业务 ID 维护身份。 */
@@ -210,6 +259,7 @@ fun <T : Any> rememberPagingSlots(
     pollWhileVisible: Boolean = false,
     refreshDomains: Set<DataDomain> = DefaultPagingRefreshDomains,
     accessDenied: Boolean = false,
+    revalidationFlow: StateFlow<RevalidationState>? = null,
     itemKey: (T) -> String?,
 ): PagingSlots<T> {
     val page = LocalAppPageState.current
@@ -217,9 +267,10 @@ fun <T : Any> rememberPagingSlots(
     val frameKey = "$keyPrefix:$contentKey"
     val allocator =
         remember(page, frameKey) { page?.pagingKeys(frameKey) ?: PagingSlotKeys(frameKey) }
-    val primary = LocalPrimaryPagingItems.current === items
-    val cacheKey = if (primary) "paging:$contentKey" else "slots:$frameKey"
-    val previous = remember(page, cacheKey) { mutableStateOf(page?.pagingFrame<T>(cacheKey)) }
+    val viewport = LocalPagingViewport.current?.takeIf { it.items === items }
+    val primary = viewport != null
+    val active = LocalAppPageHost.current?.isCurrent != false
+    val previous = remember(items, frameKey, active) { mutableStateOf<List<T?>?>(null) }
     val current = items.itemSnapshotList
     val loads = items.loadState
     val refresh = loads.refresh
@@ -249,22 +300,8 @@ fun <T : Any> rememberPagingSlots(
         if (denied) {
             allocator.rejectFrame(current)
             previous.value = null
-            page?.forgetPagingFrame(cacheKey)
-        } else if (hasResult && !blocked) {
+        } else if (active && hasResult && !blocked) {
             previous.value = current
-            page?.retainPagingFrame(cacheKey, current)
-        }
-    }
-    val refreshOwner = remember(page, frameKey) { "paging-refresh:$frameKey" }
-    if (autoRefresh) {
-        PageRefreshEffect(
-            refreshOwner,
-            *refreshDomains.toTypedArray(),
-            refreshOnFirstActivation = false,
-            refreshOnExpiry = pollWhileVisible,
-            pollWhileVisible = pollWhileVisible,
-        ) {
-            items.refresh()
         }
     }
     val showSkeleton = !blocked && snapshot.isEmpty() && previous.value == null && initialLoading
@@ -301,21 +338,8 @@ fun <T : Any> rememberPagingSlots(
     val insertedLimit = remember(history, keys) { history.lastKeys.size }
     SideEffect { history.lastKeys = keySet }
     val live = !blocked && hasResult
-    return remember(
-        items,
-        snapshot,
-        keys,
-        emptyResult,
-        denialError,
-        validation,
-        retryValidation,
-        live,
-        history,
-        inserted,
-        insertedLimit,
-        allocator,
-    ) {
-        PagingSlots(
+    val slots =
+        remember(
             items,
             snapshot,
             keys,
@@ -323,12 +347,87 @@ fun <T : Any> rememberPagingSlots(
             denialError,
             validation,
             retryValidation,
+            viewport?.revalidation ?: revalidationFlow,
             live,
             history,
             inserted,
             insertedLimit,
-            allocator.entrance,
-        )
+            allocator,
+        ) {
+            PagingSlots(
+                items,
+                snapshot,
+                keys,
+                emptyResult,
+                denialError,
+                validation,
+                retryValidation,
+                viewport?.revalidation ?: revalidationFlow,
+                live,
+                history,
+                inserted,
+                insertedLimit,
+                allocator.entrance,
+            )
+        }
+    if (autoRefresh) {
+        val refreshOwner = remember(page, frameKey) { "paging-refresh:$frameKey" }
+        PageRefreshEffect(
+            refreshOwner,
+            *refreshDomains.toTypedArray(),
+            refreshOnFirstActivation = false,
+            enabled = contentReady,
+            pollWhileVisible = pollWhileVisible,
+            onCheck =
+                viewport
+                    ?.takeIf { it.revalidation !== IdlePagingRevalidation }
+                    ?.let { liveViewport ->
+                        {
+                            if (pollWhileVisible) {
+                                slots.visibleAnchor(liveViewport.state)?.let { (index, item) ->
+                                    updatePagingAnchor(liveViewport.revalidation, index, item)
+                                }
+                            }
+                            requestPagingCheck(liveViewport.revalidation)
+                        }
+                    },
+        ) {
+            val currentRefresh = items.loadState.refresh
+            if (
+                currentRefresh is LoadState.Error ||
+                    (hasResult && currentRefresh is LoadState.NotLoading)
+            ) {
+                items.refresh()
+            }
+        }
+        if (
+            pollWhileVisible &&
+                contentReady &&
+                viewport != null &&
+                viewport.revalidation !== IdlePagingRevalidation
+        ) {
+            RegisterPagingAnchor(viewport, slots)
+        }
+    }
+    return slots
+}
+
+@Composable
+private fun RegisterPagingAnchor(viewport: PagingViewport, slots: PagingSlots<*>) {
+    val host = LocalAppPageHost.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestSlots by rememberUpdatedState(slots)
+    LaunchedEffect(viewport, lifecycle, host) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow {
+                if (host?.isCurrent != false) latestSlots.visibleAnchor(viewport.state) else null
+            }
+                .collect { anchor ->
+                    if (anchor != null && host?.isCurrent != false) {
+                        updatePagingAnchor(viewport.revalidation, anchor.first, anchor.second)
+                    }
+                }
+        }
     }
 }
 

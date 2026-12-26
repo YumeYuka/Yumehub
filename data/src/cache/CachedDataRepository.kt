@@ -16,7 +16,6 @@ import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.data.storage.mmkv.CacheInvalidationStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.MMKVProvider
 import moe.yumeyuka.yumehub.data.storage.mmkv.PendingMutationStore
-import moe.yumeyuka.yumehub.data.storage.mmkv.ResponseCacheStore
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 /** 跨页面共享响应。key 必须包含查询参数和数据版本，不能包含凭据；value 只放业务响应， 不得放令牌、认证响应、页面上下文或 UI 对象。同一 key 必须始终使用同一数据类型。 */
@@ -24,11 +23,13 @@ class CachedDataRepository(
     tokenStore: TokenStore,
     provider: MMKVProvider,
     internal val json: Json,
-    private val pagingStore: moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotStore,
+    pagingStore: moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotStore,
+    internal val elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    internal val wallMillis: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
     private val session = tokenStore.responseCacheSession
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    internal val store = ResponseCacheStore(provider, json)
+    internal val store = pagingStore.disk
     internal val invalidationStore = CacheInvalidationStore(provider, json)
     internal val pendingMutations = PendingMutationStore(provider, json)
     internal val twoFactorRegistrations =
@@ -36,8 +37,19 @@ class CachedDataRepository(
     internal val writeQueue = CacheWriteQueue(scope)
     private val collected = ReferenceQueue<CachedResource<*>>()
     private val resources = mutableMapOf<ResourceKey, ResourceReference>()
-    private val recent = LinkedHashMap<ResourceKey, Pair<CachedResource<*>, Long>>(16, 0.75f, true)
+    // ResourceKey 表示资源，String 为分页首帧的会话摘要键。两者共享同一预算。
+    private val recent = LinkedHashMap<Any, Pair<Any, Long>>(16, 0.75f, true)
+    internal val recentCount: Int
+        get() = locked { recent.size }
+
+    internal val recentSize: Long
+        get() = locked { recentBytes }
+
+    internal var trimVersion = 0L
+        private set
+
     private var recentBytes = 0L
+    private var snapshotsBlocked = false
     private val runtimes = mutableMapOf<ResourceKey, Runtime>()
     private val invalidationListeners = mutableListOf<(String, Set<CacheTag>) -> Unit>()
     private var closed = false
@@ -47,18 +59,16 @@ class CachedDataRepository(
     init {
         locked { session.listeners.add(sessionListener) }
         initialized = scope.async { tokenStore.prepareResponseCacheSession() }
-        scope.launch {
-            initialized.await()
-            clearOldSnapshots()
-        }
     }
 
     fun <T : Any> resource(
         account: String,
         key: String,
         serializer: KSerializer<T>,
-        maxAgeMillis: Long = 60_000L,
+        maxAgeMillis: Long = DataFreshness.ActiveMillis,
         tags: Set<CacheTag> = emptySet(),
+        retention: CacheRetention = CacheRetention.InFlight,
+        snapshotValue: ((T) -> T?)? = null,
     ): CachedResource<T> = locked {
         check(!closed) { "Response cache is closed" }
         require(maxAgeMillis >= 0L) { "Cache age must not be negative" }
@@ -67,6 +77,9 @@ class CachedDataRepository(
         val existing = resources[identity]?.get()
         val resource =
             if (existing != null) {
+                require(existing.retention == retention) {
+                    "The same cache key must use the same retention"
+                }
                 require(existing.serializer.descriptor == serializer.descriptor) {
                     "The same cache key must use the same serializer"
                 }
@@ -83,6 +96,8 @@ class CachedDataRepository(
                         maxAgeMillis,
                         session.generation,
                         tags,
+                        retention,
+                        snapshotValue,
                     )
                     .also { resources[identity] = ResourceReference(identity, it, collected) }
             }
@@ -91,11 +106,11 @@ class CachedDataRepository(
     }
 
     private fun rememberRecent(
-        identity: ResourceKey,
-        resource: CachedResource<*>,
-        bytes: Long = 0L,
+        identity: Any,
+        resource: Any,
+        bytes: Long,
     ) {
-        if (bytes > MaxRecentBytes) {
+        if (bytes !in 1..MaxRecentBytes) {
             recent.remove(identity)?.let { recentBytes -= it.second }
             return
         }
@@ -112,6 +127,28 @@ class CachedDataRepository(
         }
     }
 
+    internal fun <T> measure(serializer: KSerializer<T>, value: T): Long =
+        store.measure(serializer, value, MaxRecentBytes.toInt())
+
+    internal fun rememberFrame(key: String, frame: Any, bytes: Long) = locked {
+        if (!closed) rememberRecent(key, frame, bytes)
+    }
+
+    internal fun forgetFrame(key: String) {
+        locked { recent.remove(key)?.let { recentBytes -= it.second } }
+    }
+
+    fun trimMemory() {
+        val owners = locked {
+            trimVersion++
+            recent.clear()
+            recentBytes = 0L
+            reapReferences()
+            runtimes.values.mapNotNull { it.value as? CacheTrimmable }
+        }
+        owners.forEach { it.trimMemory() }
+    }
+
     internal fun recordRecentSize(
         account: String,
         key: String,
@@ -126,8 +163,7 @@ class CachedDataRepository(
     }
 
     internal fun syncCacheStores() {
-        store.sync()
-        pagingStore.sync()
+        // 可重建的快照不参与已确认操作的提交屏障。
         invalidationStore.sync()
     }
 
@@ -189,6 +225,8 @@ class CachedDataRepository(
 
     /** TokenStore 在修改账号或退出的同一个临界区内调用，立即清空已暴露的 StateFlow。 */
     private fun onSessionChanged() {
+        recent.clear()
+        recentBytes = 0L
         reapReferences()
         val iterator = resources.entries.iterator()
         while (iterator.hasNext()) {
@@ -196,7 +234,6 @@ class CachedDataRepository(
             val resource = reference.get()
             if (resource == null || !isCurrent(key.account, resource.generation)) {
                 resource?.clearSession()
-                recent.remove(key)?.let { recentBytes -= it.second }
                 iterator.remove()
             }
         }
@@ -208,7 +245,7 @@ class CachedDataRepository(
                 runtimeIterator.remove()
             }
         }
-        if (!closed) scope.launch { clearOldSnapshots() }
+        if (!closed && session.account == null) scope.launch { clearOldSnapshots() }
     }
 
     private suspend fun clearOldSnapshots() {
@@ -216,17 +253,19 @@ class CachedDataRepository(
         try {
             val valid = {
                 locked {
-                    !closed && session.id == stamp.first && session.generation == stamp.second
+                    !closed &&
+                        session.account == null &&
+                        session.id == stamp.first &&
+                        session.generation == stamp.second
                 }
             }
             writeQueue.run {
                 store.clearOtherSessions(stamp.first, valid)
-                pagingStore.disk.clearOtherSessions(stamp.first, valid)
             }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            // 缓存不可用不能阻止会话恢复；下一次读写仍会清理不同会话的快照。
+            // 完全退出后，旧会话 ID 不再可用；删除失败也不能恢复这些快照。
         }
     }
 
@@ -302,11 +341,47 @@ class CachedDataRepository(
         }
     }
 
-    internal suspend fun stale(account: String, diskTags: List<String>, checkedAt: Long): Boolean =
-        invalidationStore.stale(account, diskTags, checkedAt)
+    internal suspend fun discardSnapshot(
+        account: String,
+        session: String,
+        key: String,
+        diskTags: List<String>,
+        valid: () -> Boolean,
+    ) {
+        writeQueue.run { discardSnapshotNow(account, session, key, diskTags, valid) }
+    }
+
+    /** 仅在单写队列中调用。不能安全移除索引时，推进持久屏障，绝不再接受旧版本。 */
+    internal suspend fun discardSnapshotNow(
+        account: String,
+        session: String,
+        key: String,
+        diskTags: List<String>,
+        valid: () -> Boolean,
+    ) {
+        if (!valid()) return
+        val removed =
+            try {
+                store.remove(session, key, valid)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: java.io.IOException) {
+                false
+            }
+        if (removed || !valid()) return
+        try {
+            invalidationStore.markDigests(account, diskTags, wallMillis().coerceAtLeast(1L))
+            invalidationStore.sync()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // 两个持久介质都不可写时，进程内也不能让弱索引回收后重新读到已拒绝的正文。
+            locked { snapshotsBlocked = true }
+        }
+    }
 
     internal fun persistenceEnabled(account: String, generation: Long): Boolean = locked {
-        isCurrent(account, generation) && session.persistenceEnabled
+        !snapshotsBlocked && isCurrent(account, generation) && session.persistenceEnabled
     }
 
     internal fun sessionGeneration(): Long = locked { session.generation }
@@ -370,8 +445,8 @@ class CachedDataRepository(
     private class Runtime(val generation: Long, val job: Job, val value: Any)
 
     private companion object {
-        const val MaxRecentResources = 64
-        const val MaxRecentBytes = 16L * 1024 * 1024
+        const val MaxRecentResources = 48
+        const val MaxRecentBytes = 8L * 1024 * 1024
     }
 }
 

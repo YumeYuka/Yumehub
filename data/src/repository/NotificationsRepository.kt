@@ -1,7 +1,7 @@
 package moe.yumeyuka.yumehub.data.repository
 
-import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.WeakHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -22,12 +22,14 @@ import moe.yumeyuka.yumehub.core.model.WorkTarget
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.NotificationDto
 import moe.yumeyuka.yumehub.data.api.dto.NotificationPreviewDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.MutationRejectedException
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -91,35 +93,38 @@ class NotificationsRepository(
     fun resource(
         account: String,
         query: NotificationsQuery,
-    ): CachedResource<NotificationsSnapshot> {
-        val runtime = runtime(account)
-        val resources = runtime.resources
-        val identity = ResourceKey(account.lowercase(Locale.ROOT), query.normalized())
-        return synchronized(resources) {
-            runtime.reap()
-            cache
-                .resource(
-                    account,
-                    key = identity.query.cacheKey(),
-                    serializer = NotificationsSnapshot.serializer(),
-                    // 可见页面负责刷新节流；不要在网络完成后再叠加 60 秒 TTL。
-                    maxAgeMillis = 0L,
-                    tags = setOf(CacheTag(DataDomain.Notifications, identity.query.repository)),
-                )
-                .also { resources[identity] = WeakReference(it) }
-        }
-    }
+    ): CachedResource<NotificationsSnapshot> =
+        withResource(account, query) { _, resource, _ -> resource }
 
-    fun refresh(account: String, query: NotificationsQuery): Job =
-        runtime(account).let { runtime ->
+    private inline fun <T> withResource(
+        account: String,
+        query: NotificationsQuery,
+        use: (Runtime, CachedResource<NotificationsSnapshot>, Runtime.Slot) -> T,
+    ): T =
+        synchronized(tokenStore.responseCacheSession.lock) {
+            val runtime = runtime(account)
             val normalized = query.normalized()
-            runtime.refresh(normalized) {
-                runtime.mutex(normalized).withLock {
-                    val resource = resource(account, query)
+            val snapshot = !query.includeRead && !query.done && query.repository == null
+            val resource =
+                cache.resource(
+                    account,
+                    key = normalized.cacheKey(),
+                    serializer = NotificationsSnapshot.serializer(),
+                    tags = setOf(CacheTag(DataDomain.Notifications, normalized.repository)),
+                    retention = if (snapshot) CacheRetention.Snapshot else CacheRetention.InFlight,
+                    snapshotValue = if (snapshot) NotificationsSnapshot::firstWindow else null,
+                )
+            use(runtime, resource, runtime.slot(resource, normalized))
+        }
+
+    fun refresh(account: String, query: NotificationsQuery, force: Boolean = false): Job =
+        withResource(account, query) { runtime, resource, slot ->
+            runtime.refresh(slot) {
+                slot.mutex.withLock {
                     resource
-                        .refresh {
+                        .refresh(force) {
                             val cached = resource.state.value
-                            val window = cached.data.refreshWindow(cached.updatedAt)
+                            val window = cached.data.refreshWindow(cached.invalidated)
                             loadWindow(
                                 account,
                                 query,
@@ -141,50 +146,50 @@ class NotificationsRepository(
         replace: Boolean = false,
     ): NotificationsSnapshot {
         require(fromPage > 0 && throughPage >= fromPage && throughPage - fromPage < 10)
-        val runtime = runtime(account)
         // 不同翻页操作不能合并成同一个 key 下的另一种请求；等待者销毁不取消仓库操作。
-        return runtime.scope
-            .async {
-                runtime.mutex(query.normalized()).withLock {
-                    val resource = resource(account, query)
-                    resource.await(force = true) {
-                        val previous =
-                            resource.cached?.takeIf {
-                                !it.pagingPaused && resource.state.value.updatedAt > 0L
+        return withResource(account, query) { runtime, resource, slot ->
+                runtime.scope.async {
+                    slot.mutex.withLock {
+                        resource.await(force = true) {
+                            val previous =
+                                resource.cached?.takeIf {
+                                    !it.pagingPaused && !resource.state.value.invalidated
+                                }
+                            val next = previous?.loadedThroughPage?.plus(1)
+                            val rolling =
+                                replace &&
+                                    previous != null &&
+                                    next == throughPage &&
+                                    fromPage in
+                                        (previous.loadedFromPage + 1)..previous.loadedThroughPage &&
+                                    previous.canReuseWindow()
+                            val page =
+                                loadWindow(
+                                    account,
+                                    query,
+                                    if (rolling) throughPage else fromPage,
+                                    throughPage,
+                                    previous,
+                                )
+                            if (rolling) {
+                                return@await previous.appendWindow(page, fromPage)
                             }
-                        val next = previous?.loadedThroughPage?.plus(1)
-                        val rolling =
-                            replace &&
-                                previous != null &&
-                                next == throughPage &&
-                                fromPage in
-                                    (previous.loadedFromPage + 1)..previous.loadedThroughPage &&
-                                previous.canReuseWindow()
-                        val page =
-                            loadWindow(
-                                account,
-                                query,
-                                if (rolling) throughPage else fromPage,
-                                throughPage,
-                                previous,
-                            )
-                        if (rolling) {
-                            return@await previous.appendWindow(page, fromPage)
-                        }
-                        if (replace || fromPage == 1 || previous == null) {
-                            page
-                        } else if (next == fromPage && previous.canReuseWindow()) {
-                            previous.appendWindow(page, previous.loadedFromPage)
-                        } else {
-                            page.copy(
-                                notifications =
-                                    (previous.notifications + page.notifications).distinctRecords(),
-                                repositories =
-                                    (previous.repositories + page.repositories)
-                                        .distinctRepositories(),
-                                loadedFromPage = previous.loadedFromPage,
-                                pageItemCounts = emptyList(),
-                            )
+                            if (replace || fromPage == 1 || previous == null) {
+                                page
+                            } else if (next == fromPage && previous.canReuseWindow()) {
+                                previous.appendWindow(page, previous.loadedFromPage)
+                            } else {
+                                page.copy(
+                                    notifications =
+                                        (previous.notifications + page.notifications)
+                                            .distinctRecords(),
+                                    repositories =
+                                        (previous.repositories + page.repositories)
+                                            .distinctRepositories(),
+                                    loadedFromPage = previous.loadedFromPage,
+                                    pageItemCounts = emptyList(),
+                                )
+                            }
                         }
                     }
                 }
@@ -232,7 +237,7 @@ class NotificationsRepository(
         threadId: String,
         action: NotificationThreadAction,
     ) {
-        require(threadId.isNotBlank())
+        githubPreflight { require(threadId.isNotBlank()) }
         val session = session(account)
         val affectedRuntime = runtime(account)
         val field = action.field
@@ -253,8 +258,10 @@ class NotificationsRepository(
             else -> throw GithubPageException()
         }
         currentCoroutineContext().ensureActive()
-        session.ensureCurrent()
-        updateThreads(account, threadId, action, affectedRuntime)
+        synchronized(tokenStore.responseCacheSession.lock) {
+            session.ensureCurrent()
+            updateThreads(threadId, action, affectedRuntime)
+        }
     }
 
     private fun NotificationDto.workTarget(): WorkTarget? {
@@ -338,19 +345,15 @@ class NotificationsRepository(
     }
 
     private fun updateThreads(
-        account: String,
         threadId: String,
         action: NotificationThreadAction,
         runtime: Runtime,
     ) {
-        val resources = runtime.resources
-        synchronized(resources) {
-            runtime.reap()
-            val normalizedAccount = account.lowercase(Locale.ROOT)
+        val slots = runtime.slots
+        synchronized(slots) {
             val affectedRepositories = HashSet<String>()
-            for ((key, reference) in resources) {
-                if (key.account != normalizedAccount) continue
-                val notifications = reference.get()?.cached?.notifications ?: continue
+            for (resource in slots.keys) {
+                val notifications = resource.cached?.notifications ?: continue
                 for (notification in notifications) {
                     if (notification.id == threadId) {
                         val fullName = notification.repository?.fullName
@@ -360,12 +363,11 @@ class NotificationsRepository(
                     }
                 }
             }
-            for ((key, reference) in resources) {
-                if (key.account != normalizedAccount) continue
-                if (key.query.repository != null && key.query.repository !in affectedRepositories) {
+            for ((resource, slot) in slots) {
+                val query = slot.query
+                if (query.repository != null && query.repository !in affectedRepositories) {
                     continue
                 }
-                val resource = reference.get() ?: continue
                 resource.cached?.let { snapshot ->
                     val records =
                         snapshot.notifications.mapNotNull { notification ->
@@ -373,14 +375,14 @@ class NotificationsRepository(
                             else
                                 when (action) {
                                     NotificationThreadAction.MarkDone ->
-                                        notification.takeIf { key.query.done }
+                                        notification.takeIf { query.done }
                                     NotificationThreadAction.MarkUndone ->
                                         notification.takeIf {
-                                            !key.query.done && (key.query.includeRead || it.unread)
+                                            !query.done && (query.includeRead || it.unread)
                                         }
                                     NotificationThreadAction.MarkRead ->
                                         notification
-                                            .takeIf { key.query.includeRead }
+                                            .takeIf { query.includeRead }
                                             ?.copy(unread = false)
                                     NotificationThreadAction.MarkUnread ->
                                         notification.copy(unread = true)
@@ -388,7 +390,9 @@ class NotificationsRepository(
                         }
                     resource.update(snapshot.copy(notifications = records, pagingPaused = true))
                 }
-                runtime.cancelRefresh(key.query)
+                val refresh = slot.refresh
+                slot.refresh = null
+                refresh?.cancel()
             }
         }
     }
@@ -399,54 +403,41 @@ class NotificationsRepository(
         copy(repository = repository?.lowercase(Locale.ROOT))
 
     private fun NotificationsQuery.cacheKey(): String =
-        "notifications.v2:$includeRead:$done:${repository.orEmpty()}"
-
-    private data class ResourceKey(val account: String, val query: NotificationsQuery)
+        "notifications.v2:$includeRead:$done:${repository?.let { "repo:$it" }.orEmpty()}"
 
     private fun runtime(account: String): Runtime =
         cache.sessionResource(account, "notifications-registry-v1") { Runtime(it) }
 
     private class Runtime(val scope: CoroutineScope) {
         val submissions = Semaphore(3)
-        val resources =
-            mutableMapOf<ResourceKey, WeakReference<CachedResource<NotificationsSnapshot>>>()
-        private val mutexes = mutableMapOf<NotificationsQuery, WeakReference<Mutex>>()
-        private val refreshes = mutableMapOf<NotificationsQuery, Job>()
+        // 窗口由正在使用的资源持有；查询和互斥槽跟随该资源回收。
+        val slots = WeakHashMap<CachedResource<NotificationsSnapshot>, Slot>()
 
-        fun refresh(query: NotificationsQuery, load: suspend () -> Unit): Job {
+        class Slot(val query: NotificationsQuery) {
+            val mutex = Mutex()
+            var refresh: Job? = null
+        }
+
+        fun slot(resource: CachedResource<NotificationsSnapshot>, query: NotificationsQuery): Slot =
+            synchronized(slots) { slots.getOrPut(resource) { Slot(query) } }
+
+        fun refresh(slot: Slot, load: suspend () -> Unit): Job {
             val job =
-                synchronized(resources) {
-                    refreshes[query]?.takeUnless { it.isCompleted }
-                        ?: run {
-                            val next = scope.launch(start = CoroutineStart.LAZY) { load() }
-                            refreshes[query] = next
-                            next.invokeOnCompletion {
-                                synchronized(resources) {
-                                    if (refreshes[query] === next) refreshes.remove(query)
+                synchronized(slots) {
+                    slot.refresh?.takeUnless { it.isCompleted }
+                        ?: scope
+                            .launch(start = CoroutineStart.LAZY) { load() }
+                            .also { next ->
+                                slot.refresh = next
+                                next.invokeOnCompletion {
+                                    synchronized(slots) {
+                                        if (slot.refresh === next) slot.refresh = null
+                                    }
                                 }
                             }
-                            next
-                        }
                 }
             job.start()
             return job
-        }
-
-        // 调用方已持有 resources 锁；变更信号不能加入刚失效的校验。
-        fun cancelRefresh(query: NotificationsQuery) {
-            refreshes.remove(query)?.cancel()
-        }
-
-        fun mutex(query: NotificationsQuery): Mutex =
-            synchronized(resources) {
-                reap()
-                mutexes[query]?.get() ?: Mutex().also { mutexes[query] = WeakReference(it) }
-            }
-
-        // 仅在持有 resources 锁时调用；活跃页面与 core LRU 负责资源的强引用。
-        fun reap() {
-            resources.entries.removeAll { it.value.get() == null }
-            mutexes.entries.removeAll { it.value.get() == null }
         }
     }
 
@@ -478,11 +469,33 @@ internal data class NotificationRefreshWindow(
     val previous: NotificationsSnapshot?,
 )
 
-internal fun NotificationsSnapshot?.refreshWindow(updatedAt: Long): NotificationRefreshWindow {
+internal fun NotificationsSnapshot?.refreshWindow(invalidated: Boolean): NotificationRefreshWindow {
     val from = this?.loadedFromPage ?: 1
     val through = this?.loadedThroughPage?.coerceAtLeast(from) ?: from
-    val prefix = this?.takeIf { !it.pagingPaused && updatedAt > 0L }
+    val prefix = this?.takeIf { !it.pagingPaused && !invalidated }
     return NotificationRefreshWindow(from, through, prefix)
+}
+
+/** 持久快照只保留默认查询完整的第一页，以及继续读取第二页所需的游标。 */
+internal fun NotificationsSnapshot.firstWindow(): NotificationsSnapshot? {
+    if (pagingPaused || loadedFromPage != 1 || loadedThroughPage < 1 || !hasPageBoundaries())
+        return null
+    val cursor = cursorHistory.firstOrNull()
+    if (loadedThroughPage == 1) {
+        // 末页没有后继游标；仍保留这一完整页（即使为空）。
+        return takeIf { nextCursor == cursor && cursorHistory.size <= 1 }
+    }
+    if (cursor.isNullOrBlank()) return null
+    val firstCount = pageItemCounts.first()
+    val records = notifications.take(firstCount)
+    return NotificationsSnapshot(
+        notifications = records,
+        repositories = records.repositoryNames(),
+        loadedThroughPage = 1,
+        nextCursor = cursor,
+        cursorHistory = listOf(cursor),
+        pageItemCounts = listOf(firstCount),
+    )
 }
 
 internal fun NotificationsSnapshot.canReuseWindow(): Boolean =
@@ -490,7 +503,10 @@ internal fun NotificationsSnapshot.canReuseWindow(): Boolean =
         loadedFromPage in 1..loadedThroughPage &&
         nextCursor != null &&
         cursorHistory.getOrNull(loadedThroughPage - 1) == nextCursor &&
-        pageItemCounts.size == loadedThroughPage - loadedFromPage + 1 &&
+        hasPageBoundaries()
+
+private fun NotificationsSnapshot.hasPageBoundaries(): Boolean =
+    pageItemCounts.size == loadedThroughPage - loadedFromPage + 1 &&
         pageItemCounts.all { it >= 0 } &&
         pageItemCounts.sumOf { it.toLong() } == notifications.size.toLong()
 

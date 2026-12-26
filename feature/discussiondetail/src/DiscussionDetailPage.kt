@@ -78,7 +78,9 @@ fun DiscussionDetailPage(
         viewModel,
         DataDomain.Work,
         refreshOnFirstActivation = false,
-        onRefresh = viewModel::revalidate,
+        pollWhileVisible = true,
+        checksFreshness = true,
+        onRefresh = viewModel::check,
     )
     val strings = LocalAppStrings.current
     val host = requireNotNull(LocalAppPageHost.current)
@@ -609,8 +611,8 @@ internal class DiscussionDetailViewModel(
         viewModelScope.launch {
             resource.state.collect { cached ->
                 val detail = cached.data
-                if (detail != null) present(detail)
-                else if (confirmedDetail != null) {
+                if (detail != null && detail !== confirmedDetail) present(detail)
+                else if (detail == null && confirmedDetail != null) {
                     confirmedDetail = null
                     mutableState.update { it.copy(detail = null, comments = null) }
                 }
@@ -742,6 +744,8 @@ internal class DiscussionDetailViewModel(
 
     fun load() = request(force = state.value.failed)
 
+    fun check() = request(force = false)
+
     fun revalidate() = request(force = true)
 
     fun reconcileCommentThread() {
@@ -759,6 +763,7 @@ internal class DiscussionDetailViewModel(
 
     private fun request(force: Boolean) {
         if (job?.isActive == true) return
+        val previous = resource.cached
         val id = confirmedDetail?.id
         val up = id?.let(::upvoteKey)
         val answer = id?.let(::answerKey)
@@ -775,7 +780,9 @@ internal class DiscussionDetailViewModel(
                         route.parentId,
                         force,
                     )
-                if (detail.id == id && force) {
+                if (
+                    detail.id == id && detail === resource.cached && (force || detail !== previous)
+                ) {
                     if (up != null && upStamp != null)
                         coordinator.publishConfirmed(
                             up,

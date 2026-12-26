@@ -54,7 +54,7 @@ fun ActivityListPage(
             title = title,
             locked = locked,
             actions = {
-                val refresh = { if (host.navigationEnabled) pages.refresh() }
+                val refresh = { if (host.navigationEnabled) slots.refresh() }
                 if (toolbar != null) toolbar(refresh)
                 else
                     ToolbarActions(

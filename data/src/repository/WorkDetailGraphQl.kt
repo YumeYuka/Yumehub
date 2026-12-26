@@ -4,6 +4,7 @@ import java.util.Locale
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
 import moe.yumeyuka.yumehub.data.api.dto.*
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import org.jsoup.Jsoup
 
 internal fun String.workTaskProgress(): WorkTaskProgressDto? {
@@ -67,7 +68,7 @@ internal class WorkDetailGraphQl(
     }
 
     suspend fun editPullRequest(id: String, field: String, value: String): String {
-        require(field == "title" || field == "baseRefName")
+        githubPreflight { require(field == "title" || field == "baseRefName") }
         return session
             .execute(
                 """
@@ -217,6 +218,8 @@ internal class WorkDetailGraphQl(
         val node = repo.repositoryResource("issueOrPullRequest")
         node.requireWorkDetailKind(kind, number)
         val isPull = kind == CollaborationKind.PullRequest
+        val id = node.graphRequiredText("id")
+        val updatedAt = node.graphRequiredText("updatedAt")
         val labels = linkedMapOf<String, CollaborationLabelDto>()
         var connection = node.graphObject("labels")
         var after: String? = null
@@ -233,12 +236,13 @@ internal class WorkDetailGraphQl(
                     .execute(
                         LabelsQuery,
                         buildJsonObject {
-                            put("id", node.graphRequiredText("id"))
+                            put("id", id)
                             put("after", next)
                         },
                     )
                     .repositoryResource("node")
-            if (current.graphRequiredText("updatedAt") != node.graphRequiredText("updatedAt")) {
+                    .requireNode(id)
+            if (current.graphRequiredText("updatedAt") != updatedAt) {
                 throw WorkDetailReviewChangedException()
             }
             after = next
@@ -279,9 +283,9 @@ internal class WorkDetailGraphQl(
             body = node.graphText("body") ?: throw GithubPageException(),
             bodyHtml = bodyHtml,
             taskProgress = bodyHtml?.workTaskProgress(),
-            nodeId = node.graphRequiredText("id"),
+            nodeId = id,
             htmlUrl = node.graphRequiredText("url"),
-            updatedAt = node.graphText("updatedAt"),
+            updatedAt = updatedAt,
             user = node.actor(),
             locked = node.flag("locked"),
             draft = isPull && node.flag("isDraft"),
@@ -296,6 +300,9 @@ internal class WorkDetailGraphQl(
             baseRefName = if (isPull) node.graphText("baseRefName") else null,
             baseRefOid = if (isPull) node.graphText("baseRefOid") else null,
             labels = labels.values.toList(),
+            commentsCount =
+                if (isPull) node.requiredInt("totalCommentsCount")
+                else node.graphObject("comments").requiredInt("totalCount"),
             assignedActors =
                 if (isPull) emptyList()
                 else
@@ -597,7 +604,7 @@ internal class WorkDetailGraphQl(
     }
 
     suspend fun minimizeComment(id: String, classifier: String) {
-        require(classifier in WorkCommentClassifiers)
+        githubPreflight { require(classifier in WorkCommentClassifiers) }
         val data =
             session.execute(
                 """
@@ -907,8 +914,8 @@ private val LabelsQuery =
     """
     query WorkLabels(${'$'}id: ID!, ${'$'}after: String) {
         node(id: ${'$'}id) {
-            ... on Issue { updatedAt labels(first: 100, after: ${'$'}after) { $PageInfo nodes { name color } } }
-            ... on PullRequest { updatedAt labels(first: 100, after: ${'$'}after) { $PageInfo nodes { name color } } }
+            ... on Issue { id updatedAt labels(first: 100, after: ${'$'}after) { $PageInfo nodes { name color } } }
+            ... on PullRequest { id updatedAt labels(first: 100, after: ${'$'}after) { $PageInfo nodes { name color } } }
         }
     }
 """
@@ -923,11 +930,13 @@ private val DetailQuery =
                 __typename
                 ... on Issue {
                     $WorkFields issueState: state stateReason viewerCanType
+                    comments { totalCount }
                     issueType { name color }
                     assignedActors(first: 10) { nodes { ... on Actor { login } } }
                 }
                 ... on PullRequest {
                     $WorkFields pullRequestState: state isDraft merged mergedAt
+                    totalCommentsCount
                     headRefOid headRefName baseRefOid baseRefName
                     commits { totalCount }
                     changedFiles additions deletions mergeable reviewDecision mergeStateStatus

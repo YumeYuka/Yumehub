@@ -78,6 +78,7 @@ fun WorkListPage(
                     items,
                     "work-list:$filter",
                     paging.initialLoading,
+                    pollWhileVisible = !filtered,
                     refreshDomains = emptySet(),
                 ) {
                     it.nodeId ?: it.number.toString()

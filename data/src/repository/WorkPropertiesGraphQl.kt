@@ -10,6 +10,7 @@ import moe.yumeyuka.yumehub.data.api.dto.WorkProperties
 import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.api.dto.WorkPropertyOption
 import moe.yumeyuka.yumehub.data.api.dto.WorkReviewRequests
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 
 internal class WorkPropertiesGraphQl(
     private val owner: String,
@@ -557,30 +558,36 @@ internal class WorkPropertiesGraphQl(
         expectedIssueId: String? = null,
         onStep: ((List<String>) -> Unit)? = null,
     ) {
-        val repo =
-            node(
-                includeMilestone = property == WorkProperty.Milestone,
-                includeReviewTarget = property == WorkProperty.Reviewers,
-                includeAssignPermission = property == WorkProperty.Assignees,
-                includeLabelPermission = property == WorkProperty.Labels,
-            )
-        val target = repo.target()
-        val editable =
-            when (property) {
-                WorkProperty.Assignees ->
-                    target["viewerCanAssign"]?.jsonPrimitive?.booleanOrNull == true
-                WorkProperty.Labels -> target.canLabel()
-                else -> repo.canEdit()
-            }
-        if (!editable) throw GithubPageException()
-        val id = target.graphRequiredText("id")
+        val target = githubPreflight {
+            val repo =
+                node(
+                    includeMilestone = property == WorkProperty.Milestone,
+                    includeReviewTarget = property == WorkProperty.Reviewers,
+                    includeAssignPermission = property == WorkProperty.Assignees,
+                    includeLabelPermission = property == WorkProperty.Labels,
+                )
+            val target = repo.target()
+            val editable =
+                when (property) {
+                    WorkProperty.Assignees ->
+                        target["viewerCanAssign"]?.jsonPrimitive?.booleanOrNull == true
+                    WorkProperty.Labels -> target.canLabel()
+                    else -> repo.canEdit()
+                }
+            if (!editable) throw GithubPageException()
+            target
+        }
+        val id = githubPreflight { target.graphRequiredText("id") }
         if (expectedIssueId != null && id != expectedIssueId)
             throw WorkDetailReviewChangedException()
-        val actual = currentValues(target, property)
+        val actual = githubPreflight { currentValues(target, property) }
         val actualIds = actual.mapTo(HashSet(actual.size)) { it.id }
         val selectedIds = selected.mapTo(HashSet(selected.size)) { it.id }
         if (property == WorkProperty.Assignees) {
-            if (actual.any { !it.editable && it.id !in selectedIds }) throw GithubPageException()
+            githubPreflight {
+                if (actual.any { !it.editable && it.id !in selectedIds })
+                    throw GithubPageException()
+            }
             if (actualIds == selectedIds) return
         }
         // 比较目标属性而不是整份详情，避免其他人的评论让无关属性保存失效。
@@ -588,7 +595,7 @@ internal class WorkPropertiesGraphQl(
             throw WorkDetailReviewChangedException()
         if (property == WorkProperty.LinkedItems) {
             // 官方操作只提供 linkingIds；已有链接保持选中，避免把取消勾选伪装为删除。
-            require(actualIds.all { it in selectedIds })
+            githubPreflight { require(actualIds.all { it in selectedIds }) }
             val additions = selected.filter { it.id !in actualIds }
             if (additions.isEmpty()) return
             execute(
@@ -647,19 +654,23 @@ internal class WorkPropertiesGraphQl(
             return
         }
         if (property == WorkProperty.Reviewers) {
-            if (
-                kind != CollaborationKind.PullRequest || target.graphRequiredText("state") != "OPEN"
-            ) {
-                throw WorkDetailReviewChangedException()
+            githubPreflight {
+                if (
+                    kind != CollaborationKind.PullRequest ||
+                        target.graphRequiredText("state") != "OPEN"
+                )
+                    throw WorkDetailReviewChangedException()
             }
             val removed = actual.filterNot { it.id in selectedIds }
             val added = selected.filterNot { it.id in actualIds }
             if (removed.isEmpty() && added.isEmpty()) return
-            if (removed.any { it.kind != "User" } || added.any { it.kind != "User" })
-                throw GithubPageException()
-            val union = removed.isEmpty()
-            if (!union && actual.any { it.kind !in AllowedReviewerKinds }) {
-                throw GithubPageException()
+            val union = githubPreflight {
+                if (removed.any { it.kind != "User" } || added.any { it.kind != "User" })
+                    throw GithubPageException()
+                val union = removed.isEmpty()
+                if (!union && actual.any { it.kind !in AllowedReviewerKinds })
+                    throw GithubPageException()
+                union
             }
             // 只新增时保留现有请求；替换时显式保留不可编辑的已有团队与机器人。
             val users = if (union) added else selected.filter { it.kind == "User" }
@@ -739,7 +750,7 @@ internal class WorkPropertiesGraphQl(
                 WorkProperty.Labels -> "labelIds"
                 WorkProperty.Milestone -> "milestoneId"
             }
-        require(property != WorkProperty.Milestone || selected.size <= 1)
+        githubPreflight { require(property != WorkProperty.Milestone || selected.size <= 1) }
         val input = buildJsonObject {
             put(if (kind == CollaborationKind.Issue) "id" else "pullRequestId", id)
             put(

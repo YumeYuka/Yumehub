@@ -5,6 +5,8 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.cachedIn
+import java.lang.ref.Reference
+import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.net.SocketTimeoutException
 import java.util.LinkedHashMap
@@ -15,10 +17,12 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,10 +32,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
+import moe.yumeyuka.yumehub.data.cache.CacheTrimmable
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
+import moe.yumeyuka.yumehub.data.cache.DataFreshness
+import moe.yumeyuka.yumehub.data.cache.ReadCooldown
 import moe.yumeyuka.yumehub.data.cache.covers
+import moe.yumeyuka.yumehub.data.network.GithubFailure
+import moe.yumeyuka.yumehub.data.network.automaticRead
+import moe.yumeyuka.yumehub.data.network.githubFailure
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotPage
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotStore
 
@@ -67,20 +78,22 @@ class PagingRepository(
         key: String,
         config: PagingConfig = defaultPagingConfig(),
         tags: Set<CacheTag> = emptySet(),
+        retention: CacheRetention = CacheRetention.InFlight,
         source: (PagingContext) -> PagingSource<Int, T>,
     ): Flow<PagingData<T>> = channelFlow {
         val registry = registry(account)
-        val state = registry.state(key)
         val entry =
-            registry.acquire(key) {
+            registry.acquire(key, tags) { state ->
                 PagingEntry(
                     registry.scope,
                     cache,
                     account.lowercase(Locale.ROOT),
                     key,
                     state,
+                    registry.generation,
                     config,
                     tags,
+                    retention,
                     source,
                 )
             }
@@ -112,16 +125,53 @@ class PagingRepository(
     internal fun revisions(account: String, key: String): StateFlow<Long> =
         registry(account).state(key).version
 
+    internal fun idleStateCount(account: String): Int = registry(account).idleStateCount
+
     private fun registry(account: String): PagingRegistry =
         cache.sessionResource(account, "paging-registry-v1") { scope ->
-            PagingRegistry(scope)
+            PagingRegistry(scope, cache.sessionGeneration())
         }
 }
 
+/** Requests a check without discarding the currently loaded rows. */
+fun requestPagingCheck(state: StateFlow<RevalidationState>, force: Boolean = false): Boolean =
+    state.pagingOwner()?.entry?.get()?.requestCheck(force) ?: false
+
+/** [index] excludes placeholders; [item] distinguishes pages after leading pages were dropped. */
+fun updatePagingAnchor(state: StateFlow<RevalidationState>, index: Int, item: Any? = null) {
+    state.pagingOwner()?.entry?.get()?.updateAnchor(index, item)
+}
+
+private class PagingStateFlow<T>(
+    val owner: PagingKeyState,
+    private val delegate: StateFlow<T>,
+) : StateFlow<T> by delegate {
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+    override suspend fun collect(collector: FlowCollector<T>): Nothing =
+        try {
+            delegate.collect(collector)
+        } finally {
+            // 调用方只收集而未另存 flow 时，也不能更换正在使用的状态对象。
+            Reference.reachabilityFence(owner)
+        }
+}
+
+private fun StateFlow<RevalidationState>.pagingOwner(): PagingKeyState? =
+    (this as? PagingStateFlow<*>)?.owner
+
 internal class PagingKeyState {
     private var first: WeakReference<PagingSnapshotPage<*>>? = null
+    private var firstBytes = 0L
+    private var stored: WeakReference<PagingSnapshotPage<*>>? = null
+    private var storedRevision = -1L
+    private var storedGeneration = -1L
+    private var diskSuppressed = false
     private var diskRevision = -1L
     private var frameGeneration = -1L
+    @Volatile var entry: WeakReference<PagingEntry<*>>? = null
+
+    var checkedAt: Long? = null
+    val cooldown = ReadCooldown()
     @Volatile
     var denied = false
         private set
@@ -131,28 +181,40 @@ internal class PagingKeyState {
         private set
 
     private val mutableVersion = MutableStateFlow(0L)
-    val version: StateFlow<Long> = mutableVersion.asStateFlow()
+    val version: StateFlow<Long> = PagingStateFlow(this, mutableVersion.asStateFlow())
     private val mutableRevalidation = MutableStateFlow<RevalidationState>(RevalidationState.Idle)
-    val revalidation: StateFlow<RevalidationState> = mutableRevalidation.asStateFlow()
+    val revalidation: StateFlow<RevalidationState> =
+        PagingStateFlow(this, mutableRevalidation.asStateFlow())
+
+    var tags: Set<CacheTag> = emptySet()
 
     @Synchronized
     fun rotate() {
         sequence++
         mutableVersion.value++
-        mutableRevalidation.value = RevalidationState.Idle
+        checkedAt = null
+        cooldown.reset()
+        if (!denied) mutableRevalidation.value = RevalidationState.Idle
+    }
+
+    @Synchronized
+    fun supersedeFrameWrite() {
+        sequence++
     }
 
     @Suppress("UNCHECKED_CAST")
     @Synchronized
     fun <T : Any> frame(revision: Long): PagingSnapshotPage<T>? {
-        val page = first?.get() as? PagingSnapshotPage<T> ?: return null
-        return if (revision == diskRevision && frameGeneration == version.value) page
-        else page.copy(boundaryInvalid = true)
+        if (denied || revision != diskRevision || frameGeneration != version.value) return null
+        return first?.get() as? PagingSnapshotPage<T>
     }
 
     @Synchronized
-    fun remember(page: PagingSnapshotPage<*>, revision: Long): Long {
-        first = WeakReference(page)
+    fun remember(page: PagingSnapshotPage<*>, revision: Long, bytes: Long = 0L): Long {
+        if (first?.get() !== page) {
+            first = WeakReference(page)
+            firstBytes = bytes
+        } else if (bytes > 0) firstBytes = bytes
         diskRevision = revision
         frameGeneration = version.value
         denied = false
@@ -160,10 +222,51 @@ internal class PagingKeyState {
     }
 
     @Synchronized
+    fun frameSize(page: PagingSnapshotPage<*>): Long = if (first?.get() === page) firstBytes else 0L
+
+    @Synchronized
+    fun measure(page: PagingSnapshotPage<*>, expected: Long, bytes: Long) {
+        if (sequence == expected && first?.get() === page) firstBytes = bytes
+    }
+
+    @Synchronized
+    fun isStored(page: PagingSnapshotPage<*>, revision: Long): Boolean =
+        storedRevision == revision && stored?.get() === page
+
+    @Synchronized
+    fun canRestore(revision: Long): Boolean =
+        !denied &&
+            !diskSuppressed &&
+            (version.value == 0L ||
+                (storedRevision == revision && storedGeneration == version.value))
+
+    @Synchronized
+    fun markStored(page: PagingSnapshotPage<*>, revision: Long, expected: Long) {
+        if (sequence == expected) {
+            if (stored?.get() !== page) stored = WeakReference(page)
+            storedRevision = revision
+            storedGeneration = version.value
+            diskSuppressed = false
+        }
+    }
+
+    @Synchronized
+    fun releaseIdleFrame() {
+        first = null
+    }
+
+    @Synchronized
     fun forget(): Long {
         first = null
+        stored = null
+        diskSuppressed = true
         denied = true
         return ++sequence
+    }
+
+    @Synchronized
+    fun clearDenial() {
+        denied = false
     }
 
     fun updateRevalidation(state: RevalidationState) {
@@ -171,14 +274,53 @@ internal class PagingKeyState {
     }
 }
 
-private class PagingRegistry(val scope: CoroutineScope) {
-    private val entries = LinkedHashMap<String, PagingEntry<*>>(16, 0.75f, true)
-    private val states = mutableMapOf<String, PagingKeyState>()
+private class PagingRegistry(val scope: CoroutineScope, val generation: Long) : CacheTrimmable {
+    private class StateReference(
+        val key: String,
+        state: PagingKeyState,
+        queue: ReferenceQueue<PagingKeyState>,
+    ) : WeakReference<PagingKeyState>(state, queue)
 
-    fun state(key: String): PagingKeyState =
-        synchronized(this) {
-            states.getOrPut(key) { PagingKeyState() }
+    private val entries = mutableMapOf<String, PagingEntry<*>>()
+    private val collected = ReferenceQueue<PagingKeyState>()
+    private val states = mutableMapOf<String, StateReference>()
+    private val idle = LinkedHashMap<String, PagingKeyState>(32, 0.75f, true)
+
+    val idleStateCount: Int
+        get() = synchronized(this) { idle.size }
+
+    @Synchronized
+    fun state(key: String): PagingKeyState {
+        reap()
+        val state =
+            states[key]?.get()
+                ?: PagingKeyState().also {
+                    states[key] = StateReference(key, it, collected)
+                }
+        if (key !in entries) retainIdle(key, state)
+        return state
+    }
+
+    private fun reap() {
+        while (true) {
+            val reference = collected.poll() as? StateReference ?: return
+            if (states[reference.key] === reference) states.remove(reference.key)
         }
+    }
+
+    private fun retainIdle(key: String, state: PagingKeyState) {
+        idle[key] = state
+        if (idle.size > 32) idle.remove(idle.keys.first())
+    }
+
+    @Synchronized
+    override fun trimMemory() {
+        reap()
+        for ((key, reference) in states) {
+            if (key !in entries) reference.get()?.releaseIdleFrame()
+        }
+        idle.clear()
+    }
 
     fun currentEntry(key: String): PagingEntry<*>? =
         synchronized(this) {
@@ -186,63 +328,63 @@ private class PagingRegistry(val scope: CoroutineScope) {
         }
 
     @Suppress("UNCHECKED_CAST")
-    fun <T : Any> acquire(key: String, create: () -> PagingEntry<T>): PagingEntry<T> {
-        val (entry, evicted) =
+    fun <T : Any> acquire(
+        key: String,
+        tags: Set<CacheTag>,
+        create: (PagingKeyState) -> PagingEntry<T>,
+    ): PagingEntry<T> {
+        val (entry, job) =
             synchronized(this) {
                 scope.coroutineContext.ensureActive()
                 val entry =
                     entries[key]?.takeIf { it.isReusable } as? PagingEntry<T>
-                        ?: create().also { entries[key] = it }
-                entry.attach()
-                entry to trimIdle()
+                        ?: create(
+                                state(key).also {
+                                    it.tags = tags + CacheTag(DataDomain.Paging, key)
+                                },
+                            )
+                            .also {
+                                idle.remove(key)
+                                entries[key] = it
+                                it.state.entry = WeakReference(it)
+                            }
+                val job = entry.attach()
+                entry to job
             }
-        evicted.forEach { it.close() }
+        job?.start()
         return entry
     }
 
     fun release(key: String, entry: PagingEntry<*>) {
-        val evicted =
-            synchronized(this) {
-                if (entries[key] !== entry) return
-                entry.detach()
-                trimIdle()
-            }
-        evicted.forEach { it.close() }
+        synchronized(this) {
+            if (entries[key] !== entry) return
+            entry.detach()
+            if (entry.users != 0) return
+            entries.remove(key)
+            entry.state.entry = null
+            retainIdle(key, entry.state)
+            entry.close()
+        }
     }
 
     fun invalidate(tags: Set<CacheTag>) {
         val affected =
             synchronized(this) {
-                for (tag in tags) {
-                    if (tag.domain == DataDomain.Paging) {
-                        tag.subject?.takeIf { it !in entries }?.let { states[it]?.rotate() }
-                    }
+                reap()
+                for ((key, reference) in states) {
+                    if (key in entries) continue
+                    val state = reference.get() ?: continue
+                    val keyTag = CacheTag(DataDomain.Paging, key)
+                    if (
+                        tags.any { change ->
+                            change.covers(keyTag) || state.tags.any(change::covers)
+                        }
+                    )
+                        state.rotate()
                 }
-                entries.values.filter { it.matches(tags) }
+                entries.values.flatMap { if (it.matches(tags)) it.retire() else emptyList() }
             }
-        affected.forEach { it.retire() }
-    }
-
-    private fun trimIdle(): List<PagingEntry<*>> {
-        if (entries.size <= MaxIdleEntries) return emptyList()
-        var idleCount = 0
-        for (entry in entries.values) if (entry.users == 0) idleCount++
-        val toEvict = idleCount - MaxIdleEntries
-        if (toEvict <= 0) return emptyList()
-        val evicted = ArrayList<PagingEntry<*>>(toEvict)
-        val iterator = entries.entries.iterator()
-        while (iterator.hasNext() && evicted.size < toEvict) {
-            val entry = iterator.next().value
-            if (entry.users == 0) {
-                iterator.remove()
-                evicted.add(entry)
-            }
-        }
-        return evicted
-    }
-
-    private companion object {
-        const val MaxIdleEntries = 16
+        affected.forEach { it.invalidate() }
     }
 }
 
@@ -252,12 +394,13 @@ internal class PagingEntry<T : Any>(
     val account: String,
     val key: String,
     val state: PagingKeyState,
+    val sessionGeneration: Long,
     config: PagingConfig,
     tags: Set<CacheTag>,
+    val retention: CacheRetention,
     source: (PagingContext) -> PagingSource<Int, T>,
 ) {
     val tags = tags + CacheTag(DataDomain.Paging, key)
-    val sessionGeneration = cache.sessionGeneration()
     private val lock = Any()
     val scope =
         CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
@@ -265,17 +408,38 @@ internal class PagingEntry<T : Any>(
     private class Validation(
         val version: Long,
         val source: PagingSource<*, *>,
-        val read: suspend () -> (() -> Boolean),
+        val readFirst: suspend () -> PagingValidationPage<*>,
+        val readAnchor: (suspend (PagingSnapshotPage<*>) -> PagingValidationPage<*>)?,
+        val save: (PagingSnapshotPage<*>) -> Unit,
         val discardDenied: () -> (suspend () -> Unit)?,
     ) {
         var job: Job? = null
-        var pending = true
         var failure: Throwable? = null
+        var firstFailed = false
+        var deniedAnchor: PagingSnapshotPage<*>? = null
+        var rateLimitedAt: Long? = null
+        var head: PagingValidationPage<*>? = null
+        var anchor: WeakReference<PresentedPage<*>>? = null
+        val presented = LinkedHashMap<Int?, WeakReference<PresentedPage<*>>>()
+        val cursorPages = mutableMapOf<String, Int>()
     }
 
+    private class Handoff(
+        val head: PagingValidationPage<*>,
+        val anchorKey: Int?,
+        val pages: MutableMap<Int?, PagingValidationPage<*>>,
+    )
+
+    private class Check(
+        val head: PagingValidationPage<*>,
+        val readHead: Boolean,
+        val anchor: PresentedPage<*>?,
+        val deniedAnchor: PagingSnapshotPage<*>?,
+    )
+
     private var version = 0L
-    private var initial = true
     private var revalidated = false
+    private var handoff: Handoff? = null
     private val sources = mutableSetOf<PagingSource<Int, T>>()
     private var validation: Validation? = null
     var users: Int = 0
@@ -284,20 +448,31 @@ internal class PagingEntry<T : Any>(
     val isReusable: Boolean
         get() = scope.coroutineContext[Job]?.isActive == true
 
-    val flow: Flow<PagingData<T>> =
+    val flow: Flow<PagingData<T>>
+        get() = checkNotNull(pagingFlow)
+
+    private var pagingFlow: Flow<PagingData<T>>? =
         Pager(config) {
-                synchronized(lock) {
-                    if (!initial) version++
-                    clearValidation()
-                    val context = PagingContext(this, version, initial, !revalidated)
-                    initial = false
-                    revalidated = false
-                    source(context).also { pagingSource ->
-                        sources.add(pagingSource)
-                        pagingSource.registerInvalidatedCallback {
-                            synchronized(lock) {
-                                sources.remove(pagingSource)
-                                if (validation?.source === pagingSource) clearValidation()
+                cache.locked {
+                    synchronized(lock) {
+                        scope.coroutineContext.ensureActive()
+                        version++
+                        clearValidation()
+                        if (version > 1 && !revalidated) {
+                            handoff = null
+                            state.supersedeFrameWrite()
+                            state.checkedAt = null
+                            state.cooldown.reset()
+                        }
+                        val context = PagingContext(this, version)
+                        revalidated = false
+                        source(context).also { pagingSource ->
+                            sources.add(pagingSource)
+                            pagingSource.registerInvalidatedCallback {
+                                synchronized(lock) {
+                                    sources.remove(pagingSource)
+                                    if (validation?.source === pagingSource) clearValidation()
+                                }
                             }
                         }
                     }
@@ -306,14 +481,11 @@ internal class PagingEntry<T : Any>(
             .flow
             .cachedIn(scope)
 
-    fun attach() {
-        val job =
-            synchronized(lock) {
-                users++
-                validation?.let(::validationJob)
-            }
-        job?.start()
-    }
+    fun attach(): Job? =
+        synchronized(lock) {
+            users++
+            validation?.let { validationJob(it) }
+        }
 
     fun detach() {
         val job =
@@ -321,6 +493,7 @@ internal class PagingEntry<T : Any>(
                 users--
                 if (users != 0) return
                 val task = validation ?: return
+                task.anchor = null
                 val active = task.job ?: return
                 task.job = null
                 state.updateRevalidation(
@@ -331,12 +504,13 @@ internal class PagingEntry<T : Any>(
         job.cancel()
     }
 
-    fun ensureCurrent(expected: Long) =
+    fun ensureCurrent(expected: Long) = cache.locked {
         synchronized(lock) {
             scope.coroutineContext.ensureActive()
             if (version != expected || !cache.isCurrent(account, sessionGeneration))
                 throw CancellationException("分页请求已失效")
         }
+    }
 
     fun matches(invalidations: Set<CacheTag>): Boolean = tags.any { tag ->
         invalidations.any { it.covers(tag) }
@@ -349,18 +523,122 @@ internal class PagingEntry<T : Any>(
         }
     }
 
-    fun scheduleValidation(
+    fun registerValidation(
         expected: Long,
         source: PagingSource<*, *>,
-        read: suspend () -> (() -> Boolean),
+        readFirst: suspend () -> PagingValidationPage<*>,
+        readAnchor: (suspend (PagingSnapshotPage<*>) -> PagingValidationPage<*>)?,
+        save: (PagingSnapshotPage<*>) -> Unit,
         discardDenied: () -> (suspend () -> Unit)?,
+    ) =
+        commit(expected) {
+            validation =
+                Validation(expected, source, readFirst, readAnchor, save, discardDenied).also {
+                    it.head = handoff?.head
+                }
+        }
+
+    fun takeHandoff(expected: Long, key: Int?): PagingValidationPage<*>? =
+        commit(expected) {
+            val transfer = handoff ?: return@commit null
+            val page = transfer.pages.remove(key) ?: return@commit null
+            if (transfer.pages.isEmpty()) handoff = null
+            page
+        }
+
+    fun handoffKey(expected: Long): Int? = commit(expected) { handoff?.anchorKey }
+
+    fun loaded(
+        expected: Long,
+        source: PagingSource<*, *>,
+        presented: PresentedPage<*>,
+        checked: Boolean,
+        publish: (() -> Unit)?,
     ) {
         val job =
+            commit(expected) {
+                val task =
+                    validation?.takeIf { it.source === source && !source.invalid }
+                        ?: return@commit null
+                publish?.invoke()
+                if (presented.key == null) {
+                    task.firstFailed = false
+                    task.head = presented.frame
+                    if (checked) task.save(presented.frame.page)
+                    if (checked) {
+                        state.checkedAt = cache.elapsedMillis()
+                        succeed(task)
+                        state.clearDenial()
+                    }
+                }
+                presented.checkedAt =
+                    if (checked) cache.elapsedMillis() else presented.frame.checkedAt
+                if (task.readAnchor != null) {
+                    presented.frame.page.requestCursor?.let { cursor ->
+                        task.cursorPages[cursor] = presented.frame.page.page
+                    }
+                    task.presented[presented.key] = WeakReference(presented)
+                    task.presented.values.removeAll { it.get() == null }
+                }
+                if (presented.key == null) validationJob(task) else null
+            }
+        job?.start()
+    }
+
+    fun requestCheck(force: Boolean): Boolean {
+        val job =
             synchronized(lock) {
-                ensureCurrent(expected)
-                if (source.invalid || validation?.source === source) return
-                val task = Validation(expected, source, read, discardDenied)
-                validation = task
+                val task = validation ?: return false
+                if (users == 0 || task.source.invalid || !isReusable) return false
+                if (force && task.firstFailed) return false
+                validationJob(task, force)
+            }
+        job?.start()
+        return true
+    }
+
+    suspend fun loadFailed(expected: Long, source: PagingSource<*, *>, error: Throwable) {
+        val evict =
+            commit(expected) {
+                val task = validation?.takeIf { it.source === source } ?: return@commit null
+                if (task.head == null) task.firstFailed = true
+                if (!error.invalidatesCachedContent()) return@commit null
+                val remove = task.discardDenied()
+                task.failure = error
+                state.updateRevalidation(RevalidationState.Failed(error))
+                remove
+            }
+        evict?.invoke()
+    }
+
+    fun updateAnchor(index: Int, item: Any?) {
+        val job =
+            synchronized(lock) {
+                val task = validation ?: return
+                if (users == 0 || task.readAnchor == null || index < 0) return
+                val page =
+                    if (item != null) {
+                        val current = task.anchor?.get()
+                        if (current != null && current.items.any { it === item }) current
+                        else
+                            task.presented.values.firstNotNullOfOrNull { reference ->
+                                reference.get()?.takeIf { page -> page.items.any { it === item } }
+                            }
+                    } else {
+                        val pages = task.presented.values.mapNotNull { it.get() }
+                        var offset = index
+                        pages
+                            .sortedBy { it.key ?: Int.MIN_VALUE }
+                            .firstOrNull {
+                                if (offset < it.items.size) true
+                                else {
+                                    offset -= it.items.size
+                                    false
+                                }
+                            }
+                    }
+                if (page == null) return
+                task.anchor = page.takeIf { it.key != null }?.let(::WeakReference)
                 validationJob(task)
             }
         job?.start()
@@ -370,46 +648,100 @@ internal class PagingEntry<T : Any>(
         val job =
             synchronized(lock) {
                 val task = validation ?: return
-                if (task.failure == null || task.job != null || users == 0) return
-                task.pending = true
-                validationJob(task)
+                if (task.failure == null) return
+                validationJob(task, force = true)
             }
         job?.start()
     }
 
-    // Caller holds lock; register a lazy job before it can publish or be detached.
-    private fun validationJob(task: Validation): Job? {
-        if (!task.pending || task.job != null || users == 0 || task.source.invalid || !isReusable)
-            return null
-        val job = scope.launch(start = CoroutineStart.LAZY) { validate(task) }
-        task.job = job
-        if (task.failure?.invalidatesCachedContent() != true) {
-            state.updateRevalidation(RevalidationState.Checking)
+    private fun isDue(stamp: Long?, now: Long) =
+        stamp == null || now - stamp !in 0 until DataFreshness.ActiveMillis
+
+    // Hold lock until the lazy job can be seen and cancelled by detach or retire.
+    private fun validationJob(task: Validation, force: Boolean = false): Job? {
+        if (task.job != null || users == 0 || task.source.invalid || !isReusable) return null
+        val head = task.head ?: return null
+        val now = cache.elapsedMillis()
+        if (!force) {
+            if (!state.cooldown.ready(now)) return null
+            when (task.failure?.githubFailure()) {
+                GithubFailure.Denied,
+                GithubFailure.Invalid -> return null
+                GithubFailure.RateLimited -> if (!isDue(task.rateLimitedAt, now)) return null
+                else -> Unit
+            }
         }
+        val readHead = force || isDue(state.checkedAt, now)
+        val anchor = task.anchor?.get()?.takeIf { force || isDue(it.checkedAt, now) }
+        if (!readHead && anchor == null) return null
+        val check = Check(head, readHead, anchor, task.deniedAnchor)
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val owner = checkNotNull(currentCoroutineContext()[Job])
+                withContext(automaticRead.asContextElement(!force)) { validate(task, check, owner) }
+            }
+        task.job = job
+        if (!state.denied) state.updateRevalidation(RevalidationState.Checking)
         return job
     }
 
     private fun ownsValidation(task: Validation, job: Job): Boolean =
-        validation === task &&
-            task.job === job &&
-            !task.source.invalid &&
-            task.version == version &&
-            cache.isCurrent(account, sessionGeneration)
+        validation === task && task.job === job && !task.source.invalid && task.version == version
 
-    private suspend fun validate(task: Validation) {
-        val job = checkNotNull(currentCoroutineContext()[Job])
+    private suspend fun validate(task: Validation, check: Check, job: Job) {
+        var attemptedAnchor: PagingSnapshotPage<*>? = null
         try {
-            val accept = pageRead { task.read() }
-            job.ensureActive()
-            commit(task.version) {
-                if (!ownsValidation(task, job)) return@commit
-                val changed = accept()
-                val wasDenied = task.failure?.invalidatesCachedContent() == true
-                validation = null
-                state.updateRevalidation(RevalidationState.Idle)
-                if (changed || wasDenied) {
-                    revalidated = true
-                    task.source.invalidate()
+            val read = if (check.readHead) pageRead { task.readFirst() } else check.head
+            val headChanged =
+                check.head.page.changedTo(read.page) || check.head.continuation != read.continuation
+            val head = if (headChanged) read else check.head
+            val mayCheckAnchor =
+                commit(task.version) {
+                    if (!ownsValidation(task, job)) return@commit false
+                    if (check.readHead) state.checkedAt = cache.elapsedMillis()
+                    if ((headChanged || state.denied) && check.deniedAnchor == null) {
+                        publishHeadReplacement(task, head)
+                        false
+                    } else true
+                }
+            if (!mayCheckAnchor) return
+            val anchor = check.anchor
+            val previous = check.deniedAnchor ?: anchor?.frame?.page
+            if (previous != null) {
+                attemptedAnchor = previous
+                val updated =
+                    try {
+                        pageRead { checkNotNull(task.readAnchor)(previous) }
+                    } catch (error: Exception) {
+                        if (!error.isInvalidCursor()) throw error
+                        null
+                    }
+                commit(task.version) {
+                    if (!ownsValidation(task, job)) return@commit
+                    if (state.denied || headChanged) {
+                        publishHeadReplacement(task, head)
+                    } else {
+                        if (check.readHead) task.save(head.page)
+                        if (
+                            updated == null ||
+                                updated.page.requestCursor != previous.requestCursor ||
+                                hasPrecedingCursor(task, previous, updated.page.nextCursor)
+                        ) {
+                            replace(task, Handoff(head, null, mutableMapOf(null to head)))
+                        } else if (anchor != null && previous.changedTo(updated.page)) {
+                            replace(task, transfer(task, head, anchor, updated))
+                        } else {
+                            anchor?.checkedAt = cache.elapsedMillis()
+                            succeed(task)
+                        }
+                    }
+                }
+            } else {
+                commit(task.version) {
+                    if (ownsValidation(task, job)) {
+                        if (check.readHead) task.save(head.page)
+                        succeed(task)
+                    }
                 }
             }
         } catch (error: CancellationException) {
@@ -419,14 +751,19 @@ internal class PagingEntry<T : Any>(
             val evict =
                 commit(task.version) {
                     if (!ownsValidation(task, job)) return@commit null
-                    // Keep denied rows hidden throughout retries until a successful read replaces
-                    // them.
+                    val now = cache.elapsedMillis()
+                    when (error.githubFailure()) {
+                        GithubFailure.Transient -> state.cooldown.failed(now)
+                        GithubFailure.RateLimited -> task.rateLimitedAt = now
+                        else -> Unit
+                    }
                     val failure = task.failure?.takeIf { it.invalidatesCachedContent() } ?: error
                     task.failure = failure
-                    task.pending = false
                     val remove =
-                        if (error.invalidatesCachedContent()) task.discardDenied() else null
-                    // The request has ended; disk eviction must not swallow an immediate UI retry.
+                        if (error.invalidatesCachedContent()) {
+                            task.deniedAnchor = attemptedAnchor ?: task.deniedAnchor
+                            task.discardDenied()
+                        } else null
                     task.job = null
                     state.updateRevalidation(RevalidationState.Failed(failure))
                     remove
@@ -445,29 +782,80 @@ internal class PagingEntry<T : Any>(
         }
     }
 
-    fun retire() {
-        val old =
-            synchronized(lock) {
-                version++
-                initial = false
-                revalidated = false
-                state.rotate()
-                clearValidation()
-                sources.toList()
-            }
-        old.forEach { it.invalidate() }
+    private fun publishHeadReplacement(task: Validation, head: PagingValidationPage<*>) {
+        task.save(head.page)
+        replace(task, Handoff(head, null, mutableMapOf(null to head)))
     }
+
+    private fun hasPrecedingCursor(
+        task: Validation,
+        previous: PagingSnapshotPage<*>,
+        cursor: String?,
+    ): Boolean = cursor != null && task.cursorPages[cursor]?.let { it <= previous.page } == true
+
+    private fun transfer(
+        task: Validation,
+        head: PagingValidationPage<*>,
+        anchor: PresentedPage<*>,
+        updated: PagingValidationPage<*>,
+    ): Handoff {
+        val pages = mutableMapOf(anchor.key to updated.copy(checkedAt = cache.elapsedMillis()))
+        var nextKey = anchor.key
+        val preceding = task.presented.values.mapNotNull { it.get() }.associateBy { it.nextKey }
+        while (nextKey != null) {
+            val previous = preceding[nextKey] ?: break
+            if (previous.key in pages) break
+            pages[nextKey] = pages.getValue(nextKey).withPredecessor(previous.key ?: 1)
+            pages[previous.key] = previous.frame.copy(checkedAt = previous.checkedAt)
+            nextKey = previous.key
+        }
+        pages[nextKey] = pages.getValue(nextKey).withPredecessor(null)
+        return Handoff(head, anchor.key, pages)
+    }
+
+    private fun succeed(task: Validation) {
+        task.failure = null
+        task.deniedAnchor = null
+        task.rateLimitedAt = null
+        state.cooldown.reset()
+        state.updateRevalidation(RevalidationState.Idle)
+    }
+
+    private fun replace(task: Validation, transfer: Handoff) {
+        state.clearDenial()
+        task.job = null
+        handoff = transfer
+        revalidated = true
+        succeed(task)
+        task.source.invalidate()
+    }
+
+    fun retire(): List<PagingSource<Int, T>> =
+        synchronized(lock) {
+            version++
+            revalidated = false
+            handoff = null
+            state.rotate()
+            clearValidation()
+            sources.toList()
+        }
 
     private fun clearValidation() {
         val old = validation
         validation = null
-        state.updateRevalidation(RevalidationState.Idle)
+        if (!state.denied) state.updateRevalidation(RevalidationState.Idle)
         old?.job?.cancel()
     }
 
     fun close() {
         // 释放页面分页不能使其他页面共享的业务响应失效。
         scope.cancel()
+        synchronized(lock) {
+            clearValidation()
+            handoff = null
+            sources.clear()
+            pagingFlow = null
+        }
     }
 }
 
@@ -476,8 +864,6 @@ class PagingContext
 internal constructor(
     private val entry: PagingEntry<*>,
     private val version: Long,
-    val initialSnapshot: Boolean,
-    val forceRefresh: Boolean,
 ) {
     fun ensureCurrent() = entry.ensureCurrent(version)
 
@@ -490,11 +876,13 @@ internal constructor(
     internal val snapshotTags
         get() = entry.tags
 
+    internal val retention
+        get() = entry.retention
+
+    internal val sessionGeneration
+        get() = entry.sessionGeneration
+
     internal suspend fun sessionId() = cache.sessionId(entry.account, entry.sessionGeneration)
-
-    internal fun sessionActive() = cache.isCurrent(entry.account, entry.sessionGeneration)
-
-    internal fun active() = entry.isReusable && sessionActive()
 
     internal fun <R> commit(block: () -> R): R = entry.commit(version, block)
 
@@ -524,16 +912,30 @@ internal constructor(
         return value
     }
 
-    internal fun validFrame(sequence: Long): Boolean = active() && state.sequence == sequence
-
     internal fun persistenceEnabled(): Boolean =
         entry.cache.persistenceEnabled(entry.account, entry.sessionGeneration)
 
-    internal fun scheduleValidation(
+    internal fun registerValidation(
         source: PagingSource<*, *>,
+        readFirst: suspend () -> PagingValidationPage<*>,
+        readAnchor: (suspend (PagingSnapshotPage<*>) -> PagingValidationPage<*>)?,
+        save: (PagingSnapshotPage<*>) -> Unit,
         discardDenied: () -> (suspend () -> Unit)?,
-        read: suspend () -> (() -> Boolean),
-    ) = entry.scheduleValidation(version, source, read, discardDenied)
+    ) = entry.registerValidation(version, source, readFirst, readAnchor, save, discardDenied)
+
+    internal fun handoffKey(): Int? = entry.handoffKey(version)
+
+    internal fun takeHandoff(key: Int?): PagingValidationPage<*>? = entry.takeHandoff(version, key)
+
+    internal suspend fun loadFailed(source: PagingSource<*, *>, error: Throwable) =
+        entry.loadFailed(version, source, error)
+
+    internal fun loaded(
+        source: PagingSource<*, *>,
+        presented: PresentedPage<*>,
+        checked: Boolean,
+        publish: (() -> Unit)?,
+    ) = entry.loaded(version, source, presented, checked, publish)
 }
 
 /** One deadline for the full cursor walk and mapping, not one timeout per HTTP call. */

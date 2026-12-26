@@ -1,7 +1,12 @@
 package moe.yumeyuka.yumehub.data.cache
 
+import java.lang.ref.Reference
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -9,6 +14,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +25,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import moe.yumeyuka.yumehub.data.network.GithubNotSent
+import moe.yumeyuka.yumehub.data.network.SingleSubmission
 import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.repository.WorkDetailCommentChangedException
 import moe.yumeyuka.yumehub.data.repository.WorkDetailReviewChangedException
@@ -121,13 +129,14 @@ data class PendingMutationSummary(
 /** 无返回实体的确认型命令，不把 Unit 或 null 当作服务端实体。 */
 @Serializable data object CommandAccepted
 
-data class MutationReadStamp
+class MutationReadStamp
 internal constructor(
     val sessionGeneration: Long,
     val kind: MutationKind,
     val target: String,
     val epoch: Long,
     val sequence: Long,
+    internal val owner: Any,
 )
 
 private val DefiniteRejectionHttpCodes = setOf(400, 401, 403, 404, 409, 422)
@@ -143,18 +152,35 @@ internal fun Throwable.isDefiniteMutationRejection(): Boolean =
         is WorkDetailCommentChangedException -> true
         is GithubPageException -> definiteRejection
         is moe.yumeyuka.yumehub.data.twofactor.TwoFactorException -> definiteRejection
-        is HttpException -> code() in DefiniteRejectionHttpCodes
+        is HttpException ->
+            code() in DefiniteRejectionHttpCodes &&
+                response()?.raw()?.request?.tag(SingleSubmission::class.java) != null
         else -> false
     }
 
-/** Only cache entries actually updated by this server call participate in its durability fence. */
+/** 跟踪一次写入的发送、分步确认和提交后的清理，不依赖可重建快照。 */
 internal class ConfirmedWrites(val operationId: String) {
-    var checkpointed = false
-    private val entries = mutableSetOf<CachedResource<*>>()
+    internal val dispatched = AtomicBoolean()
+    private val attempts = AtomicInteger()
 
-    fun record(resource: CachedResource<*>) {
-        synchronized(entries) { entries.add(resource) }
+    fun dispatch() {
+        dispatched.set(true)
+        attempts.incrementAndGet()
     }
+
+    fun failure(error: Exception): WriteOutcome {
+        if (checkpointed || attempts.get() > 1) return WriteOutcome.Uncertain
+        if (
+            !dispatched.get() &&
+                generateSequence<Throwable>(error) { it.cause }.any { it is GithubNotSent }
+        )
+            return WriteOutcome.NotSent
+        return if (error.isDefiniteMutationRejection())
+            WriteOutcome.Rejected(error.message ?: MutationCoordinator.MutationNotSubmitted)
+        else WriteOutcome.Uncertain
+    }
+
+    var checkpointed = false
 
     private var cleanups: MutableList<() -> Unit>? = null
 
@@ -166,10 +192,6 @@ internal class ConfirmedWrites(val operationId: String) {
 
     fun committed() {
         synchronized(this) { cleanups }?.forEach { it() }
-    }
-
-    suspend fun persist() {
-        for (entry in synchronized(entries) { entries.toList() }) entry.persistConfirmed()
     }
 
     companion object {
@@ -191,14 +213,98 @@ internal constructor(
     private val store: PendingMutationStore,
     private val json: Json,
     private val scope: CoroutineScope,
-) {
-    private open class ObservedSlot {
-        var retained = false
-        var readers = 0
+) : CacheTrimmable {
+    private abstract class ObservedSlot(val id: String) {
+        abstract val busy: Boolean
     }
 
-    private class Slot<T : Any>(val key: MutationKey<T>) : ObservedSlot() {
+    private class SlotStateFlow<V>(
+        private val owner: ObservedSlot,
+        private val upstream: StateFlow<V>,
+    ) : StateFlow<V> by upstream {
+        @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+        override suspend fun collect(collector: FlowCollector<V>): Nothing =
+            try {
+                upstream.collect(collector)
+            } finally {
+                // 即使调用方不再持有 flow，正在收集的协程也仍使用同一个槽。
+                Reference.reachabilityFence(owner)
+            }
+    }
+
+    /** 闲置槽有界；flow、读戳和运行中的协程可通过弱索引找到原槽。 */
+    private class SlotIndex<S : ObservedSlot> {
+        private class Entry<S : ObservedSlot>(slot: S, dead: ReferenceQueue<S>) :
+            WeakReference<S>(slot, dead) {
+            val id = slot.id
+        }
+
+        private val dead = ReferenceQueue<S>()
+        private val index = mutableMapOf<String, Entry<S>>()
+        private val active = mutableMapOf<String, S>()
+        private val idle = LinkedHashMap<String, S>(IdleSlotLimit, 0.75f, true)
+
+        private fun reap() {
+            while (true) {
+                val entry = dead.poll() as? Entry<*> ?: return
+                if (index[entry.id] === entry) index.remove(entry.id)
+            }
+        }
+
+        operator fun get(id: String): S? {
+            reap()
+            return index[id]?.get()
+        }
+
+        fun add(slot: S) {
+            index[slot.id] = Entry(slot, dead)
+        }
+
+        fun retain(slot: S) {
+            if (slot.busy) {
+                idle.remove(slot.id)
+                active[slot.id] = slot
+            } else {
+                active.remove(slot.id)
+                rememberIdle(slot)
+            }
+        }
+
+        fun settle() {
+            val iterator = active.values.iterator()
+            while (iterator.hasNext()) {
+                val slot = iterator.next()
+                if (slot.busy) continue
+                iterator.remove()
+                rememberIdle(slot)
+            }
+            reap()
+        }
+
+        fun live(): Sequence<S> {
+            reap()
+            return index.values.asSequence().mapNotNull { it.get() }
+        }
+
+        fun active(): Collection<S> = active.values
+
+        val idleCount: Int
+            get() = idle.size
+
+        fun trim() {
+            settle()
+            idle.clear()
+        }
+
+        private fun rememberIdle(slot: S) {
+            idle[slot.id] = slot
+            if (idle.size > IdleSlotLimit) idle.remove(idle.keys.first())
+        }
+    }
+
+    private class Slot<T : Any>(id: String, val key: MutationKey<T>) : ObservedSlot(id) {
         val state = MutableStateFlow(WriteState<T>())
+        val observed = SlotStateFlow(this, state)
         var epoch = 0L
         var readSequence = 0L
         var confirmedKnown = false
@@ -210,6 +316,8 @@ internal constructor(
         var startedAt: Long = 0L
         var pending: Pending<T>? = null
         var reconciling: Job? = null
+        override val busy: Boolean
+            get() = inFlight || operationId != null || pending != null
 
         fun takePending(): Pending<T>? = pending.also { pending = null }
     }
@@ -222,8 +330,9 @@ internal constructor(
         val outcome: CompletableDeferred<WriteOutcome>?,
     )
 
-    private class CommandSlot<R : Any>(val key: MutationKey<R>) : ObservedSlot() {
+    private class CommandSlot<R : Any>(id: String, val key: MutationKey<R>) : ObservedSlot(id) {
         val state = MutableStateFlow(CommandState<R>())
+        val observed = SlotStateFlow(this, state)
         var inFlight = false
         var operationId: String? = null
         var tags: Set<CacheTag> = emptySet()
@@ -231,6 +340,8 @@ internal constructor(
         var startedAt: Long = 0L
         var pending: CommandPending<R>? = null
         var reconciling: Job? = null
+        override val busy: Boolean
+            get() = inFlight || operationId != null || pending != null
     }
 
     private class CommandPending<R : Any>(
@@ -244,8 +355,8 @@ internal constructor(
 
     private val lock = Any()
     private val syncMarkers: () -> Unit = store::sync
-    private val slots = mutableMapOf<String, Slot<*>>()
-    private val commands = mutableMapOf<String, CommandSlot<*>>()
+    private val slots = SlotIndex<Slot<*>>()
+    private val commands = SlotIndex<CommandSlot<*>>()
     // 恢复出的未知项在页面首次订阅前也必须出现在待核对列表。
     private val recovered = mutableMapOf<String, MutationMarker>()
     private val mutableReady = MutableStateFlow(false)
@@ -260,43 +371,33 @@ internal constructor(
         startRecovery()
     }
 
-    fun <T : Any> observe(key: MutationKey<T>): StateFlow<WriteState<T>> = slot(key).state
+    fun <T : Any> observe(key: MutationKey<T>): StateFlow<WriteState<T>> = slot(key).observed
 
     fun <T : Any> current(key: MutationKey<T>): WriteState<T> = slot(key).state.value
 
     fun <R : Any> observeCommand(key: MutationKey<R>): StateFlow<CommandState<R>> =
-        commandSlot(key).state
+        commandSlot(key).observed
 
     fun <R : Any> currentCommand(key: MutationKey<R>): CommandState<R> =
         commandSlot(key).state.value
 
-    /** Scrolling past a read-only row must not retain a write slot for the whole session. */
-    internal fun <T : Any> watch(key: MutationKey<T>): Flow<WriteState<T>> =
-        watchSlot(
-            { slot(key, retain = false) },
-            { it.state },
-            { slots.remove(slotKey(key.kind, key.target)) },
-        )
+    internal fun <T : Any> watch(key: MutationKey<T>): Flow<WriteState<T>> = flow {
+        emitAll(observe(key))
+    }
 
-    internal fun <T : Any> watchCommand(key: MutationKey<T>): Flow<CommandState<T>> =
-        watchSlot(
-            { commandSlot(key, retain = false) },
-            { it.state },
-            { commands.remove(slotKey(key.kind, key.target)) },
-        )
+    internal fun <T : Any> watchCommand(key: MutationKey<T>): Flow<CommandState<T>> = flow {
+        emitAll(observeCommand(key))
+    }
 
-    private fun <S : ObservedSlot, V> watchSlot(
-        get: () -> S,
-        state: (S) -> StateFlow<V>,
-        remove: () -> Unit,
-    ): Flow<V> = flow {
-        val holder = synchronized(lock) { get().also { it.readers++ } }
-        try {
-            emitAll(state(holder))
-        } finally {
-            synchronized(lock) { if (--holder.readers == 0 && !holder.retained) remove() }
+    override fun trimMemory() {
+        synchronized(lock) {
+            slots.trim()
+            commands.trim()
         }
     }
+
+    internal fun idleSlotCounts(): Pair<Int, Int> =
+        synchronized(lock) { slots.idleCount to commands.idleCount }
 
     /** Dynamic field definitions are only known after the query. Never stamp a slot after I/O. */
     internal fun beginKnownReads(
@@ -304,9 +405,10 @@ internal constructor(
         prefix: String,
     ): Map<String, MutationReadStamp> =
         synchronized(lock) {
-            slots.values
+            slots
+                .live()
                 .filter { it.key.kind == kind && it.key.target.startsWith(prefix) }
-                .associate { it.key.target to beginRead(it.key) }
+                .associate { it.key.target to beginRead(it) }
         }
 
     /** 同步登记并立即投影 desired；返回 false 表示因未知结果未发送。 真正的网络发送、marker 与失效屏障都在会话 scope 中串行完成。 */
@@ -347,7 +449,7 @@ internal constructor(
             return false
         }
         val slot = slot(key)
-        return synchronized(slot) {
+        return synchronized(lock) {
             if (slot.state.value.phase == WritePhase.UNCERTAIN) {
                 // The previous action may still complete. An unaccepted tap is not a new intent.
                 outcome?.complete(WriteOutcome.NotSent)
@@ -388,6 +490,7 @@ internal constructor(
                 return@synchronized false
             }
             slot.pending = pending
+            slots.retain(slot)
             superseded?.outcome?.complete(WriteOutcome.NotSent)
             slot.state.value =
                 WriteState(
@@ -418,7 +521,7 @@ internal constructor(
     ): Deferred<CommandState<R>>? {
         if (!isCurrent()) return null
         val slot = commandSlot(key)
-        return synchronized(slot) {
+        return synchronized(lock) {
             if (
                 slot.state.value.phase == WritePhase.UNCERTAIN ||
                     slot.operationId != null ||
@@ -441,6 +544,7 @@ internal constructor(
             slot.startedAt = System.currentTimeMillis()
             val result = CompletableDeferred<CommandState<R>>(scope.coroutineContext[Job])
             slot.pending = CommandPending(submissionId, tags, result, onConfirmed, send, readBack)
+            commands.retain(slot)
             slot.state.value = CommandState(phase = WritePhase.PENDING, submissionId = submissionId)
             if (mutableReady.value) startCommand(slot)
             result
@@ -450,7 +554,7 @@ internal constructor(
     /** 强制只读核对；同一 key 去重。读回值不自动证明写请求已执行。 */
     fun <T : Any> reconcile(key: MutationKey<T>, readBack: suspend () -> T): Job {
         val slot = slot(key)
-        synchronized(slot) {
+        synchronized(lock) {
             slot.reconciling
                 ?.takeIf { it.isActive }
                 ?.let {
@@ -458,7 +562,7 @@ internal constructor(
                 }
             val job = scope.launch {
                 if (!isCurrent()) return@launch
-                val stamp = beginRead(key)
+                val stamp = synchronized(lock) { beginRead(slot) }
                 val value =
                     try {
                         readBack()
@@ -476,7 +580,7 @@ internal constructor(
 
     fun <R : Any> reconcileCommand(key: MutationKey<R>, readBack: suspend () -> R?): Job {
         val slot = commandSlot(key)
-        synchronized(slot) {
+        synchronized(lock) {
             slot.reconciling
                 ?.takeIf { it.isActive }
                 ?.let {
@@ -492,7 +596,7 @@ internal constructor(
                     } catch (_: Exception) {
                         null
                     } ?: return@launch
-                synchronized(slot) {
+                synchronized(lock) {
                     if (slot.state.value.phase == WritePhase.UNCERTAIN) {
                         slot.state.value = slot.state.value.copy(result = value)
                     }
@@ -503,12 +607,12 @@ internal constructor(
         }
     }
 
-    /** 人工确认：先补失效屏障并同步两个缓存索引，再删除 marker 并同步；失败保留提示。 */
+    /** 人工确认：先持久化失效屏障，再删除并同步 marker；失败保留提示。 */
     fun acknowledge(operationId: String): Job = scope.launch {
         val snapshot =
             synchronized(lock) {
-                val slot = slots.values.firstOrNull { it.operationId == operationId }
-                val command = commands.values.firstOrNull { it.operationId == operationId }
+                val slot = slots.active().firstOrNull { it.operationId == operationId }
+                val command = commands.active().firstOrNull { it.operationId == operationId }
                 val marker =
                     recovered.entries.firstOrNull { it.value.operationId == operationId }?.value
                 if (
@@ -527,26 +631,23 @@ internal constructor(
         try {
             if (tags.isNotEmpty()) cache.persistInvalidation(account, tags)
             val markerTags = marker?.tags ?: slot?.markerTags ?: command?.markerTags
-            if (!markerTags.isNullOrEmpty()) {
-                cache.writeQueue.run {
+            cache.writeQueue.run {
+                if (!markerTags.isNullOrEmpty()) {
                     cache.invalidationStore.markDigests(
                         account,
                         markerTags,
                         System.currentTimeMillis(),
                     )
                 }
-            }
-            cache.writeQueue.run {
                 cache.syncCacheStores()
                 store.remove(account, operationId)
-                store.sync()
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             @Suppress("UNCHECKED_CAST") val known = slot as? Slot<Any>
             if (known != null) {
-                synchronized(known) {
+                synchronized(lock) {
                     known.state.value =
                         known.state.value.copy(
                             message = error.message ?: MutationNotSubmitted,
@@ -555,7 +656,7 @@ internal constructor(
             }
             @Suppress("UNCHECKED_CAST") val knownCmd = command as? CommandSlot<Any>
             if (knownCmd != null) {
-                synchronized(knownCmd) {
+                synchronized(lock) {
                     knownCmd.state.value =
                         knownCmd.state.value.copy(
                             message = error.message ?: MutationNotSubmitted,
@@ -566,9 +667,10 @@ internal constructor(
         }
         synchronized(lock) {
             recovered.entries.removeIf { it.value.operationId == operationId }
-            for (known in slots.values) {
-                if (known.operationId != operationId) continue
-                synchronized(known) {
+            slots
+                .active()
+                .firstOrNull { it.operationId == operationId }
+                ?.let { known ->
                     known.operationId = null
                     known.pending = null
                     known.epoch++
@@ -577,16 +679,15 @@ internal constructor(
                     @Suppress("UNCHECKED_CAST") val typed = known as Slot<Any>
                     typed.state.value = WriteState()
                 }
-            }
-            for (known in commands.values) {
-                if (known.operationId != operationId) continue
-                synchronized(known) {
+            commands
+                .active()
+                .firstOrNull { it.operationId == operationId }
+                ?.let { known ->
                     known.operationId = null
                     known.pending = null
                     @Suppress("UNCHECKED_CAST")
                     (known as CommandSlot<Any>).state.value = CommandState()
                 }
-            }
         }
         publishPending()
     }
@@ -602,12 +703,18 @@ internal constructor(
         return startRecovery()
     }
 
-    fun <T : Any> beginRead(key: MutationKey<T>): MutationReadStamp {
-        val slot = slot(key)
-        return synchronized(slot) {
-            MutationReadStamp(generation, key.kind, key.target, slot.epoch, ++slot.readSequence)
-        }
-    }
+    fun <T : Any> beginRead(key: MutationKey<T>): MutationReadStamp =
+        synchronized(lock) { beginRead(slot(key)) }
+
+    private fun beginRead(slot: Slot<*>): MutationReadStamp =
+        MutationReadStamp(
+            generation,
+            slot.key.kind,
+            slot.key.target,
+            slot.epoch,
+            ++slot.readSequence,
+            slot,
+        )
 
     /**
      * A verified intermediate response owns only the active request's baseline, not a newer intent.
@@ -616,7 +723,7 @@ internal constructor(
         val writes = checkNotNull(ConfirmedWrites.current.get())
         if (!isCurrent()) throw expiredSession()
         val slot = slot(key)
-        synchronized(slot) {
+        synchronized(lock) {
             check(slot.operationId == writes.operationId && slot.inFlight)
             slot.epoch++
             slot.confirmedKnown = true
@@ -629,7 +736,7 @@ internal constructor(
     fun <T : Any> seedFromCache(key: MutationKey<T>, value: T) {
         if (!isCurrent()) return
         val slot = slot(key)
-        synchronized(slot) {
+        synchronized(lock) {
             if (
                 slot.epoch == 0L &&
                     !slot.confirmedKnown &&
@@ -647,18 +754,23 @@ internal constructor(
         value: T,
     ): Boolean {
         if (!isCurrent() || stamp.sessionGeneration != generation) return false
-        val slot = slot(key)
-        return synchronized(slot) {
+        return synchronized(lock) {
+            val slot = slots[slotKey(key.kind, key.target)] ?: return@synchronized false
             if (
                 stamp.kind != key.kind ||
                     stamp.target != key.target ||
+                    stamp.owner !== slot ||
                     stamp.epoch != slot.epoch ||
                     stamp.sequence != slot.readSequence
             )
                 return@synchronized false
-            slot.confirmedKnown = true
-            slot.requiresFreshRead = false
-            slot.state.value = slot.state.value.copy(confirmed = value)
+            require(slot.key.serializer.descriptor == key.serializer.descriptor) {
+                "The same mutation target must use the same serializer"
+            }
+            @Suppress("UNCHECKED_CAST") val typed = slot as Slot<T>
+            typed.confirmedKnown = true
+            typed.requiresFreshRead = false
+            typed.state.value = typed.state.value.copy(confirmed = value)
             true
         }
     }
@@ -675,76 +787,71 @@ internal constructor(
                         markers
                             .filter { it.phase == MarkerPhase.MAY_HAVE_SENT }
                             .sortedBy { it.startedAt }
-                    if (unconfirmed.isNotEmpty()) {
-                        val at = System.currentTimeMillis().coerceAtLeast(1L)
-                        val digests = unconfirmed.flatMap { it.tags }.distinct()
-                        if (digests.isNotEmpty()) {
-                            cache.writeQueue.run {
-                                cache.invalidationStore.markDigests(account, digests, at)
-                            }
-                        }
-                        unconfirmed.forEach { marker ->
-                            val kind = MutationKindByName[marker.kind] ?: return@forEach
+                    synchronized(lock) {
+                        for (marker in unconfirmed) {
+                            val kind = MutationKindByName[marker.kind] ?: continue
                             val id = slotKey(kind, marker.target)
-                            synchronized(lock) {
-                                recovered[id] = marker
-                                slots[id]?.let { slot ->
-                                    synchronized(slot) { applyRecovered(slot, marker) }
-                                }
-                                commands[id]?.let { cmd ->
-                                    synchronized(cmd) { applyRecoveredCommand(cmd, marker) }
-                                }
+                            recovered[id] = marker
+                            slots[id]?.let { slot ->
+                                applyRecovered(slot, marker)
+                                slots.retain(slot)
+                            }
+                            commands[id]?.let { command ->
+                                applyRecoveredCommand(command, marker)
+                                commands.retain(command)
                             }
                         }
                     }
+                    val digests = unconfirmed.flatMap { it.tags }.distinct()
+                    if (digests.isNotEmpty()) {
+                        cache.writeQueue.run {
+                            cache.invalidationStore.markDigests(
+                                account,
+                                digests,
+                                System.currentTimeMillis(),
+                            )
+                            cache.syncCacheStores()
+                        }
+                    }
+                    publishPending()
                     mutableRecoveryFailed.value = false
                     mutableReady.value = true
-                    publishPending()
                     flushPending()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                     synchronized(lock) {
-                        slots.values.forEach { slot ->
-                            synchronized(slot) {
-                                val pending = slot.takePending()
-                                if (slot.state.value.phase == WritePhase.PENDING) {
-                                    @Suppress("UNCHECKED_CAST")
-                                    (slot as Slot<Any>).state.value =
-                                        (slot as Slot<Any>)
-                                            .state
-                                            .value
-                                            .copy(
-                                                desired = null,
-                                                phase = WritePhase.REJECTED,
-                                                message = MutationRecoveryFailed,
-                                            )
-                                }
-                                pending
-                                    ?.outcome
-                                    ?.complete(
-                                        WriteOutcome.Rejected(MutationRecoveryFailed),
+                        mutableRecoveryFailed.value = true
+                        slots.active().toList().forEach { slot ->
+                            val pending = slot.takePending()
+                            if (slot.state.value.phase == WritePhase.PENDING) {
+                                @Suppress("UNCHECKED_CAST") val typed = slot as Slot<Any>
+                                typed.state.value =
+                                    typed.state.value.copy(
+                                        desired = null,
+                                        phase = WritePhase.REJECTED,
+                                        message = MutationRecoveryFailed,
                                     )
                             }
+                            pending
+                                ?.outcome
+                                ?.complete(WriteOutcome.Rejected(MutationRecoveryFailed))
                         }
-                        commands.values.forEach { cmd ->
-                            synchronized(cmd) {
-                                if (cmd.state.value.phase == WritePhase.PENDING) {
-                                    @Suppress("UNCHECKED_CAST") val typed = cmd as CommandSlot<Any>
-                                    typed.state.value =
-                                        typed.state.value.copy(
-                                            phase = WritePhase.REJECTED,
-                                            message = MutationRecoveryFailed,
-                                        )
-                                    typed.pending?.result?.complete(typed.state.value)
-                                }
-                                cmd.pending = null
+                        commands.active().toList().forEach { cmd ->
+                            if (cmd.state.value.phase == WritePhase.PENDING) {
+                                @Suppress("UNCHECKED_CAST") val typed = cmd as CommandSlot<Any>
+                                typed.state.value =
+                                    typed.state.value.copy(
+                                        phase = WritePhase.REJECTED,
+                                        message = MutationRecoveryFailed,
+                                    )
+                                typed.pending?.result?.complete(typed.state.value)
                             }
+                            cmd.pending = null
                         }
                     }
-                    mutableRecoveryFailed.value = true
-                    mutableReady.value = true
                     publishPending()
+                    mutableReady.value = true
                 }
             }
             recovering!!
@@ -752,6 +859,7 @@ internal constructor(
 
     private fun <T : Any> applyRecovered(slot: Slot<T>, marker: MutationMarker) {
         val pending = slot.takePending()
+        slot.epoch++
         slot.operationId = marker.operationId
         slot.confirmedKnown = false
         slot.markerTags = marker.tags
@@ -776,7 +884,7 @@ internal constructor(
 
     private fun <T : Any> start(slot: Slot<T>) {
         val pending =
-            synchronized(slot) {
+            synchronized(lock) {
                 if (slot.inFlight || slot.operationId != null) return
                 val next = slot.takePending() ?: return
                 slot.inFlight = true
@@ -790,20 +898,24 @@ internal constructor(
                     try {
                         !perform(slot, submission)
                     } catch (error: CancellationException) {
-                        synchronized(slot) {
+                        synchronized(lock) {
                             slot.inFlight = false
                             slot.takePending()?.outcome?.complete(WriteOutcome.NotSent)
                         }
-                        if (isCurrent() && slot.operationId == null) reject(slot, submission, error)
-                        else submission.outcome?.complete(WriteOutcome.Uncertain)
+                        if (isCurrent()) {
+                            if (slot.operationId == null)
+                                reject(slot, submission, error, notSent = true)
+                            else markUnknown(slot, submission, checkRemote = false)
+                        } else submission.outcome?.complete(WriteOutcome.Uncertain)
+                        synchronized(lock) { slots.retain(slot) }
                         throw error
                     } catch (error: Exception) {
-                        if (error.isDefiniteMutationRejection()) reject(slot, submission, error)
-                        else markUnknown(slot, submission)
+                        // A failed durability fence must never look like a server rejection.
+                        markUnknown(slot, submission)
                         true
                     }
                 latest =
-                    synchronized(slot) {
+                    synchronized(lock) {
                         slot.inFlight = false
                         if (stopLoop) {
                             slot.takePending()?.outcome?.complete(WriteOutcome.NotSent)
@@ -844,7 +956,7 @@ internal constructor(
 
     private suspend fun <T : Any> perform(slot: Slot<T>, pending: Pending<T>): Boolean {
         if (!isCurrent()) return false
-        if (synchronized(slot) { !slot.confirmedKnown || slot.requiresFreshRead }) {
+        if (synchronized(lock) { !slot.confirmedKnown || slot.requiresFreshRead }) {
             // 首次无 confirmed：立即显示提交中，强读 baseline；读失败不发送。
             val stamp = beginRead(slot.key)
             val baseline =
@@ -853,20 +965,38 @@ internal constructor(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    reject(slot, pending, error)
+                    reject(slot, pending, error, notSent = true)
                     return false
                 }
             if (!isCurrent()) return false
-            if (!publishConfirmed(slot.key, stamp, baseline)) {
-                if (synchronized(slot) { slot.pending != null }) {
+            val accepted =
+                publishConfirmed(slot.key, stamp, baseline) ||
+                    synchronized(lock) {
+                        // A tap during baseline I/O changes the intent, not the remote baseline.
+                        if (slot.pending != null && stamp.sequence == slot.readSequence) {
+                            slot.confirmedKnown = true
+                            slot.requiresFreshRead = false
+                            slot.state.value = slot.state.value.copy(confirmed = baseline)
+                            true
+                        } else false
+                    }
+            if (!accepted) {
+                if (synchronized(lock) { slot.pending != null }) {
                     pending.outcome?.complete(WriteOutcome.NotSent)
                     return true
                 }
-                if (synchronized(slot) { !slot.confirmedKnown }) {
+                if (synchronized(lock) { !slot.confirmedKnown }) {
                     reject(slot, pending, MutationRejectedException(MutationNotSubmitted))
                     return false
                 }
             }
+        }
+        synchronized(lock) {
+            if (slot.pending != null) {
+                pending.outcome?.complete(WriteOutcome.NotSent)
+                return true
+            }
+            if (slot.confirmedKnown && slot.state.value.confirmed == pending.desired) return true
         }
         val key = slot.key
         val operationId = UUID.randomUUID().toString()
@@ -888,7 +1018,7 @@ internal constructor(
             reject(slot, pending, error)
             return false
         }
-        synchronized(slot) {
+        synchronized(lock) {
             slot.operationId = operationId
             slot.markerTags = marker.tags
         }
@@ -902,9 +1032,7 @@ internal constructor(
             throw error
         } catch (error: Exception) {
             // 屏障/marker 未完成：请求未发送，回滚并明确失败。
-            cache.writeQueue.run { store.remove(account, operationId) }
-            synchronized(slot) { slot.operationId = null }
-            reject(slot, pending, error)
+            abortSubmission(slot, pending, operationId, error, notSent = true)
             return false
         }
         val writes = ConfirmedWrites(operationId)
@@ -914,23 +1042,24 @@ internal constructor(
                     pending.send(pending.desired)
                 }
             } catch (error: CancellationException) {
-                // 发送后取消：结果未知，保留 marker。
-                markUnknown(slot, pending)
                 throw error
             } catch (error: Exception) {
                 if (writes.checkpointed && isCurrent()) {
                     cache.invalidate(account, pending.tags)
                     publish(pending.tags)
                 }
-                if (error.isDefiniteMutationRejection()) {
-                    if (writes.checkpointed) {
-                        writes.persist()
-                        finishMarker(operationId, pending.tags)
-                    } else cache.writeQueue.run(syncMarkers) { store.remove(account, operationId) }
-                    synchronized(slot) { slot.operationId = null }
-                    reject(slot, pending, error)
+                val outcome = writes.failure(error)
+                if (outcome != WriteOutcome.Uncertain) {
+                    abortSubmission(
+                        slot,
+                        pending,
+                        operationId,
+                        error,
+                        outcome == WriteOutcome.NotSent,
+                    )
                     return false
                 }
+                if (writes.checkpointed) persistMarkerInvalidation(pending.tags)
                 markUnknown(slot, pending)
                 return false
             }
@@ -938,7 +1067,7 @@ internal constructor(
             pending.outcome?.complete(WriteOutcome.Uncertain)
             return false
         }
-        synchronized(slot) {
+        synchronized(lock) {
             slot.epoch++
             slot.confirmedKnown = true
             val queued = slot.pending?.desired?.takeIf { it != confirmed }
@@ -947,85 +1076,119 @@ internal constructor(
         cache.invalidate(account, pending.tags)
         publish(pending.tags)
         try {
-            writes.persist()
             finishMarker(operationId, pending.tags)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            synchronized(slot) {
-                val unsent = slot.takePending()
+            synchronized(lock) {
+                unknown(slot.state.value.phase)
                 slot.state.value =
                     WriteState(
                         confirmed = confirmed,
                         phase = WritePhase.UNCERTAIN,
                         message = MutationUncertain,
                     )
-                unsent?.outcome?.complete(WriteOutcome.NotSent)
+                slot.takePending()?.outcome?.complete(WriteOutcome.NotSent)
             }
             publishPending()
             pending.outcome?.complete(WriteOutcome.Uncertain)
             return false
         }
-        synchronized(slot) { slot.operationId = null }
+        synchronized(lock) { slot.operationId = null }
         writes.committed()
         return true
     }
 
-    private suspend fun finishMarker(operationId: String, tags: Set<CacheTag>) {
+    private suspend fun <T : Any> abortSubmission(
+        slot: Slot<T>,
+        pending: Pending<T>,
+        id: String,
+        error: Exception,
+        notSent: Boolean,
+    ) {
+        try {
+            cache.writeQueue.run { store.remove(account, id) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            markUnknown(slot, pending, checkRemote = false)
+            return
+        }
+        reject(slot, pending, error, notSent)
+    }
+
+    private suspend fun persistMarkerInvalidation(
+        tags: Set<CacheTag>,
+        operationId: String? = null,
+    ) {
         cache.writeQueue.run {
             if (tags.isNotEmpty())
-                cache.invalidationStore.mark(
-                    account,
-                    tags,
-                    System.currentTimeMillis().coerceAtLeast(1L),
-                )
+                cache.invalidationStore.mark(account, tags, System.currentTimeMillis())
             cache.syncCacheStores()
-            store.remove(account, operationId)
-            store.sync()
+            if (operationId != null) store.remove(account, operationId)
         }
     }
 
-    private fun <T : Any> markUnknown(slot: Slot<T>, pending: Pending<T>) {
-        synchronized(slot) {
+    private suspend fun finishMarker(operationId: String, tags: Set<CacheTag>) =
+        persistMarkerInvalidation(tags, operationId)
+
+    private fun unknown(previous: WritePhase) {
+        if (previous != WritePhase.UNCERTAIN) GithubMetrics.unknown()
+    }
+
+    private fun <T : Any> markUnknown(
+        slot: Slot<T>,
+        pending: Pending<T>,
+        checkRemote: Boolean = true,
+    ) {
+        synchronized(lock) {
+            unknown(slot.state.value.phase)
             slot.state.value =
                 WriteState(
                     confirmed = slot.state.value.confirmed,
-                    desired = slot.pending?.desired ?: pending.desired,
+                    desired = pending.desired,
                     phase = WritePhase.UNCERTAIN,
                     message = MutationUncertain,
                 )
         }
         publishPending()
-        if (isCurrent()) reconcile(slot.key, pending.readBack)
+        if (checkRemote && isCurrent()) reconcile(slot.key, pending.readBack)
         pending.outcome?.complete(WriteOutcome.Uncertain)
     }
 
-    private fun <T : Any> reject(slot: Slot<T>, pending: Pending<T>, error: Exception) {
+    private fun <T : Any> reject(
+        slot: Slot<T>,
+        pending: Pending<T>,
+        error: Exception,
+        notSent: Boolean = false,
+    ) {
         val message =
             when (error) {
                 is MutationLimitException -> "$MutationNotSubmitted: $MutationLimit"
-                else -> error.message ?: MutationNotSubmitted
+                else -> if (notSent) MutationNotSubmitted else error.message ?: MutationNotSubmitted
             }
-        synchronized(slot) {
+        synchronized(lock) {
             val unsent = slot.takePending()
             slot.operationId = null
             slot.epoch++
             slot.state.value =
                 WriteState(
                     confirmed = slot.state.value.confirmed,
-                    desired = unsent?.desired,
+                    desired = null,
                     phase = WritePhase.REJECTED,
                     message = message,
                 )
             unsent?.outcome?.complete(WriteOutcome.NotSent)
         }
         publishPending()
-        pending.outcome?.complete(WriteOutcome.Rejected(message))
+        pending.outcome?.complete(
+            if (notSent) WriteOutcome.NotSent else WriteOutcome.Rejected(message),
+        )
     }
 
     private fun <R : Any> startCommand(slot: CommandSlot<R>) {
         val pending =
-            synchronized(slot) {
+            synchronized(lock) {
                 if (slot.inFlight || slot.operationId != null) return
                 val next = slot.pending ?: return
                 slot.pending = null
@@ -1034,12 +1197,14 @@ internal constructor(
             }
         scope.launch {
             val id = pending.id
+            val writes = ConfirmedWrites(id)
             var prepared = false
             var mayHaveSent = false
             var committed = false
             var confirmed: R? = null
             fun finish(phase: WritePhase, message: String? = null) {
-                synchronized(slot) {
+                synchronized(lock) {
+                    if (phase == WritePhase.UNCERTAIN) unknown(slot.state.value.phase)
                     if (phase != WritePhase.UNCERTAIN) slot.operationId = null
                     slot.inFlight = false
                     slot.state.value = CommandState(confirmed, phase, message, id)
@@ -1060,7 +1225,7 @@ internal constructor(
                     )
                 cache.writeQueue.run { store.put(account, marker) }
                 prepared = true
-                synchronized(slot) {
+                synchronized(lock) {
                     slot.operationId = id
                     slot.markerTags = marker.tags
                     slot.startedAt = marker.startedAt
@@ -1069,16 +1234,13 @@ internal constructor(
                 cache.writeQueue.run(syncMarkers) {
                     store.updatePhase(account, id, MarkerPhase.MAY_HAVE_SENT)
                 }
-                val writes = ConfirmedWrites(id)
                 mayHaveSent = true
                 confirmed =
                     withContext(ConfirmedWrites.current.asContextElement(writes)) { pending.send() }
                 if (!isCurrent()) return@launch
                 cache.invalidate(account, pending.tags)
                 publish(pending.tags)
-                writes.persist()
                 finishMarker(id, pending.tags)
-                writes.committed()
                 committed = true
             } catch (error: CancellationException) {
                 if (isCurrent())
@@ -1088,12 +1250,13 @@ internal constructor(
                     )
                 throw error
             } catch (error: Exception) {
-                val rejected =
-                    !mayHaveSent || confirmed == null && error.isDefiniteMutationRejection()
+                val outcome =
+                    if (confirmed == null) writes.failure(error) else WriteOutcome.Uncertain
+                val rejected = !mayHaveSent || outcome != WriteOutcome.Uncertain
                 val cleared =
                     if (rejected && prepared) {
                         try {
-                            cache.writeQueue.run(syncMarkers) { store.remove(account, id) }
+                            cache.writeQueue.run { store.remove(account, id) }
                             true
                         } catch (cancel: CancellationException) {
                             if (isCurrent()) finish(WritePhase.UNCERTAIN, MutationNotSubmitted)
@@ -1106,6 +1269,8 @@ internal constructor(
                     finish(
                         WritePhase.REJECTED,
                         if (error is MutationLimitException) "$MutationNotSubmitted: $MutationLimit"
+                        else if (!mayHaveSent || outcome == WriteOutcome.NotSent)
+                            MutationNotSubmitted
                         else error.message ?: MutationNotSubmitted,
                     )
                 } else {
@@ -1119,6 +1284,7 @@ internal constructor(
             } finally {
                 if (committed) {
                     try {
+                        writes.committed()
                         pending.onConfirmed?.invoke(checkNotNull(confirmed))
                     } finally {
                         finish(WritePhase.IDLE)
@@ -1131,10 +1297,10 @@ internal constructor(
 
     private fun flushPending() {
         val (targets, cmdTargets) =
-            synchronized(lock) { slots.values.toList() to commands.values.toList() }
+            synchronized(lock) { slots.active().toList() to commands.active().toList() }
         targets.forEach { slot ->
             val shouldStart =
-                synchronized(slot) {
+                synchronized(lock) {
                     !slot.inFlight && slot.operationId == null && slot.pending != null
                 }
             if (shouldStart) {
@@ -1143,7 +1309,7 @@ internal constructor(
         }
         cmdTargets.forEach { slot ->
             val shouldStart =
-                synchronized(slot) {
+                synchronized(lock) {
                     !slot.inFlight && slot.operationId == null && slot.pending != null
                 }
             if (shouldStart) {
@@ -1159,8 +1325,10 @@ internal constructor(
 
     private fun publishPending() {
         synchronized(lock) {
+            slots.settle()
+            commands.settle()
             val result = ArrayList<PendingMutationSummary>()
-            for (slot in slots.values) {
+            for (slot in slots.active()) {
                 if (slot.state.value.phase != WritePhase.UNCERTAIN) continue
                 val operationId = slot.operationId ?: continue
                 result.add(
@@ -1172,7 +1340,7 @@ internal constructor(
                     ),
                 )
             }
-            for (cmd in commands.values) {
+            for (cmd in commands.active()) {
                 if (cmd.state.value.phase != WritePhase.UNCERTAIN) continue
                 val operationId = cmd.operationId ?: continue
                 result.add(
@@ -1185,7 +1353,7 @@ internal constructor(
                 )
             }
             for ((key, marker) in recovered) {
-                if (key in slots || key in commands) continue
+                if (slots[key] != null || commands[key] != null) continue
                 val kind = MutationKindByName[marker.kind] ?: MutationKind.COMMENT
                 result.add(
                     PendingMutationSummary(
@@ -1208,7 +1376,7 @@ internal constructor(
         val tags: Set<CacheTag>,
     )
 
-    private fun <T : Any> slot(key: MutationKey<T>, retain: Boolean = true): Slot<T> =
+    private fun <T : Any> slot(key: MutationKey<T>): Slot<T> =
         synchronized(lock) {
             val id = slotKey(key.kind, key.target)
             val existing = slots[id]
@@ -1219,18 +1387,18 @@ internal constructor(
                     }
                     @Suppress("UNCHECKED_CAST") (existing as Slot<T>)
                 } else {
-                    Slot(key).also { slots[id] = it }
+                    Slot(id, key).also { slots.add(it) }
                 }
-            if (retain) slot.retained = true
             recovered[id]?.let { marker ->
                 if (slot.state.value.phase != WritePhase.UNCERTAIN) {
-                    synchronized(slot) { applyRecovered(slot, marker) }
+                    applyRecovered(slot, marker)
                 }
             }
+            slots.retain(slot)
             slot
         }
 
-    private fun <R : Any> commandSlot(key: MutationKey<R>, retain: Boolean = true): CommandSlot<R> =
+    private fun <R : Any> commandSlot(key: MutationKey<R>): CommandSlot<R> =
         synchronized(lock) {
             val id = slotKey(key.kind, key.target)
             val existing = commands[id]
@@ -1241,14 +1409,14 @@ internal constructor(
                     }
                     @Suppress("UNCHECKED_CAST") (existing as CommandSlot<R>)
                 } else {
-                    CommandSlot(key).also { commands[id] = it }
+                    CommandSlot(id, key).also { commands.add(it) }
                 }
-            if (retain) slot.retained = true
             recovered[id]?.let { marker ->
                 if (slot.state.value.phase != WritePhase.UNCERTAIN) {
-                    synchronized(slot) { applyRecoveredCommand(slot, marker) }
+                    applyRecoveredCommand(slot, marker)
                 }
             }
+            commands.retain(slot)
             slot
         }
 
@@ -1266,6 +1434,7 @@ internal constructor(
         const val MutationNotSubmitted = "Not submitted"
         const val MutationLimit = "Review unconfirmed actions first"
         const val MutationRecoveryFailed = "Not submitted: unable to recover unconfirmed actions"
+        private const val IdleSlotLimit = 64
         private val MutationKindByName = MutationKind.entries.associateBy { it.name }
     }
 }

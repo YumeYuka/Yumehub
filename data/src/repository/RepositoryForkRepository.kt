@@ -12,17 +12,16 @@ import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.ForkRepositoryRequest
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
-import moe.yumeyuka.yumehub.data.auth.SessionFailures
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
+import moe.yumeyuka.yumehub.data.cache.MutationRejectedException
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
-import retrofit2.HttpException
 
 /** 与官方 ForkRepositoryInput 一致，只允许向当前个人账号创建复刻。 */
 class RepositoryForkRepository(
     private val api: GitHubApi,
     private val tokens: TokenStore,
-    private val sessionFailures: SessionFailures,
     private val cache: CachedDataRepository,
     private val graphQlApi: GitHubGraphQlApi,
 ) {
@@ -95,7 +94,11 @@ class RepositoryForkRepository(
         defaultBranchOnly: Boolean,
     ): RepositoryDto =
         request(session) {
-            require(name.isNotBlank() && name.length <= 100)
+            val exists = githubPreflight {
+                require(name.isNotBlank() && name.length <= 100)
+                nameExists(session, name)
+            }
+            if (exists) throw ForkNameTakenException()
             api.forkRepository(
                     owner,
                     repository,
@@ -121,19 +124,14 @@ class RepositoryForkRepository(
     private suspend fun <T> request(session: Session, block: suspend () -> T): T {
         currentCoroutineContext().ensureActive()
         checkSession(session)
-        val result =
-            try {
-                block()
-            } catch (error: HttpException) {
-                if (error.code() == 401 && isActive(session))
-                    sessionFailures.reportUnauthorized(session.token)
-                throw error
-            }
+        val result = block()
         currentCoroutineContext().ensureActive()
         checkSession(session)
         return result
     }
 }
+
+class ForkNameTakenException : MutationRejectedException()
 
 private val ForkNameQuery =
     """

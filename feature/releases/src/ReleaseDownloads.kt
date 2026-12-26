@@ -71,7 +71,7 @@ internal fun LazyListScope.releaseDownloads(
     val retry =
         when {
             deniedByValidation -> onRetryRevalidation
-            slots.accessDeniedError != null -> assets::refresh
+            slots.accessDeniedError != null -> slots::refresh
             pageFailure -> assets::retry
             revalidation is RevalidationState.Failed -> onRetryRevalidation
             else -> null

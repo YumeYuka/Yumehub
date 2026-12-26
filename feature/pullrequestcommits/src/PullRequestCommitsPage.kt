@@ -139,7 +139,7 @@ fun PullRequestCommitsPage(
         val revisionChanged = pageError is WorkDetailReviewChangedException
         val restart: () -> Unit = {
             viewModel.refresh()
-            pages.refresh()
+            if (revisionChanged) pages.refresh() else slots.refresh()
         }
         val currentPage = host.isCurrent
         LaunchedEffect(viewModel, head, revisionChanged, currentPage) {

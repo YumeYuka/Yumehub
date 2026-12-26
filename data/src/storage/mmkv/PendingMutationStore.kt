@@ -85,6 +85,19 @@ internal class PendingMutationStore(provider: MMKVProvider, private val json: Js
                 val next = current.toMutableList()
                 next.removeAt(index)
                 write(key, next)
+                try {
+                    storage.sync()
+                } catch (error: Exception) {
+                    // Keep the risk marker visible even if the removal could not be flushed.
+                    cache[key] = current
+                    try {
+                        write(key, current)
+                        storage.sync()
+                    } catch (restore: Exception) {
+                        if (restore !== error) error.addSuppressed(restore)
+                    }
+                    throw error
+                }
             }
         }
 

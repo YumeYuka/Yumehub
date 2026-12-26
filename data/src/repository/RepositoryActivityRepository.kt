@@ -18,6 +18,7 @@ import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 @Serializable
@@ -303,8 +304,10 @@ class RepositoryActivityRepository(
         title: String,
         body: String,
     ): Int {
-        require(repositoryId.isNotBlank() && categoryId.isNotBlank())
-        require(title.isNotBlank())
+        githubPreflight {
+            require(repositoryId.isNotBlank() && categoryId.isNotBlank())
+            require(title.isNotBlank())
+        }
         val session = GithubGraphQlSession(api, tokens, account)
         val created =
             session

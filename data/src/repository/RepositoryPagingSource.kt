@@ -2,10 +2,11 @@ package moe.yumeyuka.yumehub.data.repository
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotPage
 
@@ -19,164 +20,198 @@ class RepositoryPagingSource(
     private val query: String = "",
     private val language: String? = null,
 ) : PagingSource<Int, RepositoryDto>() {
-    private val repositoryPages = mutableMapOf<Any, Int>()
-    private var matchingRepositories: List<RepositoryDto>? = null
-    private val cursors = mutableMapOf<Int, String?>(1 to null)
-    private var session: GithubGraphQlSession? = null
-    private val usesLocalSort = sort != "updated" || query.isNotBlank() || language != null
+    private data class Order(val ids: List<String>)
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, RepositoryDto> {
-        val page = params.key ?: 1
-        return try {
-            val initial =
-                if (params is LoadParams.Refresh && page == 1) snapshot?.initialPage(pageSize)
-                else null
-            if (initial != null) {
-                recordCursor(initial)
-                if (!initial.isFresh()) {
-                    snapshot?.revalidateInBackground(
-                        this,
-                        initial,
-                        replaceUnchanged = usesLocalSort,
-                    ) {
-                        requestPage(1, force = true, record = false)
-                    }
-                }
-            }
-            val result =
-                initial
-                    ?: pageRead {
-                        requestPage(
-                            page,
-                            force =
-                                params !is LoadParams.Refresh ||
-                                    snapshot?.context?.forceRefresh != false,
-                        )
-                    }
-            currentCoroutineContext().ensureActive()
-            val uniqueRepositories =
-                synchronized(repositoryPages) {
-                    val pageKeys = mutableSetOf<Any>()
-                    result.items.filter { repository ->
-                        val key =
-                            repository.nodeId
-                                ?: repository.id
-                                ?: repository.fullName
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.lowercase(Locale.ROOT)
-                        key == null ||
-                            (pageKeys.add(key) && repositoryPages.getOrPut(key) { page } == page)
-                    }
-                }
-            LoadResult.Page(
-                data = uniqueRepositories,
-                prevKey = if (params is LoadParams.Refresh) null else result.prevKey,
-                // Until a stale sorted page is checked, the current offsets may describe a
-                // different result set. Cursor-backed pages already carry their original boundary.
-                nextKey =
-                    result.nextKey.takeUnless { usesLocalSort && initial?.isFresh() == false },
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            currentCoroutineContext().ensureActive()
-            snapshot?.discardDenied(error)
-            LoadResult.Error(error)
-        }
-    }
+    private data class Span(val start: Int, val cursors: List<String>)
 
-    private suspend fun requestPage(
-        page: Int,
-        force: Boolean,
-        record: Boolean = true,
-    ): PagingSnapshotPage<RepositoryDto> {
-        val after =
-            if (usesLocalSort) null
-            else
-                synchronized(cursors) {
-                    if (page !in cursors || page !in 1..1000) throw GithubPageException()
-                    cursors[page]
-                }
-        val load: suspend () -> PagingSnapshotPage<RepositoryDto> = {
-            // 新筛选复用同一批原始页；显式刷新才穿透缓存。
-            val refresh = force
-            var hasMoreMatches = false
-            val batch =
-                if (usesLocalSort) {
-                    val existing = matchingRepositories.takeIf { record && !(refresh && page == 1) }
-                    val matches =
-                        existing
-                            ?: repositories
-                                .matching(
-                                    account,
-                                    type,
-                                    sort,
-                                    query,
-                                    language,
-                                    // 首屏来自快照时本 Source 还没有 matches；追加不强刷整份原始列表。
-                                    force = refresh && page == 1,
-                                )
-                                .also { if (record) matchingRepositories = it }
-                    hasMoreMatches = page.toLong() * pageSize < matches.size
-                    MyRepositoriesPage(matches.repositoryPage(page, pageSize), null)
-                } else {
-                    val activeSession =
-                        session ?: repositories.session(account).also { session = it }
-                    repositories.page(activeSession, account, type, after, refresh)
-                }
-            currentCoroutineContext().ensureActive()
-            PagingSnapshotPage(
-                items = batch.items,
-                prevKey = (page - 1).takeIf { it >= 1 },
-                nextKey =
-                    (page + 1).takeIf {
-                        if (usesLocalSort) hasMoreMatches else batch.nextCursor != null
+    private val session = repositories.session(account)
+    private val usesLocalSort = sort == "stars" || sort == "full_name"
+    private var order: Order? = null
+    private val loads = Mutex()
+    private val boundaries = mutableMapOf<Int, String?>(1 to null)
+    private val rawPositions = mutableMapOf(1 to 0)
+    private val cursorOwners = mutableMapOf<String, Int>()
+    private val repositoryPages = mutableMapOf<String, Int>()
+    private val validation =
+        snapshot?.revalidateInBackground(
+            this,
+            readAnchor =
+                if (usesLocalSort) null
+                else
+                    { previous ->
+                        filteredPage(previous.page, previous.requestCursor)
                     },
-                pageSize = pageSize,
-                updatedAt = System.currentTimeMillis(),
-                page = page,
-                requestCursor = after,
-                nextCursor = batch.nextCursor,
-            )
+        ) {
+            if (usesLocalSort) sortedPage(1, null) else filteredPage(1, null)
         }
-        val context = snapshot?.context
-        val result =
-            if (context == null) load()
-            else
-                context.await(
-                    key = "page:$page:size:$pageSize:after=${after.orEmpty()}",
-                    serializer = PagingSnapshotPage.serializer(RepositoryDto.serializer()),
-                    force = force,
-                    loader = load,
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, RepositoryDto> =
+        loads.withLock {
+            val key = params.key?.takeUnless { it == 1 }
+            val page = key ?: 1
+            try {
+                session.ensureCurrent()
+                if (page !in 1..RepositoryPageLimit) throw GithubPageException()
+                val transferred = validation?.takeHandoff(key)
+                val restored =
+                    if (
+                        params is LoadParams.Refresh &&
+                            key == null &&
+                            transferred == null &&
+                            !usesLocalSort &&
+                            query.isBlank() &&
+                            language == null
+                    )
+                        snapshot?.initialPage(pageSize)
+                    else null
+                val loaded =
+                    transferred
+                        ?: restored?.let { PagingValidationPage(it) }
+                        ?: pageRead {
+                            if (usesLocalSort) sortedPage(page, if (page == 1) null else order)
+                            else {
+                                if (page !in boundaries) throw GithubPageException()
+                                filteredPage(page, boundaries[page])
+                            }
+                        }
+                currentCoroutineContext().ensureActive()
+                session.ensureCurrent()
+                val result = loaded.page
+                if (usesLocalSort) order = loaded.continuation as Order
+                else recordCursors(result, loaded.continuation as Span?, transferred != null)
+                val unique =
+                    synchronized(repositoryPages) {
+                        val local = mutableSetOf<String>()
+                        result.items.filter { item ->
+                            val id = item.nodeId ?: throw GithubPageException()
+                            local.add(id) && repositoryPages.getOrPut(id) { page } == page
+                        }
+                    }
+                LoadResult.Page(
+                    validation?.loaded(key, loaded, unique, restored == null && transferred == null)
+                        ?: unique,
+                    result.prevKey,
+                    result.nextKey,
                 )
-        if (record) recordCursor(result)
-        if (page == 1 && record) snapshot?.saveInBackground(result)
-        return result
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (validation != null) validation.loadFailed(error)
+                else snapshot?.discardDenied(error)
+                LoadResult.Error(error)
+            }
+        }
+
+    private suspend fun sortedPage(
+        page: Int,
+        existing: Order?,
+    ): PagingValidationPage<RepositoryDto> {
+        if (page != 1 && existing == null) throw GithubPageException()
+        val index =
+            existing ?: Order(repositories.sortedIds(session, account, type, sort, query, language))
+        val from = (page - 1) * pageSize
+        val end = minOf(from + pageSize, index.ids.size)
+        if (from > end || (page > 1 && from == end)) throw GithubPageException()
+        val items =
+            try {
+                repositories.byId(session, index.ids.subList(from, end))
+            } catch (error: GithubPageException) {
+                // A removed or newly inaccessible node invalidates offsets, never fill from old
+                // DTOs.
+                if (existing != null) order = null
+                throw error
+            }
+        return PagingValidationPage(
+            PagingSnapshotPage(
+                items,
+                (page - 1).takeIf { page > 1 },
+                (page + 1).takeIf { end < index.ids.size },
+                pageSize,
+                System.currentTimeMillis(),
+                page = page,
+                totalCount = index.ids.size,
+            ),
+            index,
+        )
     }
 
-    private fun recordCursor(result: PagingSnapshotPage<RepositoryDto>) {
-        if (usesLocalSort) return
-        synchronized(cursors) {
-            val page = result.page
-            val next = result.nextCursor
+    /** Empty filtered batches consume real upstream cursors, not local page numbers. */
+    private suspend fun filteredPage(
+        page: Int,
+        after: String?,
+    ): PagingValidationPage<RepositoryDto> {
+        val start = synchronized(rawPositions) { rawPositions[page] ?: throw GithubPageException() }
+        val traversed = linkedSetOf<String>()
+        var cursor = after
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val batch = repositories.page(session, account, type, cursor)
+            val next = batch.nextCursor
             if (
-                result.requestCursor != cursors[page] ||
-                    (next == null) != (result.nextKey == null) ||
-                    next != null &&
-                        (page >= 1000 || cursors.any { it.key != page + 1 && it.value == next })
+                next != null &&
+                    (!traversed.add(next) ||
+                        start + traversed.size >= RepositoryPageLimit ||
+                        synchronized(rawPositions) {
+                            cursorOwners[next]?.let { it < page } == true
+                        })
             )
                 throw GithubPageException()
-            if (page + 1 in cursors && cursors[page + 1] != next) throw GithubPageException()
-            if (next != null) cursors[page + 1] = next
+            val matches =
+                synchronized(repositoryPages) {
+                    batch.items.filter { item ->
+                        matchesRepository(item.fullName, item.language, query, language) &&
+                            (repositoryPages[item.nodeId] ?: page) >= page
+                    }
+                }
+            if (matches.isNotEmpty() || next == null) {
+                return PagingValidationPage(
+                    PagingSnapshotPage(
+                        matches,
+                        (page - 1).takeIf { page > 1 },
+                        next?.let { page + 1 },
+                        pageSize,
+                        System.currentTimeMillis(),
+                        page = page,
+                        requestCursor = after,
+                        nextCursor = next,
+                    ),
+                    if (query.isNotBlank() || language != null || traversed.size > 1)
+                        Span(start, traversed.toList())
+                    else null,
+                )
+            }
+            cursor = next
         }
     }
 
-    override fun getRefreshKey(state: PagingState<Int, RepositoryDto>): Int? = null
-}
+    private fun recordCursors(
+        result: PagingSnapshotPage<RepositoryDto>,
+        span: Span?,
+        transferred: Boolean,
+    ) {
+        val page = result.page
+        val next = result.nextCursor
+        if (transferred) boundaries[page] = result.requestCursor
+        if (
+            boundaries[page] != result.requestCursor ||
+                (next == null) != (result.nextKey == null) ||
+                page + 1 in boundaries && boundaries[page + 1] != next
+        )
+            throw GithubPageException()
+        synchronized(rawPositions) {
+            val start = span?.start ?: rawPositions[page] ?: (page - 1)
+            rawPositions[page] = start
+            val cursors = span?.cursors ?: listOfNotNull(next)
+            for (value in cursors) if (cursorOwners.getOrPut(value) { page } != page)
+                throw GithubPageException()
+            if (next != null) {
+                boundaries[page + 1] = next
+                rawPositions[page + 1] = start + cursors.size
+            }
+        }
+    }
 
-internal fun <T> List<T>.repositoryPage(page: Int, pageSize: Int): List<T> {
-    val start = ((page.toLong() - 1) * pageSize).coerceAtMost(size.toLong())
-    val end = (start + pageSize).coerceAtMost(size.toLong())
-    // 快照可能比本次排序结果存活更久，不能让 subList 把整份列表留在缓存中。
-    return List((end - start).toInt()) { this[start.toInt() + it] }
+    override fun getRefreshKey(state: PagingState<Int, RepositoryDto>): Int? =
+        validation?.refreshKey()
 }

@@ -22,6 +22,7 @@ import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
+import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.cache.WriteOutcome
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.cache.relationshipCacheTag
@@ -39,8 +40,13 @@ internal class FollowViewModel(
     private val login: String,
     private val tokens: TokenStore,
 ) : ViewModel() {
+    private val generation = tokens.sessionGeneration.value
+    private val account = tokens.accountLogin.value
+
     private fun pages(following: Boolean) =
-        Pager(FollowPagingConfig) { FollowPagingSource(api, login, following, tokens) }
+        Pager(FollowPagingConfig) {
+                FollowPagingSource(api, login, following, tokens, account, generation)
+            }
             .flow
             .cachedIn(viewModelScope)
 
@@ -73,6 +79,7 @@ internal class UserProfileViewModel(
     val followMessages = mutableFollowMessages.receiveAsFlow()
     private val confirmedProfile: ProfileDto?
         get() = resource.cached
+
     private var coordinator: MutationCoordinator? = null
     private var followObserverJob: Job? = null
     private var observedTargetLogin: String? = null
@@ -115,7 +122,7 @@ internal class UserProfileViewModel(
                 }
             }
         }
-        load()
+        load(force = false)
     }
 
     private fun followKeyFor(targetLogin: String): MutationKey<Boolean> =
@@ -161,43 +168,49 @@ internal class UserProfileViewModel(
         }
     }
 
-    fun load() {
+    fun load() = load(force = true)
+
+    fun load(force: Boolean) {
         if (loadJob?.isActive == true || repository.account != account) return
         if (login.isBlank() && nodeId == null) {
             mutableState.value = UserProfileState(unavailable = true)
             return
         }
-        readmeJob?.cancel()
+        if (!force && readmeJob?.isActive == true) return
+        if (force) readmeJob?.cancel()
         loadJob = viewModelScope.launch {
             val coord = coordinator
-            val request = resource.refresh {
-                val previous = resource.cached
-                val target = previous?.login ?: login.takeIf(String::isNotBlank)
-                val key = target?.let(::followKeyFor)
-                val stamp = key?.let { coord?.beginRead(it) }
-                val loaded = repository.loadUserForAccount(account, login, nodeId)
-                val selected = loaded.viewerIsFollowing
-                if (
-                    selected != null &&
-                        !loaded.isOrganization &&
-                        !loaded.login.equals(account, true) &&
-                        coord != null &&
-                        key != null &&
-                        stamp != null &&
-                        key.target == loaded.login.lowercase(Locale.ROOT) &&
-                        coord.publishConfirmed(key, stamp, selected)
-                ) {
-                    repository.followingResource(account, loaded.login).update(selected)
+            val request =
+                resource.refreshConfirmed(force) {
+                    val previous = resource.cached
+                    val target = previous?.login ?: login.takeIf(String::isNotBlank)
+                    val key = target?.let(::followKeyFor)
+                    val stamp = key?.let { coord?.beginRead(it) }
+                    val loaded = repository.loadUserForAccount(account, login, nodeId)
+                    val selected = loaded.viewerIsFollowing
+                    RemoteFetch.Fresh(loaded.keepReadmeFrom(previous)) {
+                        if (
+                            selected != null &&
+                                !loaded.isOrganization &&
+                                !loaded.login.equals(account, true) &&
+                                coord != null &&
+                                key != null &&
+                                stamp != null &&
+                                key.target == loaded.login.lowercase(Locale.ROOT) &&
+                                coord.publishConfirmed(key, stamp, selected)
+                        ) {
+                            repository.followingResource(account, loaded.login).update(selected)
+                        }
+                    }
                 }
-                loaded.keepReadmeFrom(previous)
-            }
             request.join()
             val profile = confirmedProfile ?: return@launch
             if (!profile.isOrganization || repository.account != account) return@launch
             val key = followKeyFor(profile.login)
-            repository.followingResource(account, profile.login).refresh {
+            repository.followingResource(account, profile.login).refreshConfirmed(force) {
                 val stamp = coord?.beginRead(key)
-                dashboard.organizationFollowing(account, profile.login).also { selected ->
+                val selected = dashboard.organizationFollowing(account, profile.login)
+                RemoteFetch.Fresh(selected) {
                     if (coord != null && stamp != null) coord.publishConfirmed(key, stamp, selected)
                 }
             }
@@ -287,7 +300,9 @@ internal class UserProfileViewModel(
                             }
                         repository.followingResource(account, profile.login).update(updated)
                         val current = resource.cached
-                        if (current != null && current.nodeId == userId && !current.isOrganization) {
+                        if (
+                            current != null && current.nodeId == userId && !current.isOrganization
+                        ) {
                             resource.update(current.withFollowing(updated))
                         }
                         updated

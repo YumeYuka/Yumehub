@@ -1,14 +1,15 @@
 package moe.yumeyuka.yumehub.data.repository
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.MutationRejectedException
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 @Serializable
@@ -36,6 +37,7 @@ class WorkItemSubscriptionRepository(
             "work-subscription.v1:$id",
             WorkItemSubscription.serializer(),
             tags = setOf(CacheTag(DataDomain.Work, null)),
+            retention = CacheRetention.Memory,
         )
 
     suspend fun load(account: String, id: String, force: Boolean = false): WorkItemSubscription {
@@ -50,17 +52,10 @@ class WorkItemSubscriptionRepository(
         id: String,
         state: String,
     ): WorkItemSubscription {
-        require(state in setOf("SUBSCRIBED", "UNSUBSCRIBED", "IGNORED"))
+        githubPreflight { require(state in setOf("SUBSCRIBED", "UNSUBSCRIBED", "IGNORED")) }
         val session = GithubGraphQlSession(api, tokens, account)
         val resource = resource(account, id)
-        val current =
-            try {
-                resource.await(force = true) { read(session, id) }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                throw MutationRejectedException(cause = error)
-            }
+        val current = githubPreflight { resource.await(force = true) { read(session, id) } }
         if (!current.canSubscribe) throw MutationRejectedException("Subscription unavailable")
         val data =
             session.execute(

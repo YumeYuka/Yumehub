@@ -45,6 +45,7 @@ fun FollowingPage(
                 pages,
                 "follow-$following",
                 initialLoading = paging.initialLoading,
+                pollWhileVisible = true,
             ) {
                 it.id?.let { id -> "id:$id" } ?: it.login?.let { login -> "login:$login" }
             }

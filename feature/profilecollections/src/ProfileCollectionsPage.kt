@@ -57,7 +57,12 @@ fun ProfileCollectionsPage(
     ) { paging ->
         val pages = paging.items
         val slots =
-            rememberPagingSlots(pages, "profile-collection", paging.initialLoading) { entry ->
+            rememberPagingSlots(
+                pages,
+                "profile-collection",
+                paging.initialLoading,
+                pollWhileVisible = true,
+            ) { entry ->
                 when (entry) {
                     is ProfileCollectionEntry.Repository ->
                         entry.value.id?.toString() ?: entry.value.fullName

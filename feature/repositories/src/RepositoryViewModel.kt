@@ -1,17 +1,16 @@
 package moe.yumeyuka.yumehub.feature.repositories
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.repository.MyRepositoriesPageSize
@@ -38,7 +37,6 @@ private fun repositoryPagingKey(filter: RepositoryFilters): String =
     "my-repositories:v4:type=${filter.type}:sort=${filter.sort}:" +
         "size=$MyRepositoriesPageSize:language=${filter.language}:query=${filter.query}"
 
-// Pager 的闲置缓存比路由活得久；工厂只捕获数据依赖和查询参数。
 private fun repositoryPages(
     repositories: MyRepositoriesRepository,
     login: String,
@@ -51,6 +49,8 @@ private fun repositoryPages(
         key,
         defaultPagingConfig(MyRepositoriesPageSize),
         tags = setOf(CacheTag(DataDomain.Repositories, "my-repositories")),
+        retention =
+            if (filter == RepositoryFilters()) CacheRetention.Snapshot else CacheRetention.InFlight,
     ) { context ->
         RepositoryPagingSource(
             repositories,
@@ -89,11 +89,6 @@ internal class RepositoryViewModel(
     private val mutableLanguages = MutableStateFlow<RepositoryLanguages?>(null)
     val languages = mutableLanguages.asStateFlow()
 
-    init {
-        // 进入页面即与首屏共用请求预取语言；菜单只读取状态。
-        loadLanguages()
-    }
-
     private fun createListing(filter: RepositoryFilters) =
         RepositoryListing(
             filter,
@@ -116,33 +111,22 @@ internal class RepositoryViewModel(
 
     fun setQuery(value: String) = changeFilters(listing.value.filters.copy(query = value.trim()))
 
-    fun refreshLanguages() {
-        loadLanguages(force = true)
-    }
-
-    fun loadLanguages(force: Boolean = false) {
-        if (
-            mutableLanguages.value is RepositoryLanguages.Loading ||
-                !force && mutableLanguages.value is RepositoryLanguages.Loaded
-        )
-            return
+    suspend fun loadLanguages() {
+        val previous = mutableLanguages.value
         mutableLanguages.value = RepositoryLanguages.Loading
-        viewModelScope.launch {
-            try {
-                val languages =
-                    withContext(Dispatchers.Default) {
-                        repositories
-                            .all(login, force = force)
-                            .mapNotNull { it.language?.takeIf(String::isNotBlank) }
-                            .toSortedSet(String.CASE_INSENSITIVE_ORDER)
-                            .toList()
-                    }
-                mutableLanguages.value = RepositoryLanguages.Loaded(languages)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                mutableLanguages.value = RepositoryLanguages.Failed
-            }
+        try {
+            if (previous == RepositoryLanguages.Failed) repositories.invalidateLanguages(login)
+            val values = repositories.languages(login)
+            currentCoroutineContext().ensureActive()
+            mutableLanguages.value = RepositoryLanguages.Loaded(values)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            mutableLanguages.value = RepositoryLanguages.Failed
+        } finally {
+            if (mutableLanguages.value == RepositoryLanguages.Loading)
+                mutableLanguages.value = previous as? RepositoryLanguages.Loaded
         }
     }
 }

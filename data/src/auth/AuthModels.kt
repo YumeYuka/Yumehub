@@ -21,11 +21,13 @@ enum class SessionRecovery {
     Expired,
 }
 
+class RejectedToken internal constructor(internal val value: String, internal val generation: Long)
+
 class SessionFailures {
-    private val unauthorized = Channel<String>(Channel.CONFLATED)
+    private val unauthorized = Channel<RejectedToken>(Channel.CONFLATED)
     val rejectedTokens = unauthorized.receiveAsFlow()
 
-    fun reportUnauthorized(token: String) {
-        unauthorized.trySend(token)
+    internal fun reportUnauthorized(token: String, generation: Long) {
+        unauthorized.trySend(RejectedToken(token, generation))
     }
 }

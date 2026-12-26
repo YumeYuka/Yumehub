@@ -60,7 +60,8 @@ fun NotificationsPage(
         viewModel,
         DataDomain.Notifications,
         pollWhileVisible = true,
-        onRefresh = viewModel::revalidate,
+        checksFreshness = true,
+        onRefresh = viewModel::checkVisible,
     )
     val host = requireNotNull(LocalAppPageHost.current)
     val bottomPadding = host.bottomPadding

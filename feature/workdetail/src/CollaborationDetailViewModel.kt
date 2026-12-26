@@ -715,8 +715,8 @@ internal class CollaborationDetailViewModel(
     /** 后台核对：只重新拉取详情与订阅，保留已加载的时间线、评论与 diff 分页。 */
     fun revalidate() {
         if (uiState.value.submitting) return
-        detail.refresh(force = true)
-        loadSubscription(force = true)
+        detail.refresh()
+        if (subscriptionJob?.isActive != true) loadSubscription(notifyFailure = false)
     }
 
     private fun observeSubscriptionSlot(coord: MutationCoordinator, subjectId: String) {

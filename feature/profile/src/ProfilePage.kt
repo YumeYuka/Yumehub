@@ -47,8 +47,10 @@ fun ProfilePage(
         DataDomain.Profile,
         DataDomain.Relationships,
         enabled = statusEditor?.blocksRefresh != true,
+        pollWhileVisible = true,
+        checksFreshness = true,
     ) {
-        viewModel.refresh()
+        viewModel.refresh(force = false)
     }
     val profile = (state as? ProfileUiState.Content)?.profile
     val readmeDocument = rememberProfileReadmeDocument(profile)

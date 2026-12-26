@@ -89,10 +89,10 @@ fun PullRequestDiffPage(route: PullRequestDiffRoute, account: String) {
                 ?: (loads.prepend as? LoadState.Error)?.error
         val revisionChanged = pageError is WorkDetailReviewChangedException
         val restart: () -> Unit =
-            remember(viewModel, pages) {
+            remember(viewModel, pages, slots, revisionChanged) {
                 {
                     viewModel.refresh()
-                    pages.refresh()
+                    if (revisionChanged) pages.refresh() else slots.refresh()
                 }
             }
         val currentPage = host.isCurrent

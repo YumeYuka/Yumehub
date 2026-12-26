@@ -72,7 +72,14 @@ fun HomePage(
         )
     var pendingSheetVisible by remember { mutableStateOf(false) }
     var acknowledgeCandidate by remember { mutableStateOf<PendingMutationSummary?>(null) }
-    PageRefreshEffect(viewModel, DataDomain.Repositories, onRefresh = viewModel::refresh)
+    PageRefreshEffect(
+        viewModel,
+        DataDomain.Repositories,
+        refreshOnFirstActivation = false,
+        pollWhileVisible = true,
+        checksFreshness = true,
+        onRefresh = viewModel::refresh,
+    )
     val work: HomeWorkViewModel = koinViewModel()
     val currentLayout by work.layout.collectAsStateWithLifecycle()
     var draftOrder by rememberSaveable(login) { mutableStateOf(emptyList<String>()) }

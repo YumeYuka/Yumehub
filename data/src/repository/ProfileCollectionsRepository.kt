@@ -13,13 +13,14 @@ import kotlinx.serialization.json.put
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.api.dto.UserDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
-import moe.yumeyuka.yumehub.data.cache.MutationRejectedException
 import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.cache.relationshipCacheTag
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 class ProfileCollectionsRepository(
@@ -56,14 +57,7 @@ class ProfileCollectionsRepository(
                     after.sorted(),
                     setOf(CacheTag(DataDomain.Repositories, null)),
                     send = {
-                        val remote =
-                            try {
-                                repositoryListIds(account, id)
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (error: Exception) {
-                                throw MutationRejectedException(cause = error)
-                            }
+                        val remote = githubPreflight { repositoryListIds(account, id) }
                         val next = (remote - removed) + added
                         if (remote == next) remote.sorted()
                         else updateRepositoryLists(account, id, next)
@@ -144,6 +138,9 @@ class ProfileCollectionsRepository(
                         else "stars:${login.lowercase(Locale.ROOT)}",
                     ),
                 ),
+            retention =
+                if (account.equals(login, true) && query.isBlank()) CacheRetention.Snapshot
+                else CacheRetention.InFlight,
         )
 
     fun userListsTag(login: String) =
@@ -377,8 +374,17 @@ class ProfileCollectionsRepository(
         searchQuery: String? = null,
         serializer: KSerializer<T>,
         tags: Set<CacheTag> = emptySet(),
+        retention: CacheRetention = CacheRetention.InFlight,
     ): Flow<PagingData<T>> =
-        githubGraphQlPager(account, key, paging, identity, serializer = serializer, tags = tags) {
+        githubGraphQlPager(
+            account,
+            key,
+            paging,
+            identity,
+            serializer = serializer,
+            tags = tags,
+            retention = retention,
+        ) {
             val session = GithubGraphQlSession(api, tokenStore, account)
             val loginVariable = if (root == "viewer") "" else "\u0024login: String!, "
             val loginArgument = if (root == "viewer") "" else "(login: \u0024login)"

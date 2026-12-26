@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
  * 缓存磁盘写入的单写队列。
  *
  * - 关键消息（失效屏障、marker）使用容量 128 的有界 Channel 挂起提交，绝不阻塞 UI 线程或丢弃。
- * - 可重建快照使用最多 128 个不同 key 的有界合并表保存最新尚未开始项，超额优先淘汰最早的可重建项。
+ * - 可重建快照仅排队弱引用和版本，保留最多 16 个不同 key，两个编码任务各自等提交完成再取下一项。
  * - 每轮优先处理所有已就绪的关键消息，再处理一个快照。
  */
 internal class CacheWriteQueue(private val scope: CoroutineScope) {
@@ -28,6 +28,11 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val encoding = Channel<Unit>(2)
     private val snapshots = LinkedHashMap<String, suspend () -> (suspend () -> Unit)?>()
+    private var encodingCount = 0
+    private var idle: CompletableDeferred<Unit>? = null
+    internal val queuedCount: Int
+        get() = synchronized(snapshots) { snapshots.size }
+
     private var closed = false
 
     init {
@@ -37,7 +42,11 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
                     val prepare =
                         synchronized(snapshots) {
                             val iterator = snapshots.values.iterator()
-                            if (iterator.hasNext()) iterator.next().also { iterator.remove() }
+                            if (iterator.hasNext())
+                                iterator.next().also {
+                                    iterator.remove()
+                                    encodingCount++
+                                }
                             else null
                         } ?: break
                     try {
@@ -50,6 +59,11 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
                         currentCoroutineContext().ensureActive()
                     } catch (_: Exception) {
                         // A rebuildable snapshot is never a prerequisite for a read or mutation.
+                    } finally {
+                        synchronized(snapshots) {
+                            encodingCount--
+                            signalIdle()
+                        }
                     }
                 }
             }
@@ -92,10 +106,30 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
         synchronized(snapshots) {
             if (closed) return
             snapshots.remove(key)
-            if (snapshots.size == 128) snapshots.remove(snapshots.keys.first())
+            if (snapshots.size == 16) {
+                snapshots.remove(snapshots.keys.first())
+                GithubMetrics.rejected()
+            }
             snapshots[key] = prepare
         }
         encoding.trySend(Unit)
+    }
+
+    private fun signalIdle() {
+        if (snapshots.isEmpty() && encodingCount == 0) {
+            val waiter = idle
+            idle = null
+            waiter?.complete(Unit)
+        }
+    }
+
+    internal suspend fun awaitIdle() {
+        val waiter =
+            synchronized(snapshots) {
+                if (snapshots.isEmpty() && encodingCount == 0) return
+                idle ?: CompletableDeferred<Unit>().also { idle = it }
+            }
+        waiter.await()
     }
 
     suspend fun run(sync: (() -> Unit)? = null, block: suspend () -> Unit) {
@@ -119,6 +153,7 @@ internal class CacheWriteQueue(private val scope: CoroutineScope) {
         synchronized(snapshots) {
             closed = true
             snapshots.clear()
+            signalIdle()
         }
         critical.close()
         ready.close()

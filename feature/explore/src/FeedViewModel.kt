@@ -22,7 +22,6 @@ import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.data.auth.AuthRepository
 import moe.yumeyuka.yumehub.data.auth.AuthSession
 import moe.yumeyuka.yumehub.data.cache.CacheTag
-import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.MutationKey
@@ -49,7 +48,6 @@ internal fun FeedEventDto.cardKey(): String? =
 internal class FeedViewModel(
     auth: AuthRepository,
     private val pagingRepository: PagingRepository,
-    private val cache: CachedDataRepository,
     private val repositoryContent: RepositoryContentRepository,
     private val settings: SettingsStore,
     private val dashboard: DashboardFeedRepository,
@@ -479,43 +477,17 @@ internal class FeedViewModel(
     private fun repositoryResource(account: String, owner: String, name: String) =
         repositoryContent.details(account, owner, name)
 
-    private fun userResource(account: String, login: String) =
-        cache.resource(
-            account,
-            "user:${login.lowercase(java.util.Locale.ROOT)}",
-            UserDto.serializer(),
-            tags = setOf(CacheTag(DataDomain.Profile, login.lowercase(java.util.Locale.ROOT))),
-        )
-
     private fun starredResource(account: String, owner: String, name: String) =
-        cache.resource(
-            account,
-            "starred-state:${owner.lowercase(java.util.Locale.ROOT)}/${name.lowercase(java.util.Locale.ROOT)}",
-            Boolean.serializer(),
-            tags = setOf(relationshipCacheTag("${owner.lowercase()}/${name.lowercase()}")),
-        )
+        dashboard.starredResource(account, "$owner/$name")
 
     private fun followingResource(account: String, login: String) =
-        cache.resource(
-            account,
-            "following-state:${login.lowercase(java.util.Locale.ROOT)}",
-            Boolean.serializer(),
-            tags = setOf(relationshipCacheTag(login)),
-        )
-
-    private fun contributorsResource(account: String, owner: String, name: String) =
-        cache.resource(
-            account,
-            "contributors-count:${owner.lowercase(java.util.Locale.ROOT)}/${name.lowercase(java.util.Locale.ROOT)}",
-            Int.serializer(),
-            tags = setOf(repositoryCacheTag(owner, name)),
-        )
+        dashboard.followingResource(account, login)
 
     private fun cachedCard(account: String, event: FeedEventDto): FeedCardState? {
         val key = event.cardKey() ?: return null
         if (key.startsWith("user:")) {
             val login = key.removePrefix("user:")
-            val user = userResource(account, login).cached ?: event.payload.target ?: return null
+            val user = event.payload.target ?: return null
             return projectCardWithSlot(
                 account,
                 key,
@@ -541,9 +513,7 @@ internal class FeedViewModel(
                 subjectId = event.subjectId,
                 work = event.workItem(),
                 selected = starredResource(account, owner, name).cached ?: event.viewerSelected,
-                contributorsCount =
-                    contributorsResource(account, owner, name).cached?.takeIf { it >= 0 }
-                        ?: event.contributorsCount,
+                contributorsCount = event.contributorsCount,
             ),
         )
     }

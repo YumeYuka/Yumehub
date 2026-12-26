@@ -73,6 +73,7 @@ internal fun ReleaseVersionSheet(
                 (revalidationState as? RevalidationState.Failed)
                     ?.error
                     ?.invalidatesCachedContent() == true,
+            revalidationFlow = revalidation,
         ) {
             it.id
         }
@@ -97,7 +98,7 @@ internal fun ReleaseVersionSheet(
         (pages?.loadState?.refresh as? LoadState.Error)?.error
             ?: (pages?.loadState?.append as? LoadState.Error)?.error
     val retry: () -> Unit = {
-        if (slots?.accessDeniedError != null) pages?.refresh() else pages?.retry()
+        if (slots?.accessDeniedError != null) slots.refresh() else pages?.retry()
     }
     val initialLoading =
         pages == null ||

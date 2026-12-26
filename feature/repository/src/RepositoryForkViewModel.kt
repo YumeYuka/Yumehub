@@ -18,8 +18,8 @@ import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
-import moe.yumeyuka.yumehub.data.cache.MutationRejectedException
 import moe.yumeyuka.yumehub.data.cache.WritePhase
+import moe.yumeyuka.yumehub.data.repository.ForkNameTakenException
 import moe.yumeyuka.yumehub.data.repository.RepositoryForkRepository
 import moe.yumeyuka.yumehub.data.storage.mmkv.CommentDraftStore
 import moe.yumeyuka.yumehub.locale.CurrentAppStrings
@@ -56,8 +56,6 @@ internal data class RepositoryForkState(
                 !uncertain &&
                 nameStatus == ForkNameStatus.Available
 }
-
-private class ForkNameTakenException : MutationRejectedException()
 
 internal class RepositoryForkViewModel(
     private val source: RepositoryForkRepository,
@@ -232,10 +230,6 @@ internal class RepositoryForkViewModel(
                     onConfirmed = { store.removeIfUnchanged(account, storedKey, encoded) },
                     send = {
                         try {
-                            // 再检查一次，避免表单停留期间名称被其他客户端占用；此预检明确拒绝，不作已存在确认。
-                            if (source.nameExists(currentSession, state.name)) {
-                                throw ForkNameTakenException()
-                            }
                             source.create(
                                 currentSession,
                                 owner,

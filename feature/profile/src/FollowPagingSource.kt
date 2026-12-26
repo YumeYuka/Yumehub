@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
+import moe.yumeyuka.yumehub.data.api.executeInSession
+import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 internal const val FollowPageSize = 30
@@ -24,18 +26,19 @@ internal class FollowPagingSource(
     private val login: String,
     private val following: Boolean,
     private val tokens: TokenStore,
+    private val account: String,
+    private val generation: Long,
 ) : PagingSource<String, FollowUser>() {
-    private val account = tokens.accountLogin.value
-    private val generation = tokens.sessionGeneration.value
-
     override fun getRefreshKey(state: PagingState<String, FollowUser>): String? = null
 
     override suspend fun load(params: LoadParams<String>): LoadResult<String, FollowUser> =
         try {
-            tokens.requireSession(account, generation)
             val field = if (following) "following" else "followers"
             val response =
-                api.execute(
+                api.executeInSession(
+                    tokens,
+                    account,
+                    generation,
                     GraphQlRequest(
                         query =
                             """query FollowList(${'$'}login: String!, ${'$'}first: Int!, ${'$'}after: String) {
@@ -53,18 +56,19 @@ internal class FollowPagingSource(
                             },
                     ),
                 )
-            tokens.requireSession(account, generation)
+            fun missing(message: String) =
+                IllegalStateException(
+                    message,
+                    response.errors
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { GithubPageException(errors = it) },
+                )
             // GraphQL 的部分错误不应抹掉同一页里仍可用的用户或空节点位置。
-            val data =
-                response.data as? JsonObject ?: throw IllegalStateException("Missing follow data")
-            val user =
-                data["user"] as? JsonObject ?: throw IllegalStateException("Missing follow user")
+            val data = response.data as? JsonObject ?: throw missing("Missing follow data")
+            val user = data["user"] as? JsonObject ?: throw missing("Missing follow user")
             val connection =
-                user[field] as? JsonObject
-                    ?: throw IllegalStateException("Missing follow connection")
-            val entries =
-                connection["nodes"] as? JsonArray
-                    ?: throw IllegalStateException("Missing follow nodes")
+                user[field] as? JsonObject ?: throw missing("Missing follow connection")
+            val entries = connection["nodes"] as? JsonArray ?: throw missing("Missing follow nodes")
             val nodes = entries.map { node ->
                 val obj = node as? JsonObject
                 fun value(key: String) =
@@ -80,14 +84,13 @@ internal class FollowPagingSource(
                         },
                 )
             }
-            val info =
-                connection["pageInfo"] as? JsonObject
-                    ?: throw IllegalStateException("Missing page info")
+            val info = connection["pageInfo"] as? JsonObject ?: throw missing("Missing page info")
             val hasNext =
                 (info["hasNextPage"] as? JsonPrimitive)?.booleanOrNull
-                    ?: throw IllegalStateException("Missing next-page state")
+                    ?: throw missing("Missing next-page state")
             val next = (info["endCursor"] as? JsonPrimitive)?.contentOrNull
             check(!hasNext || (!next.isNullOrBlank() && next != params.key))
+            tokens.requireSession(account, generation)
             LoadResult.Page(nodes, prevKey = null, nextKey = if (hasNext) next else null)
         } catch (e: CancellationException) {
             throw e

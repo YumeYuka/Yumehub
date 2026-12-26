@@ -7,6 +7,7 @@ import moe.yumeyuka.yumehub.data.api.dto.ProfileSocialAccountDto
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryLicenseDto
 import moe.yumeyuka.yumehub.data.markdown.GithubMarkdownRequest
+import moe.yumeyuka.yumehub.data.network.GithubGeneration
 import moe.yumeyuka.yumehub.data.network.SingleSubmission
 import okhttp3.ResponseBody
 import retrofit2.Call
@@ -127,24 +128,30 @@ interface GitHubApi {
     ): Call<ResponseBody>
 
     @GET("user")
-    suspend fun editableProfile(@Header("Authorization") authorization: String): EditableProfile
+    suspend fun editableProfile(
+        @Header("Authorization") authorization: String,
+        @Tag generation: GithubGeneration,
+    ): EditableProfile
 
     @PATCH("user")
     suspend fun updateProfile(
         @Header("Authorization") authorization: String,
         @Body changes: JsonObject,
+        @Tag generation: GithubGeneration,
         @Tag policy: SingleSubmission = SingleSubmission,
     ): EditableProfile
 
     @GET("user/social_accounts")
     suspend fun socialAccounts(
         @Header("Authorization") authorization: String,
+        @Tag generation: GithubGeneration,
     ): List<ProfileSocialAccountDto>
 
     @POST("user/social_accounts")
     suspend fun addSocialAccount(
         @Header("Authorization") authorization: String,
         @Body body: JsonObject,
+        @Tag generation: GithubGeneration,
         @Tag policy: SingleSubmission = SingleSubmission,
     ): List<ProfileSocialAccountDto>
 
@@ -152,13 +159,18 @@ interface GitHubApi {
     suspend fun removeSocialAccount(
         @Header("Authorization") authorization: String,
         @Body body: JsonObject,
+        @Tag generation: GithubGeneration,
         @Tag policy: SingleSubmission = SingleSubmission,
     )
 
     @SkipCallbackExecutor
     @Streaming
     @POST("markdown")
-    fun renderMarkdown(@Body request: GithubMarkdownRequest): Call<ResponseBody>
+    fun renderMarkdown(
+        @Body request: GithubMarkdownRequest,
+        @Header("Authorization") authorization: String,
+        @Tag generation: GithubGeneration,
+    ): Call<ResponseBody>
 
     @POST("repos/{owner}/{repo}/forks")
     suspend fun forkRepository(

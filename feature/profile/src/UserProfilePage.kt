@@ -54,8 +54,11 @@ fun UserProfilePage(
         DataDomain.Relationships,
         refreshOnFirstActivation = false,
         enabled = !state.followSubmitting,
-        onRefresh = viewModel::load,
-    )
+        pollWhileVisible = true,
+        checksFreshness = true,
+    ) {
+        viewModel.load(force = false)
+    }
     val targetLogin = state.profile?.login ?: login
     val openExternal = rememberExternalUriHandler()
     val context = LocalContext.current

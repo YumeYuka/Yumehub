@@ -1,12 +1,11 @@
 package moe.yumeyuka.yumehub.data.repository
 
 import java.util.Locale
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.core.model.ExploreCategory
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.*
+import moe.yumeyuka.yumehub.data.api.executeInSession
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 /** 探索搜索只取列表展示与导航字段；正文由详情页按需读取。 */
@@ -15,10 +14,20 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
         query: String,
         organizations: Boolean,
         after: String?,
+        account: String,
+        pagingContext: PagingContext? = null,
     ): SearchSlice<UserDto> {
         val qualifier = if (organizations) "type:org" else "type:user"
         val result =
-            connection("ExploreActors", ActorSearchQuery, "$query $qualifier", after, "search")
+            connection(
+                "ExploreActors",
+                ActorSearchQuery,
+                "$query $qualifier",
+                after,
+                "search",
+                account,
+                pagingContext,
+            )
         val expected = if (organizations) "Organization" else "User"
         val actors =
             result
@@ -39,9 +48,22 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
         )
     }
 
-    suspend fun code(query: String, after: String?): SearchSlice<SearchCodeFile> =
+    suspend fun code(
+        query: String,
+        after: String?,
+        account: String,
+        pagingContext: PagingContext? = null,
+    ): SearchSlice<SearchCodeFile> =
         parseSearchCode(
-            connection("GlobalCodeSearch", CodeSearchQuery, query, after, "codeSearch"),
+            connection(
+                "GlobalCodeSearch",
+                CodeSearchQuery,
+                query,
+                after,
+                "codeSearch",
+                account,
+                pagingContext,
+            ),
             after,
         )
 
@@ -51,9 +73,13 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
         query: String,
         after: String?,
         field: String,
+        account: String,
+        pagingContext: PagingContext?,
     ): JsonObject {
         val response =
-            api.execute(
+            execute(
+                account,
+                pagingContext,
                 GraphQlRequest(
                     document,
                     buildJsonObject {
@@ -63,7 +89,6 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
                     operation,
                 ),
             )
-        currentCoroutineContext().ensureActive()
         if (response.errors.isNotEmpty()) throw DashboardFeedException(response.errors)
         return (response.data as? JsonObject)?.get(field) as? JsonObject
             ?: throw DashboardFeedException()
@@ -73,10 +98,9 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
         query: String,
         category: ExploreCategory,
         after: String?,
-        account: String? = null,
+        account: String,
+        pagingContext: PagingContext? = null,
     ): GraphQlSearchPage {
-        val generation = tokens.responseCacheSession.generation
-        val headers = account?.let { tokens.authorization(it, generation) }.orEmpty()
         val repositories = category == ExploreCategory.Repositories
         val qualified =
             when (category) {
@@ -87,7 +111,9 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
             }
         val response =
             traceExplore("Explore.search") {
-                api.execute(
+                execute(
+                    account,
+                    pagingContext,
                     GraphQlRequest(
                         SearchQuery,
                         buildJsonObject {
@@ -97,12 +123,20 @@ class GraphQlSearchRepository(private val api: GitHubGraphQlApi, private val tok
                         },
                         "ExploreSearch",
                     ),
-                    headers = headers,
                 )
             }
-        currentCoroutineContext().ensureActive()
-        if (account != null) tokens.requireSession(account, generation)
         return parseGraphQlSearch(response, after, repositories)
+    }
+
+    private suspend fun execute(
+        account: String,
+        pagingContext: PagingContext?,
+        request: GraphQlRequest,
+    ): GraphQlResponse {
+        val generation = tokens.sessionGeneration.value
+        // Capture first so a retired source cannot adopt a newer generation after the check.
+        pagingContext?.ensureCurrent()
+        return api.executeInSession(tokens, account, generation, request)
     }
 }
 

@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import moe.yumeyuka.yumehub.data.api.GitHubApi
+import moe.yumeyuka.yumehub.data.network.GithubGeneration
 import moe.yumeyuka.yumehub.data.network.SingleSubmission
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -25,12 +26,14 @@ class ProfileApiTest {
         val url = "https://example.org/me"
         val payload = json.parseToJsonElement("""{"account_urls":["$url"]}""").jsonObject
         val methods = mutableListOf<String>()
+        val generation = GithubGeneration(7)
         val client =
             OkHttpClient.Builder()
                 .addInterceptor { chain ->
                     val request = chain.request()
                     methods.add(request.method)
                     assertEquals("/user/social_accounts", request.url.encodedPath)
+                    assertEquals(generation, request.tag(GithubGeneration::class.java))
                     if (request.method != "GET") {
                         assertSame(SingleSubmission, request.tag(SingleSubmission::class.java))
                         val buffer = Buffer()
@@ -61,9 +64,9 @@ class ProfileApiTest {
                 .addConverterFactory(json.asConverterFactory(type))
                 .build()
                 .create(GitHubApi::class.java)
-        assertEquals(url, api.socialAccounts("test").single().url)
-        assertEquals(url, api.addSocialAccount("test", payload).single().url)
-        api.removeSocialAccount("test", payload)
+        assertEquals(url, api.socialAccounts("test", generation).single().url)
+        assertEquals(url, api.addSocialAccount("test", payload, generation).single().url)
+        api.removeSocialAccount("test", payload, generation)
         assertEquals(listOf("GET", "POST", "DELETE"), methods)
     }
 }

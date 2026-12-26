@@ -2,6 +2,7 @@ package moe.yumeyuka.yumehub.data.repository
 
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -22,17 +23,20 @@ import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryOwnerDto
-import moe.yumeyuka.yumehub.data.auth.SessionFailures
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
+import moe.yumeyuka.yumehub.data.cache.MutationKey
+import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.MutationRejectedException
+import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.cache.relationshipCacheTag
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
 import moe.yumeyuka.yumehub.data.network.SingleSubmission
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
-import retrofit2.HttpException
 
 @Serializable
 data class ForkParent(
@@ -46,6 +50,8 @@ data class DashboardPinsSnapshot(
     val ids: List<String>,
     val repositories: List<RepositoryDto>,
 )
+
+@Serializable data class RepoSubscriptionPayload(val value: String, val types: List<String>)
 
 @Serializable
 data class RepositoryOverview(
@@ -82,6 +88,16 @@ internal fun CachedDataRepository.overviewResource(account: String, owner: Strin
         "repository-home-v4:${owner.lowercase(Locale.ROOT)}/${name.lowercase(Locale.ROOT)}",
         RepositoryOverview.serializer(),
         tags = setOf(repositoryCacheTag(owner, name)),
+        retention = CacheRetention.Snapshot,
+    )
+
+internal fun CachedDataRepository.starredState(account: String, slug: String) =
+    resource(
+        account,
+        "starred-state:${slug.lowercase(Locale.ROOT)}",
+        Boolean.serializer(),
+        tags = setOf(relationshipCacheTag(slug)),
+        retention = CacheRetention.Memory,
     )
 
 /** 仓库首页的关系、统计与管理操作；正文、目录仍由 RepositoryContentRepository 提供。 */
@@ -91,7 +107,6 @@ class RepositoryOverviewRepository(
     private val tokens: TokenStore,
     private val contents: RepositoryContentRepository,
     private val favorites: HomeFavoritesRepository,
-    private val sessionFailures: SessionFailures,
 ) {
     private val pinsMutex = Mutex()
     val account: String
@@ -99,6 +114,32 @@ class RepositoryOverviewRepository(
 
     fun resource(account: String, owner: String, name: String) =
         cache.overviewResource(account, owner, name)
+
+    fun refresh(account: String, owner: String, name: String, force: Boolean = false): Job =
+        resource(account, owner, name).refreshConfirmed(force) {
+            val coordinator = mutations(account)
+            val slug = "${owner.lowercase(Locale.ROOT)}/${name.lowercase(Locale.ROOT)}"
+            val starKey = MutationKey(MutationKind.STAR, slug, Boolean.serializer())
+            val subscriptionKey =
+                MutationKey(
+                    MutationKind.REPO_SUBSCRIPTION,
+                    slug,
+                    RepoSubscriptionPayload.serializer(),
+                )
+            val starStamp = coordinator.beginRead(starKey)
+            val subscriptionStamp = coordinator.beginRead(subscriptionKey)
+            val overview = load(account, owner, name)
+            RemoteFetch.Fresh(overview) {
+                coordinator.publishConfirmed(starKey, starStamp, overview.starred)
+                overview.subscription?.let {
+                    coordinator.publishConfirmed(
+                        subscriptionKey,
+                        subscriptionStamp,
+                        RepoSubscriptionPayload(it, overview.subscriptionTypes.sorted()),
+                    )
+                }
+            }
+        }
 
     suspend fun load(account: String, owner: String, name: String): RepositoryOverview {
         val session = session(account)
@@ -111,7 +152,9 @@ class RepositoryOverviewRepository(
                     put("name", name)
                 },
             )
-        return parseRepositoryOverview(data.requiredObject("repository"))
+        return parseRepositoryOverview(data.overviewRepository()).also {
+            checkSession(session)
+        }
     }
 
     /** 页面绑定时提前取得会话级写协调器；未取得前只暂停依赖它的写控件。 */
@@ -128,12 +171,13 @@ class RepositoryOverviewRepository(
         name: String,
         selected: Boolean,
     ): RepositoryOverview {
+        val session = session(account)
         val resource = resource(account, owner, name)
-        val state = resource.cached ?: throw RepositoryOverviewException()
+        val state = githubPreflight { resource.cached ?: throw RepositoryOverviewException() }
         val field = if (selected) "addStar" else "removeStar"
         val data =
             execute(
-                session(account),
+                session,
                 "mutation RepositoryStar(${'$'}id: ID!) { $field(input: {starrableId: ${'$'}id}) { starrable { id viewerHasStarred ... on Repository { stargazerCount } } } }",
                 buildJsonObject { put("id", state.id) },
                 true,
@@ -146,20 +190,11 @@ class RepositoryOverviewRepository(
                 starred = actual,
                 stars = result.requiredInt("stargazerCount"),
             )
-        resource.update(updated)
-        cache
-            .resource(
-                account,
-                "starred-state:${owner.lowercase(Locale.ROOT)}/${name.lowercase(Locale.ROOT)}",
-                Boolean.serializer(),
-                tags =
-                    setOf(
-                        relationshipCacheTag(
-                            "${owner.lowercase(Locale.ROOT)}/${name.lowercase(Locale.ROOT)}",
-                        ),
-                    ),
-            )
-            .update(actual)
+        synchronized(tokens.responseCacheSession.lock) {
+            checkSession(session)
+            resource.update(updated)
+            cache.starredState(account, "$owner/$name").update(actual)
+        }
         return updated
     }
 
@@ -170,19 +205,22 @@ class RepositoryOverviewRepository(
         value: String,
         types: Set<String> = emptySet(),
     ): RepositoryOverview {
-        require(value in setOf("UNSUBSCRIBED", "SUBSCRIBED", "IGNORED", "CUSTOM"))
-        require(
-            types.all {
-                it in setOf("DISCUSSION", "ISSUE", "PULL_REQUEST", "RELEASE", "SECURITY_ALERT")
-            },
-        )
-        require(value == "CUSTOM" || types.isEmpty())
-        require(value != "CUSTOM" || types.isNotEmpty())
+        githubPreflight {
+            require(value in setOf("UNSUBSCRIBED", "SUBSCRIBED", "IGNORED", "CUSTOM"))
+            require(
+                types.all {
+                    it in setOf("DISCUSSION", "ISSUE", "PULL_REQUEST", "RELEASE", "SECURITY_ALERT")
+                },
+            )
+            require(value == "CUSTOM" || types.isEmpty())
+            require(value != "CUSTOM" || types.isNotEmpty())
+        }
+        val session = session(account)
         val resource = resource(account, owner, name)
-        val state = resource.cached ?: throw RepositoryOverviewException()
+        val state = githubPreflight { resource.cached ?: throw RepositoryOverviewException() }
         val data =
             execute(
-                session(account),
+                session,
                 RepositorySubscriptionMutation,
                 buildJsonObject {
                     put("id", state.id)
@@ -202,24 +240,28 @@ class RepositoryOverviewRepository(
                 subscription = actual,
                 subscriptionTypes = result.subscriptionTypes(),
             )
-        resource.update(updated)
-        cache.invalidateAndPersist(account, setOf(CacheTag(DataDomain.Work, null)))
-        cache.changes(account).publish(DataDomain.Work, DataDomain.Notifications)
+        synchronized(tokens.responseCacheSession.lock) {
+            checkSession(session)
+            resource.update(updated)
+            cache.invalidateAndPersist(account, setOf(CacheTag(DataDomain.Work, null)))
+            cache.changes(account).publish(DataDomain.Work, DataDomain.Notifications)
+        }
         return updated
     }
 
     suspend fun readDescription(account: String, owner: String, name: String): String {
+        val session = session(account)
         val node =
             execute(
-                    session(account),
+                    session,
                     "query RepositoryDescriptionRead(\$owner: String!, \$name: String!) { repository(owner: \$owner, name: \$name) { description } }",
                     buildJsonObject {
                         put("owner", owner)
                         put("name", name)
                     },
                 )
-                .requiredObject("repository")
-        return node.confirmedDescription()
+                .overviewRepository()
+        return node.confirmedDescription().also { checkSession(session) }
     }
 
     suspend fun saveDescription(
@@ -228,27 +270,55 @@ class RepositoryOverviewRepository(
         name: String,
         description: String,
     ): String {
+        val session = session(account)
         val resource = resource(account, owner, name)
-        val state = resource.cached ?: throw RepositoryOverviewException()
-        check(state.canEditDescription)
+        val id = githubPreflight {
+            val expectedId = resource.cached?.id ?: throw RepositoryOverviewException()
+            val current =
+                execute(
+                        session,
+                        """
+                        query RepositoryDescriptionPreflight(${'$'}owner: String!, ${'$'}name: String!) {
+                            repository(owner: ${'$'}owner, name: ${'$'}name) {
+                                id viewerPermission isArchived
+                            }
+                        }
+                        """
+                            .trimIndent(),
+                        buildJsonObject {
+                            put("owner", owner)
+                            put("name", name)
+                        },
+                    )
+                    .overviewRepository()
+            check(
+                current.requiredText("id") == expectedId &&
+                    current.text("viewerPermission") == "ADMIN" &&
+                    !current.requiredBoolean("isArchived"),
+            )
+            expectedId
+        }
         val details = contents.details(account, owner, name)
         val data =
             execute(
-                session(account),
+                session,
                 "mutation RepositoryDescription(${'$'}id: ID!, ${'$'}description: String!) { updateRepository(input: {repositoryId: ${'$'}id, description: ${'$'}description}) { repository { id description } } }",
                 buildJsonObject {
-                    put("id", state.id)
+                    put("id", id)
                     put("description", description)
                 },
                 true,
             )
         val result = data.requiredObject("updateRepository").requiredObject("repository")
-        if (result.requiredText("id") != state.id) throw RepositoryOverviewException()
+        if (result.requiredText("id") != id) throw RepositoryOverviewException()
         val actual = result.confirmedDescription()
-        details.cached?.let { details.update(it.copy(description = actual)) }
-            ?: details.invalidate()
-        cache.invalidateAndPersist(account, setOf(repositoryCacheTag(owner, name)))
-        cache.changes(account).publish(DataDomain.Repositories)
+        synchronized(tokens.responseCacheSession.lock) {
+            checkSession(session)
+            details.cached?.let { details.update(it.copy(description = actual)) }
+                ?: details.invalidate()
+            cache.invalidateAndPersist(account, setOf(repositoryCacheTag(owner, name)))
+            cache.changes(account).publish(DataDomain.Repositories)
+        }
         return actual
     }
 
@@ -288,11 +358,11 @@ class RepositoryOverviewRepository(
         metadata: List<RepositoryDto>,
         update: (List<String>) -> List<String>,
     ): List<String> {
-        val session = writeSession(account)
+        val session = session(account)
         val favoritesResource = favorites.resource(account)
         return pinsMutex.withLock {
             // 每次保存基于最新完整集合，保留其他仓库、节点类型和原顺序。
-            val current = readPinsForWrite(session)
+            val current = githubPreflight { readPins(session) }
             val ids =
                 try {
                     update(current.ids)
@@ -315,59 +385,42 @@ class RepositoryOverviewRepository(
                     )
                 }
             val metadataById = metadata.associateBy { it.nodeId }
-            favoritesResource.update(
-                confirmed.repositories.map { repository ->
-                    val extra = metadataById[repository.nodeId]
-                    if (extra == null) repository
-                    else repository.copy(description = extra.description, language = extra.language)
-                },
-            )
-            cache.changes(account).publish(DataDomain.Repositories)
+            synchronized(tokens.responseCacheSession.lock) {
+                checkSession(session)
+                favoritesResource.update(
+                    confirmed.repositories.map { repository ->
+                        val extra = metadataById[repository.nodeId]
+                        if (extra == null) repository
+                        else
+                            repository.copy(
+                                description = extra.description,
+                                language = extra.language,
+                            )
+                    },
+                )
+                cache.changes(account).publish(DataDomain.Repositories)
+            }
             confirmed.ids
         }
     }
 
-    private fun writeSession(account: String): Session =
-        try {
-            session(account)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            throw MutationRejectedException(cause = error)
-        }
-
-    private suspend fun readPinsForWrite(session: Session): Pins =
-        try {
-            readPins(session)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            throw MutationRejectedException(cause = error)
-        }
-
     private suspend fun readPins(session: Session): Pins =
         parsePins(
-            execute(session, "query RepositoryPins { viewer { login $PinsFields } }")
-                .requiredObject("viewer"),
-            session.account,
-        )
+                execute(session, "query RepositoryPins { viewer { login $PinsFields } }")
+                    .requiredObject("viewer"),
+                session.account,
+            )
+            .also { checkSession(session) }
 
     private fun session(account: String): Session =
         synchronized(tokens.responseCacheSession.lock) {
             if (account.isBlank() || !tokens.accountLogin.value.equals(account, true))
                 throw CancellationException("Repository account changed")
-            Session(account, tokens.responseCacheSession.generation, tokens.accessToken.value)
-                .also { checkSession(it) }
+            Session(account, tokens.responseCacheSession.generation).also { checkSession(it) }
         }
 
-    private fun checkSession(session: Session) {
-        if (
-            session.token.isBlank() ||
-                tokens.responseCacheSession.generation != session.generation ||
-                !tokens.accountLogin.value.equals(session.account, true)
-        )
-            throw CancellationException("Repository session changed")
-    }
+    private fun checkSession(session: Session) =
+        tokens.requireSession(session.account, session.generation)
 
     private suspend fun execute(
         session: Session,
@@ -376,28 +429,22 @@ class RepositoryOverviewRepository(
         write: Boolean = false,
     ): JsonObject {
         currentCoroutineContext().ensureActive()
-        synchronized(tokens.responseCacheSession.lock) { checkSession(session) }
+        checkSession(session)
         val response =
-            try {
-                api.execute(
-                    GraphQlRequest(query, variables),
-                    headers = tokens.authorization(session.account, session.generation),
-                    policy = if (write) SingleSubmission else null,
-                )
-            } catch (error: HttpException) {
-                if (error.code() == 401 && tokens.accessToken.value == session.token) {
-                    sessionFailures.reportUnauthorized(session.token)
-                }
-                throw error
-            }
+            api.execute(
+                GraphQlRequest(query, variables),
+                headers = tokens.authorization(session.account, session.generation),
+                policy = if (write) SingleSubmission else null,
+            )
         currentCoroutineContext().ensureActive()
-        synchronized(tokens.responseCacheSession.lock) { checkSession(session) }
+        checkSession(session)
         if (write) response.checkWriteErrors()
-        else if (response.errors.isNotEmpty()) throw RepositoryOverviewException()
+        else if (response.errors.isNotEmpty())
+            throw RepositoryOverviewException(cause = GithubPageException(errors = response.errors))
         return response.data as? JsonObject ?: throw RepositoryOverviewException()
     }
 
-    private data class Session(val account: String, val generation: Long, val token: String)
+    private data class Session(val account: String, val generation: Long)
 
     private data class Pins(val ids: List<String>, val repositories: List<RepositoryDto>)
 
@@ -506,7 +553,12 @@ internal fun parseRepositoryOverview(node: JsonObject): RepositoryOverview =
             },
     )
 
-class RepositoryOverviewException : Exception("Repository operation failed")
+class RepositoryOverviewException(cause: Throwable? = null) :
+    Exception("Repository operation failed", cause)
+
+private fun JsonObject.overviewRepository(): JsonObject =
+    if (this["repository"] == JsonNull) throw RepositoryOverviewException(RepositoryAccessLost())
+    else requiredObject("repository")
 
 class RepositoryFavoritesLimitException : Exception("Dashboard pins limit reached")
 

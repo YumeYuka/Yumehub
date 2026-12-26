@@ -81,6 +81,9 @@ fun ExplorePage(
                 events,
                 "dashboard-feed",
                 paging.initialLoading,
+                pollWhileVisible =
+                    options?.sort == FeedSort.Newest &&
+                        FeedFilter.entries.all { it == FeedFilter.Suggestions || it in filters },
             ) {
                 it.id
             }

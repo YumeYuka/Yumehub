@@ -6,6 +6,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.UserDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
@@ -209,9 +210,10 @@ class DiscussionRepository(
     fun resource(account: String, owner: String, name: String, number: Int, parentId: String?) =
         cache.resource(
             account,
-            "discussion-detail.v7:${owner.lowercase()}/${name.lowercase()}:$number:${parentId.orEmpty()}",
+            "discussion-detail.v7:${owner.lowercase()}/${name.lowercase()}:$number:${parentId?.let { "parent:$it" }.orEmpty()}",
             GithubDiscussionDetail.serializer(),
             tags = setOf(workCacheTag("Discussion", owner, name, number)),
+            retention = if (parentId == null) CacheRetention.Snapshot else CacheRetention.InFlight,
         )
 
     suspend fun load(

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.dto.*
 import moe.yumeyuka.yumehub.data.cache.*
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 
 /**
  * Per-session feed queries never join or submit a write. Each response carries its own filter
@@ -72,7 +73,7 @@ internal class DashboardFeedLoader {
             filterKey,
             setOf(CacheTag(DataDomain.Profile, "viewer:feed-filters")),
             send = {
-                val current = readFilters()
+                val current = githubPreflight { readFilters() }
                 if (!current.matches(groups)) {
                     val enabled = current.filterValues { it }.keys - ManagedFeedGroups + groups
                     val result =

@@ -50,7 +50,7 @@ interface AuthRepository {
 
     suspend fun completeLogin(result: Intent): AuthSession
 
-    suspend fun recoverSession(rejectedToken: String): SessionRecovery
+    suspend fun recoverSession(rejectedToken: RejectedToken): SessionRecovery
 
     suspend fun switchAccount(login: String)
 
@@ -119,9 +119,12 @@ class GitHubAuthRepository(
         }
     }
 
-    override suspend fun recoverSession(rejectedToken: String): SessionRecovery =
+    override suspend fun recoverSession(rejectedToken: RejectedToken): SessionRecovery =
         sessionMutex.withLock {
-            if (tokenStore.accessToken.value != rejectedToken)
+            if (
+                tokenStore.sessionGeneration.value != rejectedToken.generation ||
+                    tokenStore.accessToken.value != rejectedToken.value
+            )
                 return@withLock SessionRecovery.Ignored
 
             val refreshToken = tokenStore.refreshToken.value
@@ -149,7 +152,7 @@ class GitHubAuthRepository(
                     return@withLock SessionRecovery.Expired
                 }
             val accessToken = tokenResponse.requireAccessToken()
-            if (accessToken == rejectedToken)
+            if (accessToken == rejectedToken.value)
                 throw AuthException("GitHub did not renew the access token")
             withContext(Dispatchers.IO) {
                 tokenStore.updateTokens(

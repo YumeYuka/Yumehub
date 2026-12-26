@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import moe.yumeyuka.yumehub.data.api.dto.FeedEventDto
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.repository.DashboardFeedPage
@@ -17,7 +18,9 @@ import moe.yumeyuka.yumehub.data.repository.DashboardFeedRepository
 import moe.yumeyuka.yumehub.data.repository.PagingContext
 import moe.yumeyuka.yumehub.data.repository.PagingRepository
 import moe.yumeyuka.yumehub.data.repository.PagingSnapshot
+import moe.yumeyuka.yumehub.data.repository.PagingValidationPage
 import moe.yumeyuka.yumehub.data.repository.defaultPagingConfig
+import moe.yumeyuka.yumehub.data.repository.pageRead
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotPage
 
 internal fun feedPagingKey(filters: Set<FeedFilter>, sort: FeedSort): String =
@@ -34,7 +37,11 @@ internal fun feedPager(
     val key = feedPagingKey(selected, sort)
     val feedTags =
         setOf(CacheTag(DataDomain.Relationships, null), CacheTag(DataDomain.Repositories, null))
-    return repository.pages(login, key, defaultPagingConfig(FeedPageSize), feedTags) { context ->
+    val retention =
+        if (sort == FeedSort.Newest && selected == DefaultFeedFilters) CacheRetention.Snapshot
+        else CacheRetention.InFlight
+    return repository.pages(login, key, defaultPagingConfig(FeedPageSize), feedTags, retention) {
+        context ->
         FeedPagingSource(
             api,
             login,
@@ -55,6 +62,26 @@ private class FeedPagingSource(
     private val loads = Mutex()
     private val seen = mutableMapOf<String, Int>()
     private val cursors = mutableMapOf<Int, String?>(1 to null)
+    private val validation =
+        checkNotNull(
+            snapshot.revalidateInBackground(
+                this,
+                readAnchor =
+                    if (sort == FeedSort.Oldest) null
+                    else
+                        { previous ->
+                            PagingValidationPage(
+                                loadForward(
+                                    previous.page,
+                                    force = true,
+                                    cursors = mutableMapOf(previous.page to previous.requestCursor),
+                                ),
+                            )
+                        },
+            ) {
+                PagingValidationPage(loadFirst(force = true, cursors = mutableMapOf(1 to null)))
+            },
+        )
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedEventDto> =
         loads.withLock {
@@ -63,75 +90,55 @@ private class FeedPagingSource(
 
     private suspend fun loadPage(params: LoadParams<Int>): LoadResult<Int, FeedEventDto> {
         return try {
+            val key = params.key?.takeUnless { it == 1 && sort != FeedSort.Oldest }
+            val transferred = validation.takeHandoff(key)
             val initial =
-                if (params is LoadParams.Refresh) snapshot.initialPage(FeedPageSize)?.forRestore()
+                if (params is LoadParams.Refresh && key == null && transferred == null)
+                    snapshot.initialPage(FeedPageSize)
                 else null
             val result =
-                if (initial != null) {
-                    if (!initial.isFresh()) {
-                        // 校验首屏不能改写当前列表正用于追加的游标。
-                        snapshot.revalidateInBackground(this, initial) {
-                            loadFirst(force = true, cursors = mutableMapOf(1 to null))
-                        }
+                transferred?.page
+                    ?: initial
+                    ?: pageRead {
+                        loadNetwork(key, force = true)
                     }
-                    initial
-                } else {
-                    moe.yumeyuka.yumehub.data.repository.pageRead {
-                        loadNetwork(
-                            params.key,
-                            force = params !is LoadParams.Refresh || context.forceRefresh,
-                        )
-                    }
-                }
             currentCoroutineContext().ensureActive()
             context.ensureCurrent()
-            if (initial != null) {
-                cursors.putAll(initial.pageCursors)
-                cursors[initial.page] = initial.requestCursor
-                initial.nextCursor?.let { cursors[initial.page + 1] = it }
+            if (initial != null || transferred != null) {
+                cursors.putAll(result.pageCursors)
+                cursors[result.page] = result.requestCursor
+                result.nextCursor?.let { cursors[result.page + 1] = it }
             }
             val local = HashSet<String>(result.items.size)
             val items =
                 result.items.filter {
                     local.add(it.id) && seen.getOrPut(it.id) { result.page } == result.page
                 }
-            LoadResult.Page(items, result.prevKey, result.nextKey)
+            LoadResult.Page(
+                validation.loaded(
+                    key,
+                    transferred ?: PagingValidationPage(result),
+                    items,
+                    checked = initial == null && transferred == null,
+                ),
+                result.prevKey,
+                result.nextKey,
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            snapshot.discardDenied(error)
+            validation.loadFailed(error)
             LoadResult.Error(error)
         }
     }
 
     private suspend fun loadNetwork(key: Int?, force: Boolean): PagingSnapshotPage<FeedEventDto> {
         if (key == null) {
-            return loadFirst(force, cursors).also { snapshot.saveInBackground(it) }
+            return loadFirst(force, cursors)
         }
         return if (sort == FeedSort.Oldest) loadReverse(key, force, cursors)
         else loadForward(key, force, cursors)
-    }
-
-    private fun PagingSnapshotPage<FeedEventDto>.forRestore(): PagingSnapshotPage<FeedEventDto> {
-        if (sort != FeedSort.Oldest || nextKey == null) return this
-        // Older snapshots kept only the tail's cursor. Don't rebuild its predecessors from a
-        // different server generation while the cached rows are visible.
-        val complete =
-            pageCursors.size == page &&
-                pageCursors.containsKey(1) &&
-                pageCursors[1] == null &&
-                (2..page).all { !pageCursors[it].isNullOrBlank() } &&
-                pageCursors[page] == requestCursor &&
-                nextKey == page - 1
-        return if (complete) this
-        else
-            copy(
-                nextKey = null,
-                nextCursor = null,
-                boundaryInvalid = true,
-                pageCursors = emptyMap(),
-            )
     }
 
     private suspend fun loadFirst(
@@ -214,6 +221,9 @@ private class FeedPagingSource(
                 api.page(login, after)
             }
         val next = result.nextCursor
+        check(page + 1 !in cursors || cursors[page + 1] == next) {
+            "GitHub changed a feed page boundary"
+        }
         if (next != null && captureNext) {
             check(cursors.none { (index, cursor) -> index <= page && cursor == next }) {
                 "GitHub returned a repeated feed cursor"
@@ -236,7 +246,17 @@ private class FeedPagingSource(
         if (ascending) items.sortedBy { it.createdAt.orEmpty() }
         else items.sortedByDescending { it.createdAt.orEmpty() }
 
-    override fun getRefreshKey(state: PagingState<Int, FeedEventDto>): Int? = null
+    override fun getRefreshKey(state: PagingState<Int, FeedEventDto>): Int? =
+        validation.refreshKey()
 }
 
 private const val FeedPageSize = 25
+// 与探索设置的默认活动组一致；任意其他组合只保留在途读取。
+private val DefaultFeedFilters =
+    setOf(
+        FeedFilter.Announcements,
+        FeedFilter.Releases,
+        FeedFilter.Stars,
+        FeedFilter.Repositories,
+        FeedFilter.Follows,
+    )

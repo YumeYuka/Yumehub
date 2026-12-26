@@ -24,9 +24,9 @@ import moe.yumeyuka.yumehub.data.api.dto.UserDto
 import moe.yumeyuka.yumehub.data.repository.SearchCodeFile
 import moe.yumeyuka.yumehub.locale.AppStrings
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
+import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.EmptyState
-import moe.yumeyuka.yumehub.ui.component.AppIcon
 import moe.yumeyuka.yumehub.ui.component.PageSearchLayout
 import moe.yumeyuka.yumehub.ui.component.PagingContent
 import moe.yumeyuka.yumehub.ui.component.collaborationPagingStatus
@@ -98,6 +98,7 @@ fun ExploreSearchPage(
                     results,
                     "explore-search",
                     paging.initialLoading,
+                    refreshDomains = emptySet(),
                 ) { result ->
                     when (result) {
                         is ExploreResult.Repository ->

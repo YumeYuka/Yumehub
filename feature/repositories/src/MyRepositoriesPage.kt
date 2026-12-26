@@ -2,23 +2,36 @@ package moe.yumeyuka.yumehub.feature.repositories
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.yumeyucca.lucide.ListFilter
 import io.github.yumeyucca.lucide.Lucide
 import io.github.yumeyucca.lucide.Plus
 import io.github.yumeyucca.lucide.Search
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.DataDomain
+import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import moe.yumeyuka.yumehub.locale.LocalAppStrings
 import moe.yumeyuka.yumehub.ui.component.EmptyScene
 import moe.yumeyuka.yumehub.ui.component.FilterChoiceRow
@@ -32,8 +45,9 @@ import moe.yumeyuka.yumehub.ui.component.rememberPagingSlots
 import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.AppPage
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
-import moe.yumeyuka.yumehub.ui.navigation.PageRefreshEffect
+import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageHost
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 
 data object MyRepositoriesRoute : AppRoute
@@ -44,14 +58,9 @@ fun MyRepositoriesPage(login: String, onOpenRepository: (RepositoryDto) -> Unit)
         koinViewModel(key = "my-repositories-$login", parameters = { parametersOf(login) })
     val strings = LocalAppStrings.current.MyRepositories
     val listing by viewModel.listing.collectAsStateWithLifecycle()
-    PageRefreshEffect(viewModel, DataDomain.Repositories, refreshOnFirstActivation = false) {
-        viewModel.refreshLanguages()
-    }
     val filters = listing.filters
     val filtered = filters.query.isNotBlank() || filters.language != null || filters.type != "all"
     val languages by viewModel.languages.collectAsStateWithLifecycle()
-    if (languages == RepositoryLanguages.Failed)
-        LoadFailureToast(Unit, LocalAppStrings.current.Activity.LoadFailed)
     var creating by rememberSaveable(login) { mutableStateOf(false) }
     if (creating)
         moe.yumeyuka.yumehub.ui.component.NewRepositorySheet(
@@ -64,7 +73,14 @@ fun MyRepositoriesPage(login: String, onOpenRepository: (RepositoryDto) -> Unit)
         rememberSaveable(stateSaver = TextFieldValue.Saver) {
             mutableStateOf(TextFieldValue(filters.query))
         }
-    var filterSheetVisible by remember { mutableStateOf(false) }
+    val tokens: TokenStore = koinInject()
+    val generation by tokens.sessionGeneration.collectAsState()
+    var filterSheetVisible by remember(login, generation) { mutableStateOf(false) }
+    if (filterSheetVisible) {
+        RepositoryLanguagesEffect(viewModel, login, generation, tokens)
+        if (languages == RepositoryLanguages.Failed)
+            LoadFailureToast(Unit, LocalAppStrings.current.Activity.LoadFailed)
+    }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val dismissSearch = {
@@ -98,6 +114,7 @@ fun MyRepositoriesPage(login: String, onOpenRepository: (RepositoryDto) -> Unit)
                     repositories,
                     "my-repositories",
                     initialLoading = paging.initialLoading,
+                    pollWhileVisible = !filtered && filters.sort == "updated",
                 ) {
                     it.id?.let { id -> "id:$id" }
                         ?: it.fullName?.takeIf(String::isNotBlank)?.let { name -> "name:$name" }
@@ -152,6 +169,42 @@ fun MyRepositoriesPage(login: String, onOpenRepository: (RepositoryDto) -> Unit)
                 filterSheetVisible = false
             },
         )
+    }
+}
+
+@Composable
+private fun RepositoryLanguagesEffect(
+    viewModel: RepositoryViewModel,
+    login: String,
+    generation: Long,
+    tokens: TokenStore,
+) {
+    val host = LocalAppPageHost.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val cache: CachedDataRepository = koinInject()
+    LaunchedEffect(viewModel, login, generation, tokens, host, lifecycle, cache) {
+        tokens.requireSession(login, generation)
+        val versions = cache.changes(login).versions
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow { host?.isCurrent != false }
+                .collectLatest { current ->
+                    if (!current) return@collectLatest
+                    // Repository tags mark the shared value dirty even when this effect is absent.
+                    versions
+                        .map { it[DataDomain.Repositories] }
+                        .distinctUntilChanged()
+                        .collect {
+                            if (host?.isCurrent == false) return@collect
+                            tokens.requireSession(login, generation)
+                            try {
+                                viewModel.loadLanguages()
+                            } catch (_: CancellationException) {
+                                // A tag can cancel the read without closing the panel.
+                                currentCoroutineContext().ensureActive()
+                            }
+                        }
+                }
+        }
     }
 }
 

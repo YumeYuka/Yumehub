@@ -16,7 +16,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import moe.yumeyuka.yumehub.data.api.GitHubApi
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
+import moe.yumeyuka.yumehub.data.api.executeInSession
+import moe.yumeyuka.yumehub.data.network.GithubGeneration
 import moe.yumeyuka.yumehub.data.network.useStreamingBody
+import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.ResponseBody
 import retrofit2.HttpException
@@ -60,6 +63,8 @@ class GithubMarkdownRepository(
 
     val sessionRevision = htmlCache.generation
 
+    fun trimMemory() = htmlCache.clear()
+
     // 与 DI 中 repository 单例同寿命；持续观察空闲期间的 A→B→A，不持有网络任务。
     // Unconfined 从写入通知直接更新代际，避免主线程排队丢失快速切换。
     private val sessionObserver = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -88,14 +93,14 @@ class GithubMarkdownRepository(
         ref: String? = null,
         preview: Boolean = false,
         forceRefresh: Boolean = false,
-    ): String = withSession { generation ->
+    ): String = withSession { session ->
         try {
             withContext(Dispatchers.IO) {
                 val page = parseMarkdownRepositoryUrl(pageUrl)
                 val repository = page ?: parseMarkdownRepositoryUrl(repositoryRootUrl)
                 val key =
                     MarkdownHtmlKey(
-                        generation = generation,
+                        generation = session.cacheGeneration,
                         sourceVersion = markdownSourceVersion(text),
                         page = page,
                         context = repository?.context,
@@ -106,9 +111,7 @@ class GithubMarkdownRepository(
                     )
                 requestLocks.withKey(key) {
                     ensureActive()
-                    if (!htmlCache.isCurrent(generation)) {
-                        throw CancellationException("登录会话已变化，已取消 Markdown 请求")
-                    }
+                    checkSession(session)
                     if (forceRefresh) htmlCache.remove(key)
                     else
                         htmlCache.get(key)?.let {
@@ -116,14 +119,14 @@ class GithubMarkdownRepository(
                         }
                     val html =
                         when {
-                            preview -> renderText(text, repository?.context)
+                            preview -> renderText(session, text, repository?.context)
                             readme -> {
                                 val source =
                                     repository
                                         ?: throw GithubMarkdownException(
                                             "无法识别 GitHub README 所属仓库，请检查链接后重试",
                                         )
-                                val data = execute(readmeRequest(source, ref))
+                                val data = execute(session, readmeRequest(source, ref))
                                 data
                                     .requiredObject("repository")
                                     .requiredObject("readme")
@@ -131,7 +134,8 @@ class GithubMarkdownRepository(
                             }
                             nodeId != null -> {
                                 if (nodeId.isBlank()) throw GithubMarkdownException("正文标识为空，请重试")
-                                val node = execute(nodeBodyRequest(nodeId)).requiredObject("node")
+                                val node =
+                                    execute(session, nodeBodyRequest(nodeId)).requiredObject("node")
                                 val type = (node["__typename"] as? JsonPrimitive)?.content
                                 node.requiredHtml(
                                     if (type == "Issue" || type == "PullRequest") "bodyHtml"
@@ -139,14 +143,15 @@ class GithubMarkdownRepository(
                                 )
                             }
                             page?.workNumber != null -> {
-                                execute(repositoryBodyRequest(page))
+                                execute(session, repositoryBodyRequest(page))
                                     .requiredObject("repository")
                                     .requiredObject("work")
                                     .requiredHtml("bodyHtml")
                             }
-                            else -> renderText(text, repository?.context)
+                            else -> renderText(session, text, repository?.context)
                         }
                     ensureActive()
+                    checkSession(session)
                     if (!htmlCache.put(key, html)) {
                         throw CancellationException("登录会话已变化，已取消 Markdown 请求")
                     }
@@ -166,50 +171,73 @@ class GithubMarkdownRepository(
         }
     }
 
-    private suspend fun execute(request: GraphQlRequest): JsonObject {
-        val response = graphQlApi.execute(request)
+    private suspend fun execute(session: Session, request: GraphQlRequest): JsonObject {
+        val response =
+            graphQlApi.executeInSession(tokenStore, session.account, session.generation, request)
         if (response.errors.isNotEmpty()) {
             throw GithubMarkdownException(
                 "GitHub HTML 查询失败，可能缺少权限或不支持官方私有字段，请检查后重试",
+                GithubPageException(errors = response.errors),
             )
         }
         return response.data as? JsonObject
             ?: throw GithubMarkdownException("GitHub HTML 响应缺少数据，请重试")
     }
 
-    private suspend fun renderText(text: String, context: String?): String =
+    private suspend fun renderText(session: Session, text: String, context: String?): String =
         gitHubApi
-            .renderMarkdown(GithubMarkdownRequest(text, mode = "gfm", context = context))
+            .renderMarkdown(
+                GithubMarkdownRequest(text, mode = "gfm", context = context),
+                tokenStore
+                    .authorization(session.account, session.generation)
+                    .getValue("Authorization"),
+                GithubGeneration(session.generation),
+            )
             .useStreamingBody(ResponseBody::readLimitedHtml)
 
-    private suspend fun <T> withSession(block: suspend (Long) -> T): T = coroutineScope {
-        fun currentGeneration(): Long =
+    private suspend fun <T> withSession(block: suspend (Session) -> T): T = coroutineScope {
+        val session =
             synchronized(tokenStore.responseCacheSession.lock) {
-                htmlCache.observeLogin(tokenStore.accountLogin.value)
+                val account = tokenStore.accountLogin.value
+                if (account.isBlank()) throw CancellationException("登录会话已变化，已取消 Markdown 请求")
+                val generation = tokenStore.responseCacheSession.generation
+                htmlCache.observeLogin(account)
                 htmlCache.observeToken(tokenStore.accessToken.value)
-                htmlCache.observeSession(tokenStore.sessionGeneration.value)
-                sessionRevision.value
+                htmlCache.observeSession(generation)
+                Session(account, generation, sessionRevision.value)
             }
-        val generation = currentGeneration()
         val scope = this
         val watcher =
             launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
                 sessionRevision.collect {
-                    if (it != generation)
+                    if (it != session.cacheGeneration)
                         scope.cancel(CancellationException("登录会话已变化，已取消 Markdown 请求"))
                 }
             }
         try {
             ensureActive()
-            val result = block(generation)
-            if (currentGeneration() != generation)
-                throw CancellationException("登录会话已变化，已取消 Markdown 请求")
+            val result = block(session)
+            checkSession(session)
             ensureActive()
             result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            checkSession(session)
+            throw failure
         } finally {
             watcher.cancel()
         }
     }
+
+    private fun checkSession(session: Session) {
+        tokenStore.requireSession(session.account, session.generation)
+        if (!htmlCache.isCurrent(session.cacheGeneration)) {
+            throw CancellationException("登录会话已变化，已取消 Markdown 请求")
+        }
+    }
+
+    private data class Session(val account: String, val generation: Long, val cacheGeneration: Long)
 }
 
 class GithubMarkdownException(message: String, cause: Throwable? = null) : Exception(message, cause)

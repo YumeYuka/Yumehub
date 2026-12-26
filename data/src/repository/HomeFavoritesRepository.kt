@@ -4,24 +4,31 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryOwnerDto
+import moe.yumeyuka.yumehub.data.api.executeInSession
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedDataState
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.DataDomain
+import moe.yumeyuka.yumehub.data.cache.MutationKey
+import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.RemoteFetch
+import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 /** 官方 GitHub Mobile 1.283.0 的首页收藏，区别于个人资料 pinnedItems 和 starredRepositories */
 class HomeFavoritesRepository(
     private val graphQlApi: GitHubGraphQlApi,
     private val json: Json,
     private val cache: CachedDataRepository,
+    private val tokens: TokenStore,
 ) {
     fun resource(account: String): CachedResource<List<RepositoryDto>> =
         cache.resource(
@@ -29,26 +36,66 @@ class HomeFavoritesRepository(
             "home.favorites.v1",
             ListSerializer(RepositoryDto.serializer()),
             tags = setOf(CacheTag(DataDomain.Repositories, "dashboard-pins")),
+            retention = CacheRetention.Snapshot,
         )
 
     /** 同步读取内存；磁盘快照由资源在 IO 线程恢复。 */
     fun cached(account: String): List<RepositoryDto>? = resource(account).cached
 
     fun refresh(account: String, force: Boolean = false) =
-        resource(account).refresh(force) { loadRemote(account) }
+        synchronized(tokens.responseCacheSession.lock) {
+            val generation = tokens.responseCacheSession.generation
+            resource(account).refreshConfirmed(force) { readFavorites(account, generation) }
+        }
 
     /** 收集期间持续校验；收集方结束时取消仅由它发起的请求，已被其他调用方加入的请求继续完成。 */
     fun observe(account: String): Flow<CachedDataState<List<RepositoryDto>>> =
-        resource(account).observe { RemoteFetch.Fresh(loadRemote(account)) }
+        synchronized(tokens.responseCacheSession.lock) {
+            val generation = tokens.responseCacheSession.generation
+            resource(account).observe { readFavorites(account, generation) }
+        }
 
-    suspend fun load(account: String, force: Boolean = false): List<RepositoryDto> =
-        resource(account).await(force) { loadRemote(account) }
+    suspend fun load(account: String, force: Boolean = false): List<RepositoryDto> {
+        val (resource, generation) =
+            synchronized(tokens.responseCacheSession.lock) {
+                resource(account) to tokens.responseCacheSession.generation
+            }
+        return resource
+            .awaitConfirmed(force) { readFavorites(account, generation) }
+            .also {
+                tokens.requireSession(account, generation)
+            }
+    }
 
-    private suspend fun loadRemote(account: String): List<RepositoryDto> {
-        val response = graphQlApi.execute(GraphQlRequest(PinnedItemsQuery))
+    private suspend fun readFavorites(
+        account: String,
+        generation: Long,
+    ): RemoteFetch.Fresh<List<RepositoryDto>> {
+        tokens.requireSession(account, generation)
+        val mutations = cache.mutations(account)
+        val pins =
+            MutationKey(MutationKind.DASHBOARD_PINS, "viewer", ListSerializer(String.serializer()))
+        val stamp = mutations.beginRead(pins)
+        val result = loadRemote(account, generation)
+        return RemoteFetch.Fresh(result) {
+            mutations.publishConfirmed(pins, stamp, result.map { checkNotNull(it.nodeId) })
+        }
+    }
+
+    private suspend fun loadRemote(account: String, generation: Long): List<RepositoryDto> {
+        val response =
+            graphQlApi.executeInSession(
+                tokens,
+                account,
+                generation,
+                GraphQlRequest(PinnedItemsQuery),
+            )
         if (response.errors.isNotEmpty()) {
             // 不把服务端错误当作空列表，也不向界面回显查询或认证相关错误原文
-            throw HomeFavoritesException("暂时无法加载收藏，请重试")
+            throw HomeFavoritesException(
+                "暂时无法加载收藏，请重试",
+                GithubPageException(errors = response.errors),
+            )
         }
         val data = response.data ?: throw HomeFavoritesException("暂时无法加载收藏，请重试")
         val payload = json.decodeFromJsonElement<PinnedItemsPayload>(data)
@@ -90,19 +137,30 @@ class HomeFavoritesRepository(
                     )
                 }
                 .distinctBy { it.fullName }
-        val cachedByName = resource(account).cached.orEmpty().associateBy { it.fullName }
-        return repositories.map { repository ->
-            val cached = cachedByName[repository.fullName]
-            if (repository.owner?.avatarUrl == null && cached?.owner?.avatarUrl != null) {
-                repository.copy(owner = repository.owner?.copy(avatarUrl = cached.owner.avatarUrl))
-            } else {
-                repository
+        val cachedByName =
+            synchronized(tokens.responseCacheSession.lock) {
+                    tokens.requireSession(account, generation)
+                    resource(account).cached.orEmpty()
+                }
+                .associateBy { it.fullName }
+        return repositories
+            .map { repository ->
+                val cached = cachedByName[repository.fullName]
+                if (repository.owner?.avatarUrl == null && cached?.owner?.avatarUrl != null) {
+                    repository.copy(
+                        owner = repository.owner?.copy(avatarUrl = cached.owner.avatarUrl),
+                    )
+                } else {
+                    repository
+                }
             }
-        }
+            .also {
+                tokens.requireSession(account, generation)
+            }
     }
 }
 
-class HomeFavoritesException(message: String) : Exception(message)
+class HomeFavoritesException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 @Serializable private data class PinnedItemsPayload(val viewer: PinnedItemsViewer? = null)
 

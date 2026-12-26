@@ -98,12 +98,10 @@ fun ReleasesPage(
         else
             remember(version.id, viewModel) { viewModel.assets(version.id) }
                 .collectAsLazyPagingItems()
-    val assetsRevalidation =
-        if (version != null) {
-            remember(version.id, viewModel) { viewModel.assetsRevalidation(version.id) }
-                .collectAsStateWithLifecycle()
-                .value
-        } else null
+    val assetsRevalidationFlow = version?.let {
+        remember(it.id, viewModel) { viewModel.assetsRevalidation(it.id) }
+    }
+    val assetsRevalidation = assetsRevalidationFlow?.collectAsStateWithLifecycle()?.value
     val assetSlots =
         if (version != null && assets != null) {
             rememberPagingSlots(
@@ -114,6 +112,7 @@ fun ReleasesPage(
                     (assetsRevalidation as? RevalidationState.Failed)
                         ?.error
                         ?.invalidatesCachedContent() == true,
+                revalidationFlow = assetsRevalidationFlow,
             ) {
                 it.id
             }

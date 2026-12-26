@@ -9,6 +9,7 @@ import moe.yumeyuka.yumehub.data.api.dto.IssueFieldValue
 import moe.yumeyuka.yumehub.data.api.dto.IssueFields
 import moe.yumeyuka.yumehub.data.api.dto.IssuePropertyChoices
 import moe.yumeyuka.yumehub.data.api.dto.WorkPropertyOption
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 
 internal class IssueMetadataGraphQl(
     private val owner: String,
@@ -55,9 +56,11 @@ internal class IssueMetadataGraphQl(
     }
 
     suspend fun saveType(issueId: String, original: String?, desired: String?) {
-        val target = target("viewerCanType issueType { id }")
-        checkTarget(target, issueId, "viewerCanType")
-        val actual = (target["issueType"] as? JsonObject)?.graphRequiredText("id")
+        val actual = githubPreflight {
+            val target = target("viewerCanType issueType { id }")
+            checkTarget(target, issueId, "viewerCanType")
+            (target["issueType"] as? JsonObject)?.graphRequiredText("id")
+        }
         if (actual == desired) return
         if (actual != original) throw WorkDetailReviewChangedException()
         val result =
@@ -125,9 +128,11 @@ internal class IssueMetadataGraphQl(
     }
 
     suspend fun saveField(issueId: String, field: IssueField, desired: IssueFieldValue?) {
-        val target = target("viewerCanSetFields")
-        checkTarget(target, issueId, "viewerCanSetFields")
-        val actual = values(issueId)[field.id]
+        val actual = githubPreflight {
+            val target = target("viewerCanSetFields")
+            checkTarget(target, issueId, "viewerCanSetFields")
+            values(issueId)[field.id]
+        }
         if (actual == desired) return
         if (actual != field.value) throw WorkDetailReviewChangedException()
         if (desired == null) {

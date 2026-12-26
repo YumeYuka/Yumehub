@@ -10,6 +10,10 @@ import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.data.auth.AuthSession
 import moe.yumeyuka.yumehub.data.cache.CacheSession
 
+/** Retain the caller's generation without ever encoding it in an HTTP header. */
+internal class SessionHeaders(val generation: Long, values: Map<String, String>) :
+    Map<String, String> by values
+
 class TokenStore internal constructor(private val externalStorage: KeyValueStorage) {
     constructor(externalMmkv: MMKV) : this(RealMMKVStorage(externalMmkv))
 
@@ -186,13 +190,17 @@ class TokenStore internal constructor(private val externalStorage: KeyValueStora
             }
         }
 
-    internal fun authorization(account: String, generation: Long): Map<String, String> =
+    internal fun authorization(
+        account: String,
+        generation: Long,
+        extra: Map<String, String> = emptyMap(),
+    ): Map<String, String> =
         synchronized(responseCacheSession.lock) {
             requireSession(account, generation)
             if (!current.login.equals(account, true) || current.accessToken.isBlank()) {
                 throw CancellationException("Account session changed")
             }
-            mapOf("Authorization" to "Bearer ${current.accessToken}")
+            SessionHeaders(generation, extra + ("Authorization" to "Bearer ${current.accessToken}"))
         }
 
     fun deviceKeyAlias(login: String): String? =

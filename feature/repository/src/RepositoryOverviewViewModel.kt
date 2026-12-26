@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
@@ -23,6 +22,7 @@ import moe.yumeyuka.yumehub.data.cache.WriteOutcome
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.cache.relationshipCacheTag
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
+import moe.yumeyuka.yumehub.data.repository.RepoSubscriptionPayload
 import moe.yumeyuka.yumehub.data.repository.RepositoryFavoritesLimitException
 import moe.yumeyuka.yumehub.data.repository.RepositoryOverview
 import moe.yumeyuka.yumehub.data.repository.RepositoryOverviewRepository
@@ -36,9 +36,6 @@ internal enum class RepositorySheet {
     Description,
     Notifications,
 }
-
-@Serializable
-internal data class RepoSubscriptionPayload(val value: String, val types: List<String>)
 
 internal data class RepositoryManagementState(
     val sheet: RepositorySheet,
@@ -232,24 +229,7 @@ internal class RepositoryOverviewViewModel(
 
     fun refresh(force: Boolean = false) {
         if (!active()) return
-        val coord = coordinator
-        resource.refresh(force) {
-            val stamp = coord?.beginRead(starKey)
-            val subscriptionStamp = coord?.beginRead(subscriptionKey)
-            source.load(account, owner, name).also { loaded ->
-                if (coord != null && stamp != null) {
-                    coord.publishConfirmed(starKey, stamp, loaded.starred)
-                }
-                val subscription = loaded.subscription
-                if (coord != null && subscriptionStamp != null && subscription != null) {
-                    coord.publishConfirmed(
-                        subscriptionKey,
-                        subscriptionStamp,
-                        RepoSubscriptionPayload(subscription, loaded.subscriptionTypes.sorted()),
-                    )
-                }
-            }
-        }
+        source.refresh(account, owner, name, force)
     }
 
     /** Read and seed the complete ordered pin set before exposing the pin action. */

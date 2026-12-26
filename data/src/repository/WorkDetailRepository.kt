@@ -29,16 +29,20 @@ import moe.yumeyuka.yumehub.data.api.dto.PullRequestReviewDto
 import moe.yumeyuka.yumehub.data.api.dto.WorkProperty
 import moe.yumeyuka.yumehub.data.api.dto.WorkPropertyOption
 import moe.yumeyuka.yumehub.data.api.dto.canMerge
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.DataDomain
+import moe.yumeyuka.yumehub.data.cache.DataFreshness
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.NullableValue
+import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
 import moe.yumeyuka.yumehub.data.cache.workCacheTag
 import moe.yumeyuka.yumehub.data.cache.workListCacheTag
+import moe.yumeyuka.yumehub.data.network.githubPreflight
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 
 data class InlineReview(val login: String?, val path: String, val line: Int?, val body: String)
@@ -62,13 +66,37 @@ class WorkDetailRepository(
         number: Int,
     ): CachedResource<CollaborationItemDto> {
         val target = "${owner.lowercase(Locale.ROOT)}/${repository.lowercase(Locale.ROOT)}/$number"
-        return cache.resource(
-            account = account,
-            key = "work-detail-graphql.v1:${kind.name}:$target",
-            serializer = CollaborationItemDto.serializer(),
-            maxAgeMillis = DetailMaxAgeMillis,
-            tags = setOf(workCacheTag(kind.name, owner, repository, number)),
-        )
+        return cache
+            .resource(
+                account = account,
+                key = "work-detail-graphql.v2:${kind.name}:$target",
+                serializer = CollaborationItemDto.serializer(),
+                maxAgeMillis = DataFreshness.ActiveMillis,
+                tags = setOf(workCacheTag(kind.name, owner, repository, number)),
+                retention = CacheRetention.Snapshot,
+            )
+            .onAccepted { previous, current ->
+                val nodeId = previous.nodeId
+                if (nodeId == null || nodeId != current.nodeId) return@onAccepted
+                val timelineChanged =
+                    previous.updatedAt != current.updatedAt ||
+                        previous.commentsCount != current.commentsCount
+                val previousHead = previous.head?.sha
+                val headChanged = previousHead != current.head?.sha
+                if (timelineChanged) paging.invalidate(account, timelineKey(kind, target))
+                if (headChanged && !previousHead.isNullOrBlank()) {
+                    invalidateHeadPages(account, target, previousHead)
+                }
+                if (timelineChanged || headChanged) {
+                    cache.invalidateAndPersist(account, setOf(workListCacheTag(owner, repository)))
+                }
+            }
+    }
+
+    private fun invalidateHeadPages(account: String, target: String, head: String) {
+        paging.invalidate(account, commitsKey(target, head))
+        paging.invalidate(account, filesKey(target, head))
+        paging.invalidate(account, checksKey(target, head))
     }
 
     fun detail(
@@ -153,7 +181,7 @@ class WorkDetailRepository(
         private val resource: CachedResource<CollaborationItemDto> =
             this@WorkDetailRepository.resource(account, owner, repository, kind, number)
         val state = resource.state
-        private val timelineKey = "work-timeline-graphql.v1:${kind.name}:$target"
+        private val timelineKey = timelineKey(kind, target)
 
         fun mutations(): MutationCoordinator = cache.mutations(account)
 
@@ -177,19 +205,15 @@ class WorkDetailRepository(
             }
         }
 
-        fun commitsPagingKey(head: String): String = "work-commits.v1:$target:$head"
+        fun commitsPagingKey(head: String): String = commitsKey(target, head)
 
-        fun filesPagingKey(head: String): String = filesKey(head)
+        fun filesPagingKey(head: String): String = filesKey(target, head)
 
-        fun checksPagingKey(head: String): String = checksKey(head)
+        fun checksPagingKey(head: String): String = checksKey(target, head)
 
         fun revalidation(key: String) = paging.revalidation(account, key)
 
         fun retryRevalidation(key: String) = paging.retryRevalidation(account, key)
-
-        private fun filesKey(head: String): String = "files-graphql.v1:${kind.name}:$target:$head"
-
-        private fun checksKey(head: String) = "checks-graphql.v1:${kind.name}:$target:$head"
 
         fun accepts(item: CollaborationItemDto): Boolean =
             item.number == number &&
@@ -198,31 +222,27 @@ class WorkDetailRepository(
                     CollaborationKind.PullRequest -> item.head != null
                 }
 
-        fun refresh(force: Boolean = false): Job {
-            // 显式刷新不能合并进此前只准备读取新鲜缓存的请求。
-            if (force) resource.invalidate()
-            return resource.refresh(force) { readForDisplay() }
-        }
+        fun refresh(force: Boolean = false): Job =
+            resource.refreshConfirmed(force) { readForDisplay() }
 
         fun refreshEntries() {
             paging.invalidate(account, timelineKey)
             if (kind == CollaborationKind.PullRequest) {
                 resource.cached?.head?.sha?.takeUnless(String::isBlank)?.let { head ->
-                    paging.invalidate(account, "work-commits.v1:$target:$head")
-                    paging.invalidate(account, filesKey(head))
-                    paging.invalidate(account, checksKey(head))
+                    invalidateHeadPages(account, target, head)
                 }
             }
         }
 
-        private suspend fun readForDisplay(): CollaborationItemDto {
+        private suspend fun readForDisplay(): RemoteFetch.Fresh<CollaborationItemDto> {
             val coord = mutations()
             val title = coord.beginRead(keys.title)
             val body = coord.beginRead(keys.body)
             val base = coord.beginRead(keys.base)
             val locked = coord.beginRead(keys.locked)
             val state = coord.beginRead(keys.state)
-            return load().also { item ->
+            val item = load()
+            return RemoteFetch.Fresh(item) {
                 coord.publishConfirmed(keys.title, title, item.title)
                 coord.publishConfirmed(keys.body, body, item.body.orEmpty())
                 item.baseRefName?.let { coord.publishConfirmed(keys.base, base, it) }
@@ -242,32 +262,29 @@ class WorkDetailRepository(
         private suspend fun load(): CollaborationItemDto {
             val item = graph.detail()
             if (!accepts(item)) throw WorkDetailTypeMismatchException()
-            return if (
-                cache.changes(account).isMerged(WorkTarget(owner, repository, number, kind))
-            ) {
-                item.copy(merged = true, state = "closed")
-            } else item
+            return item
         }
+
+        private suspend inline fun writeTarget(accept: (CollaborationItemDto) -> Boolean): String =
+            githubPreflight {
+                val latest = resource.awaitConfirmed(force = true) { readForDisplay() }
+                if (!accept(latest)) throw WorkDetailReviewChangedException()
+                requireNotNull(latest.nodeId)
+            }
 
         suspend fun editPullRequest(
             snapshot: CollaborationItemDto,
             field: String,
             value: String,
         ): String {
-            val latest = load()
-            if (
-                kind != CollaborationKind.PullRequest ||
-                    latest.nodeId != snapshot.nodeId ||
-                    !latest.viewerCanEdit ||
-                    latest.updatedAt != snapshot.updatedAt ||
-                    (field == "baseRefName" &&
-                        (!latest.viewerCanChangeBase || latest.state != "open"))
-            ) {
-                changed()
-                throw WorkDetailReviewChangedException()
+            val id = writeTarget { latest ->
+                kind == CollaborationKind.PullRequest &&
+                    latest.nodeId == snapshot.nodeId &&
+                    latest.viewerCanEdit &&
+                    latest.updatedAt == snapshot.updatedAt &&
+                    (field != "baseRefName" || latest.viewerCanChangeBase && latest.state == "open")
             }
-            return graph.editPullRequest(requireNotNull(latest.nodeId), field, value).also { actual
-                ->
+            return graph.editPullRequest(id, field, value).also { actual ->
                 patchConfirmed {
                     if (field == "title") it.copy(title = actual) else it.copy(baseRefName = actual)
                 }
@@ -276,83 +293,63 @@ class WorkDetailRepository(
         }
 
         suspend fun editBody(snapshot: CollaborationItemDto, body: String): String {
-            val latest = load()
-            if (
-                latest.nodeId != snapshot.nodeId ||
-                    !latest.viewerCanEdit ||
-                    latest.updatedAt != snapshot.updatedAt
-            ) {
-                changed()
-                throw WorkDetailReviewChangedException()
+            val id = writeTarget { latest ->
+                latest.nodeId == snapshot.nodeId &&
+                    latest.viewerCanEdit &&
+                    latest.updatedAt == snapshot.updatedAt
             }
-            return graph.editBody(requireNotNull(latest.nodeId), body).also { actual ->
+            return graph.editBody(id, body).also { actual ->
                 patchConfirmed { it.copy(body = actual, bodyHtml = null) }
                 changed()
             }
         }
 
         suspend fun editTitle(snapshot: CollaborationItemDto, title: String): String {
-            val latest = load()
-            if (
-                latest.nodeId != snapshot.nodeId ||
-                    !latest.viewerCanEdit ||
-                    latest.updatedAt != snapshot.updatedAt
-            ) {
-                changed()
-                throw WorkDetailReviewChangedException()
+            val id = writeTarget { latest ->
+                latest.nodeId == snapshot.nodeId &&
+                    latest.viewerCanEdit &&
+                    latest.updatedAt == snapshot.updatedAt
             }
-            return graph.editTitle(requireNotNull(latest.nodeId), title).also { actual ->
+            return graph.editTitle(id, title).also { actual ->
                 patchConfirmed { it.copy(title = actual) }
                 changed()
             }
         }
 
         suspend fun setLocked(snapshot: CollaborationItemDto, locked: Boolean): Boolean {
-            val latest = load()
-            if (
-                latest.nodeId != snapshot.nodeId ||
-                    !latest.viewerCanModerate ||
-                    latest.locked != snapshot.locked
-            ) {
-                changed()
-                throw WorkDetailReviewChangedException()
+            val id = writeTarget { latest ->
+                latest.nodeId == snapshot.nodeId &&
+                    latest.viewerCanModerate &&
+                    latest.locked == snapshot.locked
             }
-            return graph.setLocked(requireNotNull(latest.nodeId), locked).also { actual ->
+            return graph.setLocked(id, locked).also { actual ->
                 patchConfirmed { it.copy(locked = actual) }
                 changed()
             }
         }
 
         suspend fun closePullRequest(snapshot: CollaborationItemDto): String {
-            val latest = load()
-            if (
-                kind != CollaborationKind.PullRequest ||
-                    !latest.viewerCanClose ||
-                    latest.state != "open" ||
-                    latest.head?.sha != snapshot.head?.sha ||
-                    latest.merged
-            ) {
-                changed()
-                throw WorkDetailReviewChangedException()
+            val id = writeTarget { latest ->
+                kind == CollaborationKind.PullRequest &&
+                    latest.viewerCanClose &&
+                    latest.state == "open" &&
+                    latest.head?.sha == snapshot.head?.sha &&
+                    !latest.merged
             }
-            return graph.closePullRequest(requireNotNull(latest.nodeId)).also { actual ->
+            return graph.closePullRequest(id).also { actual ->
                 patchConfirmed { it.copy(state = actual) }
                 changed()
             }
         }
 
         suspend fun closeIssue(snapshot: CollaborationItemDto): String {
-            val latest = load()
-            if (
-                kind != CollaborationKind.Issue ||
-                    !latest.viewerCanClose ||
-                    latest.state != "open" ||
-                    latest.updatedAt != snapshot.updatedAt
-            ) {
-                changed()
-                throw WorkDetailReviewChangedException()
+            val id = writeTarget { latest ->
+                kind == CollaborationKind.Issue &&
+                    latest.viewerCanClose &&
+                    latest.state == "open" &&
+                    latest.updatedAt == snapshot.updatedAt
             }
-            return graph.closeIssue(requireNotNull(latest.nodeId)).also { actual ->
+            return graph.closeIssue(id).also { actual ->
                 patchConfirmed { it.copy(state = actual) }
                 changed()
             }
@@ -567,7 +564,7 @@ class WorkDetailRepository(
         fun commits(head: String) =
             githubGraphQlPager(
                 account,
-                "work-commits.v1:$target:$head",
+                commitsPagingKey(head),
                 paging,
                 RepositoryActivityEntry::id,
                 serializer = RepositoryActivityEntry.serializer(),
@@ -577,7 +574,7 @@ class WorkDetailRepository(
             }
 
         fun files(head: String): Flow<PagingData<PullRequestFileDto>> =
-            paging.pages(account, filesKey(head), tags = setOf(workTag)) { context ->
+            paging.pages(account, filesPagingKey(head), tags = setOf(workTag)) { context ->
                 PullRequestDiffPagingSource(
                     context,
                     diffs.createPullRequestPageLoader(account, owner, repository, number, head),
@@ -587,7 +584,7 @@ class WorkDetailRepository(
         fun checks(head: String): Flow<PagingData<PullRequestCheckRunDto>> =
             githubGraphQlPager(
                 account,
-                checksKey(head),
+                checksPagingKey(head),
                 paging,
                 { it.id },
                 serializer = PullRequestCheckRunDto.serializer(),
@@ -596,26 +593,9 @@ class WorkDetailRepository(
                 { after -> graph.checks(head, after) }
             }
 
-        private suspend fun requireHead(
-            head: String,
-            force: Boolean = true,
-        ): CollaborationItemDto {
-            val snapshot = state.value
-            val age = System.currentTimeMillis() - snapshot.updatedAt
-            val cached =
-                snapshot.data?.takeIf {
-                    !force &&
-                        snapshot.error == null &&
-                        snapshot.updatedAt > 0L &&
-                        age >= 0L &&
-                        age < DetailMaxAgeMillis &&
-                        accepts(it)
-                }
-            val latest = cached ?: resource.await(force = force) { readForDisplay() }
-            if (latest.head?.sha != head) {
-                paging.invalidate(account, timelineKey)
-                throw WorkDetailReviewChangedException()
-            }
+        private suspend fun requireHead(head: String): CollaborationItemDto {
+            val latest = resource.awaitConfirmed(force = true) { readForDisplay() }
+            if (latest.head?.sha != head) throw WorkDetailReviewChangedException()
             return latest
         }
 
@@ -623,22 +603,25 @@ class WorkDetailRepository(
             graph.mergeMessage(id, method)
 
         suspend fun merge(head: String, base: String?, method: String, message: WorkMergeMessage?) {
-            val latest = requireHead(head)
-            val allowed =
-                when (method) {
-                    "MERGE" -> latest.mergeCommitAllowed
-                    "SQUASH" -> latest.squashMergeAllowed
-                    "REBASE" -> latest.rebaseMergeAllowed
-                    else -> false
-                }
-            if (
-                kind != CollaborationKind.PullRequest ||
-                    latest.baseRefName != base ||
-                    !latest.canMerge() ||
-                    !allowed
-            )
-                throw WorkDetailReviewChangedException()
-            graph.merge(requireNotNull(latest.nodeId), head, method, message)
+            val id = githubPreflight {
+                val latest = requireHead(head)
+                val allowed =
+                    when (method) {
+                        "MERGE" -> latest.mergeCommitAllowed
+                        "SQUASH" -> latest.squashMergeAllowed
+                        "REBASE" -> latest.rebaseMergeAllowed
+                        else -> false
+                    }
+                if (
+                    kind != CollaborationKind.PullRequest ||
+                        latest.baseRefName != base ||
+                        !latest.canMerge() ||
+                        !allowed
+                )
+                    throw WorkDetailReviewChangedException()
+                requireNotNull(latest.nodeId)
+            }
+            graph.merge(id, head, method, message)
             confirmMergedLocal()
         }
 
@@ -655,7 +638,8 @@ class WorkDetailRepository(
         }
 
         suspend fun createComment(body: String): CollaborationCommentDto {
-            val created = graph.createComment(requireNotNull(state.value.data?.nodeId), body)
+            val id = githubPreflight { requireNotNull(state.value.data?.nodeId) }
+            val created = graph.createComment(id, body)
             changed()
             return created
         }
@@ -664,50 +648,57 @@ class WorkDetailRepository(
             comment: CollaborationCommentDto,
             body: String,
         ): CollaborationCommentDto {
-            requireUnchanged(comment)
-            val updated = graph.updateComment(requireNotNull(comment.nodeId), body)
+            val id = requireUnchanged(comment)
+            val updated = graph.updateComment(id, body)
             changed()
             return updated
         }
 
         suspend fun deleteComment(comment: CollaborationCommentDto) {
-            requireUnchanged(comment)
-            graph.deleteComment(requireNotNull(comment.nodeId))
+            val id = requireUnchanged(comment)
+            graph.deleteComment(id)
             changed()
         }
 
         suspend fun minimizeComment(comment: CollaborationCommentDto, classifier: String) {
-            requireUnchanged(comment)
-            graph.minimizeComment(requireNotNull(comment.nodeId), classifier)
+            val id = requireUnchanged(comment)
+            graph.minimizeComment(id, classifier)
             changed()
         }
 
-        private suspend fun requireUnchanged(comment: CollaborationCommentDto) {
-            val latest = graph.readComment(requireNotNull(comment.nodeId))
-            if (latest.body != comment.body || latest.updatedAt != comment.updatedAt) {
-                paging.invalidate(account, timelineKey)
-                throw WorkDetailCommentChangedException()
+        private suspend fun requireUnchanged(comment: CollaborationCommentDto): String =
+            githubPreflight {
+                val id = requireNotNull(comment.nodeId)
+                val latest = graph.readComment(id)
+                if (latest.body != comment.body || latest.updatedAt != comment.updatedAt) {
+                    paging.invalidate(account, timelineKey)
+                    throw WorkDetailCommentChangedException()
+                }
+                id
             }
-        }
 
         suspend fun createReview(
             commit: String,
             event: String,
             body: String?,
         ): PullRequestReviewDto {
-            val latest = requireHead(commit)
-            if (latest.state != "open" || latest.draft || latest.locked) {
-                paging.invalidate(account, timelineKey)
-                throw WorkDetailReviewChangedException()
+            val id = githubPreflight {
+                val latest = requireHead(commit)
+                if (latest.state != "open" || latest.draft || latest.locked) {
+                    paging.invalidate(account, timelineKey)
+                    throw WorkDetailReviewChangedException()
+                }
+                requireNotNull(latest.nodeId)
             }
-            val created = graph.createReview(requireNotNull(latest.nodeId), commit, event, body)
-            changed(checksKey(commit))
+            val created = graph.createReview(id, commit, event, body)
+            changed(checksPagingKey(commit))
             return created
         }
 
         private fun changed(vararg keys: String) {
-            // 失效会淘汰旧请求与旧 hydrate，之后仅新的服务端结果可以回写。
-            refresh(force = true)
+            // A confirmed write supersedes any display read that started before it.
+            resource.invalidate()
+            refresh()
             paging.invalidate(account, timelineKey)
             keys.forEach { paging.invalidate(account, it) }
             cache.invalidateAndPersist(
@@ -721,7 +712,16 @@ class WorkDetailRepository(
     }
 
     private companion object {
-        const val DetailMaxAgeMillis = 60_000L
+        fun timelineKey(kind: CollaborationKind, target: String) =
+            "work-timeline-graphql.v1:${kind.name}:$target"
+
+        fun commitsKey(target: String, head: String) = "work-commits.v1:$target:$head"
+
+        fun filesKey(target: String, head: String) =
+            "files-graphql.v1:${CollaborationKind.PullRequest.name}:$target:$head"
+
+        fun checksKey(target: String, head: String) =
+            "checks-graphql.v1:${CollaborationKind.PullRequest.name}:$target:$head"
     }
 }
 

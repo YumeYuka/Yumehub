@@ -9,6 +9,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import moe.yumeyuka.yumehub.core.model.CollaborationKind
@@ -25,9 +27,11 @@ import moe.yumeyuka.yumehub.data.repository.GraphQlSearchRepository
 import moe.yumeyuka.yumehub.data.repository.PagingContext
 import moe.yumeyuka.yumehub.data.repository.PagingRepository
 import moe.yumeyuka.yumehub.data.repository.PagingSnapshot
+import moe.yumeyuka.yumehub.data.repository.PagingValidationPage
 import moe.yumeyuka.yumehub.data.repository.SearchCodeFile
 import moe.yumeyuka.yumehub.data.repository.SearchSlice
 import moe.yumeyuka.yumehub.data.repository.defaultPagingConfig
+import moe.yumeyuka.yumehub.data.repository.pageRead
 import moe.yumeyuka.yumehub.data.storage.mmkv.PagingSnapshotPage
 
 internal class ExplorePagingRepository(
@@ -66,7 +70,7 @@ internal class ExplorePagingRepository(
             serializer: KSerializer<T>,
             key: (T) -> Any?,
             map: (T) -> ExploreResult?,
-            fetch: suspend (String?) -> SearchSlice<T>,
+            fetch: suspend (PagingContext, String?) -> SearchSlice<T>,
         ) =
             paging.pages(
                 account,
@@ -87,7 +91,8 @@ internal class ExplorePagingRepository(
                     key,
                     map,
                 ) { page, after ->
-                    val result = fetch(after)
+                    val result = fetch(context, after)
+                    context.ensureCurrent()
                     PagingSnapshotPage(
                         items = result.items,
                         prevKey = (page - 1).takeIf { it > 0 },
@@ -108,23 +113,32 @@ internal class ExplorePagingRepository(
                         RepositoryDto.serializer(),
                         { it.id ?: it.fullName },
                         { ExploreResult.Repository(it) },
-                    ) { after ->
-                        val body = api.page(query, category, after)
+                    ) { context, after ->
+                        val body = api.page(query, category, after, account, context)
                         SearchSlice(body.repositories, body.nextCursor, body.totalCount)
                     }
                 ExploreCategory.People,
                 ExploreCategory.Organizations ->
-                    pages(UserDto.serializer(), { it.login }, { ExploreResult.Actor(it) }) { after
-                        ->
-                        api.actors(query, category == ExploreCategory.Organizations, after)
+                    pages(
+                        UserDto.serializer(),
+                        { it.login },
+                        { ExploreResult.Actor(it) },
+                    ) { context, after ->
+                        api.actors(
+                            query,
+                            category == ExploreCategory.Organizations,
+                            after,
+                            account,
+                            context,
+                        )
                     }
                 ExploreCategory.Code ->
                     pages(
                         SearchCodeFile.serializer(),
                         { listOf(it.owner, it.repository, it.ref, it.path) },
                         { ExploreResult.Code(it) },
-                    ) { after ->
-                        api.code(query, after)
+                    ) { context, after ->
+                        api.code(query, after, account, context)
                     }
                 ExploreCategory.Issues,
                 ExploreCategory.PullRequests -> {
@@ -147,8 +161,8 @@ internal class ExplorePagingRepository(
                                     } else ExploreResult.Work(item, target)
                                 }
                         },
-                    ) { after ->
-                        val body = api.page(query, category, after)
+                    ) { context, after ->
+                        val body = api.page(query, category, after, account, context)
                         SearchSlice(body.work, body.nextCursor, body.totalCount)
                     }
                 }
@@ -192,33 +206,47 @@ private class SearchPagingSource<T : Any>(
 ) : PagingSource<Int, ExploreResult>() {
     private val seen = mutableMapOf<Any, Int>()
     private val cursors = mutableMapOf<Int, String?>(1 to null)
-
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, ExploreResult> {
-        return try {
-            val initial = if (params is LoadParams.Refresh) snapshot.initialPage(30) else null
-            val page =
-                if (initial == null) {
-                    moe.yumeyuka.yumehub.data.repository.pageRead {
+    private val loads = Mutex()
+    private val validation =
+        checkNotNull(
+            snapshot.revalidateInBackground(
+                this,
+                readAnchor = { previous ->
+                    PagingValidationPage(
                         network(
-                            params.key ?: 1,
-                            params !is LoadParams.Refresh || context.forceRefresh,
-                        )
+                            previous.page,
+                            mutableMapOf(previous.page to previous.requestCursor),
+                        ),
+                    )
+                },
+            ) {
+                PagingValidationPage(network(1, mutableMapOf(1 to null)))
+            },
+        )
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, ExploreResult> =
+        loads.withLock {
+            loadPage(params)
+        }
+
+    private suspend fun loadPage(params: LoadParams<Int>): LoadResult<Int, ExploreResult> {
+        return try {
+            val key = params.key?.takeUnless { it == 1 }
+            val transferred = validation.takeHandoff(key)
+            val initial =
+                if (params is LoadParams.Refresh && transferred == null)
+                    snapshot.initialPage(ExploreSearchPageSize)
+                else null
+            val page =
+                transferred?.page
+                    ?: initial
+                    ?: pageRead {
+                        network(key ?: 1, cursors)
                     }
-                } else {
-                    if (!initial.isFresh()) {
-                        snapshot.revalidateInBackground(this, initial) {
-                            network(1, force = true, cursors = mutableMapOf(1 to null))
-                        }
-                    }
-                    initial
-                }
             cursors[page.page] = page.requestCursor
-            cursors[page.page + 1] = page.nextCursor
+            page.nextCursor?.let { cursors[page.page + 1] = it }
             currentCoroutineContext().ensureActive()
             context.ensureCurrent()
-            if (params is LoadParams.Refresh) {
-                summary.value = page.totalCount?.let(::ExploreSummary)
-            }
             val items =
                 synchronized(seen) {
                     val local = mutableSetOf<Any>()
@@ -233,19 +261,31 @@ private class SearchPagingSource<T : Any>(
                         else null
                     }
                 }
-            LoadResult.Page(items, page.prevKey, page.nextKey)
+            LoadResult.Page(
+                validation.loaded(
+                    key,
+                    transferred ?: PagingValidationPage(page),
+                    items,
+                    checked = initial == null && transferred == null,
+                    publish =
+                        if (params is LoadParams.Refresh) {
+                            { summary.value = page.totalCount?.let(::ExploreSummary) }
+                        } else null,
+                ),
+                page.prevKey,
+                page.nextKey,
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            snapshot.discardDenied(error)
+            validation.loadFailed(error)
             LoadResult.Error(error)
         }
     }
 
     private suspend fun network(
         start: Int,
-        force: Boolean,
         cursors: MutableMap<Int, String?> = this.cursors,
     ): PagingSnapshotPage<T> {
         var page = start
@@ -256,22 +296,34 @@ private class SearchPagingSource<T : Any>(
                 context.await(
                     "page:$page:after:$after:size:$ExploreSearchPageSize",
                     PagingSnapshotPage.serializer(snapshot.serializer),
-                    force,
+                    force = true,
                 ) {
                     withTimeoutOrNull(20_000L) { request(page, after) }
                         ?: throw IOException("搜索请求超时")
                 }
-            cursors[page + 1] = response.nextCursor
+            val nextCursor = response.nextCursor
+            check(page + 1 !in cursors || cursors[page + 1] == nextCursor) {
+                "GitHub changed a search page boundary"
+            }
+            check(
+                nextCursor == null ||
+                    (page < 1000 &&
+                        cursors.none { (index, cursor) ->
+                            index != page + 1 && cursor == nextCursor
+                        }),
+            ) {
+                "GitHub returned a repeated search cursor"
+            }
+            if (nextCursor != null) cursors[page + 1] = nextCursor
             val next = response.nextKey
             if (response.items.any { mapItem(it) != null } || next == null) {
-                val result = if (start == 1) response.copy(prevKey = null) else response
-                if (start == 1 && cursors === this.cursors) snapshot.saveInBackground(result)
-                return result
+                return if (start == 1) response.copy(prevKey = null) else response
             }
             check(next > page) { "GitHub 返回了循环分页链接" }
             page = next
         }
     }
 
-    override fun getRefreshKey(state: PagingState<Int, ExploreResult>): Int? = null
+    override fun getRefreshKey(state: PagingState<Int, ExploreResult>): Int? =
+        validation.refreshKey()
 }

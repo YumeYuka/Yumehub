@@ -96,7 +96,12 @@ fun StarredPage(login: String, onOpenRepository: (RepositoryDto) -> Unit) {
         ) { paging ->
             val repositories = paging.items
             val slots =
-                rememberPagingSlots(repositories, "starred", paging.initialLoading) {
+                rememberPagingSlots(
+                    repositories,
+                    "starred",
+                    paging.initialLoading,
+                    pollWhileVisible = search.isBlank() && selectedList == null,
+                ) {
                     it.id?.toString() ?: it.fullName
                 }
             val loaded = slots.snapshot

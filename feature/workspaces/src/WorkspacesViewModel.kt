@@ -1031,7 +1031,7 @@ internal class WorkspacesViewModel(
                     }
                     return@launch
                 }
-                // The coordinator marks the command as potentially sent before invoking send.
+                // Prepare the conditional write before creating a submission record.
                 val submit =
                     withTimeoutOrNull(RequestTimeoutMillis) {
                         workspacesRepository.prepareFileCommit(

@@ -17,18 +17,34 @@ import kotlinx.serialization.json.putJsonArray
 import moe.yumeyuka.yumehub.data.api.GitHubApi
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.EditableProfile
+import moe.yumeyuka.yumehub.data.api.dto.GraphQlError
 import moe.yumeyuka.yumehub.data.api.dto.GraphQlRequest
+import moe.yumeyuka.yumehub.data.api.dto.GraphQlResponse
 import moe.yumeyuka.yumehub.data.api.dto.ProfileDto
 import moe.yumeyuka.yumehub.data.api.dto.ProfileOrganizationDto
 import moe.yumeyuka.yumehub.data.api.dto.ProfileSocialAccountDto
 import moe.yumeyuka.yumehub.data.api.dto.ProfileStatusDto
+import moe.yumeyuka.yumehub.data.api.executeInSession
+import moe.yumeyuka.yumehub.data.cache.CacheRetention
 import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.relationshipCacheTag
+import moe.yumeyuka.yumehub.data.network.GithubFailure
+import moe.yumeyuka.yumehub.data.network.GithubGeneration
+import moe.yumeyuka.yumehub.data.network.githubFailure
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
+
+internal fun CachedDataRepository.followingState(account: String, login: String) =
+    resource(
+        account = account,
+        key = "following-state:${login.lowercase(java.util.Locale.ROOT)}",
+        serializer = Boolean.serializer(),
+        tags = setOf(relationshipCacheTag(login)),
+        retention = CacheRetention.Memory,
+    )
 
 /**
  * 读取自己与其他用户的个人主页资料，并维护共享关注状态。
@@ -63,9 +79,12 @@ class ProfileRepository(
     ): ProfileContributions {
         val session = GithubGraphQlSession(graphQlApi, tokenStore, account)
         val data = session.execute(ContributionsQuery, contributionVariables(login, year))
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            parseContributions(data)
-        }
+        val contributions =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                parseContributions(data)
+            }
+        session.ensureCurrent()
+        return contributions
     }
 
     fun resource(account: String): CachedResource<ProfileDto> =
@@ -73,8 +92,8 @@ class ProfileRepository(
             account = account,
             key = "viewer-profile.v3",
             serializer = ProfileDto.serializer(),
-            maxAgeMillis = 5 * 60_000L,
             tags = setOf(CacheTag(DataDomain.Profile, null)),
+            retention = CacheRetention.Snapshot,
         )
 
     fun userResource(account: String, login: String, nodeId: String?): CachedResource<ProfileDto> {
@@ -89,23 +108,37 @@ class ProfileRepository(
     }
 
     fun refresh(account: String, force: Boolean = false) =
-        resource(account).refresh(force) { load(account) }
+        synchronized(tokenStore.responseCacheSession.lock) {
+            val generation = tokenStore.responseCacheSession.generation
+            resource(account).refresh(force) { load(account, generation) }
+        }
 
     /** 同一次编辑绑定到打开页面时的会话，切换账号或重新登录后旧草稿不能再提交。 */
     inner class Editor
     internal constructor(private val account: String, private val generation: Long) {
-        private fun authorization() =
-            tokenStore.authorization(account, generation).getValue("Authorization")
+        private val requestGeneration = GithubGeneration(generation)
+
+        private suspend inline fun <T> request(send: (String) -> T): T {
+            val authorization =
+                tokenStore.authorization(account, generation).getValue("Authorization")
+            try {
+                return send(authorization).also { tokenStore.requireSession(account, generation) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                tokenStore.requireSession(account, generation)
+                throw failure
+            }
+        }
 
         suspend fun load(): EditableProfile {
-            val result = api.editableProfile(authorization())
-            tokenStore.requireSession(account, generation)
+            val result = request { api.editableProfile(it, requestGeneration) }
             check(result.login.equals(account, true))
             return result
         }
 
         suspend fun socialLinks(): List<String> {
-            val links = api.socialAccounts(authorization())
+            val links = request { api.socialAccounts(it, requestGeneration) }
             synchronized(tokenStore.responseCacheSession.lock) {
                 tokenStore.requireSession(account, generation)
                 val resource = resource(account)
@@ -120,8 +153,10 @@ class ProfileRepository(
 
         suspend fun changeSocialLink(url: String, remove: Boolean) {
             val body = buildJsonObject { putJsonArray("account_urls") { add(url) } }
-            if (remove) api.removeSocialAccount(authorization(), body)
-            else api.addSocialAccount(authorization(), body)
+            request {
+                if (remove) api.removeSocialAccount(it, body, requestGeneration)
+                else api.addSocialAccount(it, body, requestGeneration)
+            }
             synchronized(tokenStore.responseCacheSession.lock) {
                 tokenStore.requireSession(account, generation)
                 resource(account).invalidate()
@@ -132,7 +167,7 @@ class ProfileRepository(
             require(original.login.equals(account, true))
             val changes = draft.changesFrom(original)
             require(changes.isNotEmpty())
-            val result = api.updateProfile(authorization(), changes)
+            val result = request { api.updateProfile(it, changes, requestGeneration) }
             synchronized(tokenStore.responseCacheSession.lock) {
                 tokenStore.requireSession(account, generation)
                 check(result.login.equals(account, true))
@@ -164,12 +199,7 @@ class ProfileRepository(
         }
 
     fun followingResource(account: String, login: String): CachedResource<Boolean> =
-        cache.resource(
-            account = account,
-            key = "following-state:${login.lowercase(java.util.Locale.ROOT)}",
-            serializer = Boolean.serializer(),
-            tags = setOf(relationshipCacheTag(login)),
-        )
+        cache.followingState(account, login)
 
     suspend fun updateStatus(
         account: String,
@@ -221,16 +251,20 @@ class ProfileRepository(
 
     /** 读取当前账号可设置状态的可见组织；官方私有查询 `ViewerOrganizationsQuery`。 */
     suspend fun organizations(account: String): List<ProfileOrganizationDto> {
-        checkAccount(account)
+        val generation = tokenStore.sessionGeneration.value
         val response =
-            graphQlApi.execute(
+            graphQlApi.executeInSession(
+                tokenStore,
+                account,
+                generation,
                 GraphQlRequest(
                     query = ViewerOrganizationsQuery,
                     variables = buildJsonObject { put("first", 100) },
                 ),
             )
-        checkAccount(account)
-        if (response.errors.isNotEmpty()) throw ProfileException()
+        if (response.errors.isNotEmpty()) {
+            throw ProfileException(cause = GithubPageException(errors = response.errors))
+        }
         val data = response.data as? JsonObject ?: throw ProfileException()
         val nodes =
             json
@@ -239,99 +273,125 @@ class ProfileRepository(
                 ?.organizations
                 ?.nodes
                 .orEmpty()
-        return nodes.mapNotNull { it.toOrganizationOrNull() }
+        return nodes
+            .mapNotNull { it.toOrganizationOrNull() }
+            .also {
+                tokenStore.requireSession(account, generation)
+            }
     }
 
     suspend fun loadUserForAccount(
         expected: String,
         login: String,
         nodeId: String? = null,
-    ): ProfileDto = loadProfile(expected, login, nodeId)
+    ): ProfileDto = loadProfile(expected, tokenStore.sessionGeneration.value, login, nodeId)
 
-    private suspend fun load(expected: String): ProfileDto {
-        val generation = tokenStore.sessionGeneration.value
-        return loadProfile(expected, expected).also { profile ->
+    private suspend fun load(expected: String, generation: Long): ProfileDto =
+        loadProfile(expected, generation, expected).also { profile ->
             if (profile.login.equals(expected, ignoreCase = true)) {
                 profile.avatarUrl?.let { tokenStore.rememberAvatar(expected, generation, it) }
             }
+            tokenStore.requireSession(expected, generation)
         }
-    }
 
     private suspend fun loadProfile(
         expected: String,
+        generation: Long,
         target: String,
         nodeId: String? = null,
     ): ProfileDto {
-        checkAccount(expected)
-        val queries =
-            listOf(
-                userProfileQuery(byNode = nodeId != null),
-                userProfileQuery(includeReadme = false, byNode = nodeId != null),
-            )
-        var unavailable = false
-        for (query in queries) {
-            val response =
-                graphQlApi.execute(
-                    GraphQlRequest(
-                        query = query,
-                        variables =
-                            buildJsonObject {
-                                if (nodeId != null) put("id", nodeId) else put("login", target)
-                            },
-                    ),
-                )
-            checkAccount(expected)
-            val data = response.data as? JsonObject
-            // README 字段校验失败使 user 不可用时降级；可用的部分响应仍保留。
-            if (data?.get("user") !is JsonObject) {
-                val missingUser =
-                    response.errors.any {
-                        it.type in setOf("NOT_FOUND", "FORBIDDEN") ||
-                            (it.extensions?.get("type") as? JsonPrimitive)?.contentOrNull in
-                                setOf("NOT_FOUND", "FORBIDDEN")
-                    }
-                if (missingUser || (data?.get("user") == JsonNull && response.errors.isEmpty())) {
-                    unavailable = true
-                    continue
-                }
-                if (response.errors.isNotEmpty()) continue
-                throw ProfileException()
-            }
-            val user =
-                json.decodeFromJsonElement(ProfileQueryData.serializer(), data).user
-                    ?: throw ProfileException()
-            val login = user.login.orEmpty()
-            if (login.isBlank()) throw ProfileUnavailableException()
-            check(
-                if (nodeId != null) user.id == nodeId else login.equals(target, ignoreCase = true),
-            ) {
-                "GitHub returned a different profile"
-            }
-            val profile = user.toProfile()
-            if (!profile.isOrganization) return profile
-            return try {
-                loadProfileReadme(expected, profile)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                profile.copy(readmeResolved = false)
-            }
+        val variables = buildJsonObject {
+            if (nodeId != null) put("id", nodeId) else put("login", target)
         }
-        if (unavailable) throw ProfileUnavailableException()
-        throw ProfileException()
+        suspend fun query(includeReadme: Boolean): GraphQlResponse =
+            graphQlApi.executeInSession(
+                tokenStore,
+                expected,
+                generation,
+                GraphQlRequest(userProfileQuery(includeReadme, byNode = nodeId != null), variables),
+            )
+
+        val first = query(includeReadme = true)
+        val response =
+            if (
+                (first.data as? JsonObject)?.get("user") !is JsonObject &&
+                    first.errors.isNotEmpty() &&
+                    first.errors.all { it.isReadmeFieldFailure() } &&
+                    !GithubPageException(errors = first.errors).preventsReadmeRequest()
+            )
+                query(includeReadme = false)
+            else first
+        val data = response.data as? JsonObject
+        val cause =
+            response.errors.takeIf { it.isNotEmpty() }?.let { GithubPageException(errors = it) }
+        if (data?.get("user") !is JsonObject) {
+            if (
+                response.errors.any { it.isMissingProfileRoot() } ||
+                    (data?.get("user") == JsonNull && response.errors.isEmpty())
+            )
+                throw ProfileUnavailableException(cause)
+            throw ProfileException(cause = cause)
+        }
+        val user =
+            json.decodeFromJsonElement(ProfileQueryData.serializer(), data).user
+                ?: throw ProfileException(cause = cause)
+        val login = user.login.orEmpty()
+        if (login.isBlank()) {
+            if (cause?.preventsReadmeRequest() == true) throw ProfileException(cause = cause)
+            throw ProfileUnavailableException(cause)
+        }
+        check(if (nodeId != null) user.id == nodeId else login.equals(target, ignoreCase = true)) {
+            "GitHub returned a different profile"
+        }
+        val profile = user.toProfile()
+        val result =
+            if (!profile.isOrganization) {
+                if (
+                    user.showProfileReadme != false &&
+                        user.profileReadme == null &&
+                        response.errors.any { it.isReadmeFieldFailure() }
+                )
+                    profile.copy(readmeResolved = false)
+                else profile
+            } else if (cause?.preventsReadmeRequest() == true) profile.copy(readmeResolved = false)
+            else
+                try {
+                    loadProfileReadme(expected, generation, profile)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    profile.copy(readmeResolved = false)
+                }
+        tokenStore.requireSession(expected, generation)
+        return result
     }
 
     /** Retry only the document; a missing document clears the previous body. */
-    suspend fun loadProfileReadme(expected: String, profile: ProfileDto): ProfileDto {
-        val session = GithubGraphQlSession(graphQlApi, tokenStore, expected)
+    suspend fun loadProfileReadme(expected: String, profile: ProfileDto): ProfileDto =
+        loadProfileReadme(expected, tokenStore.sessionGeneration.value, profile)
+
+    private suspend fun loadProfileReadme(
+        expected: String,
+        generation: Long,
+        profile: ProfileDto,
+    ): ProfileDto {
         val query = if (profile.isOrganization) OrganizationReadmeQuery else UserReadmeQuery
+        val response =
+            graphQlApi.executeInSession(
+                tokenStore,
+                expected,
+                generation,
+                GraphQlRequest(query, buildJsonObject { put("login", profile.login) }),
+            )
+        if (response.errors.isNotEmpty()) throw GithubPageException(errors = response.errors)
         val owner =
-            session
-                .execute(query, buildJsonObject { put("login", profile.login) })
-                .graphObject(if (profile.isOrganization) "organization" else "user")
+            (response.data as? JsonObject ?: throw GithubPageException()).graphObject(
+                if (profile.isOrganization) "organization" else "user",
+            )
         check(owner.graphRequiredText("login").equals(profile.login, ignoreCase = true))
         if (profile.nodeId != null) check(owner.graphRequiredText("id") == profile.nodeId)
         val readme = owner["readme"]
+        tokenStore.requireSession(expected, generation)
         if (
             readme == JsonNull ||
                 owner["showProfileReadme"]?.jsonPrimitive?.contentOrNull == "false"
@@ -379,19 +439,50 @@ class ProfileRepository(
         }
         return confirmed
     }
-
-    private fun checkAccount(expected: String) {
-        if (expected.isBlank() || !account.equals(expected, ignoreCase = true)) {
-            throw CancellationException("Viewer account changed")
-        }
-    }
 }
 
-class ProfileException(message: String = "GitHub profile response was not usable") :
-    Exception(message)
+class ProfileException(
+    message: String = "GitHub profile response was not usable",
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** 用户不存在、被停用或当前账号不可访问；不能据此区分封禁与注销。 */
-class ProfileUnavailableException : Exception("GitHub user is unavailable")
+class ProfileUnavailableException(cause: Throwable? = null) :
+    Exception("GitHub user is unavailable", cause)
+
+private fun GraphQlError.isMissingProfileRoot(): Boolean {
+    val segments = path
+    return (segments == null ||
+        (segments.size == 1 && (segments.first() as? JsonPrimitive)?.content == "user")) &&
+        GithubPageException(errors = listOf(this)).githubFailure() == GithubFailure.Denied
+}
+
+private fun GraphQlError.isReadmeFieldFailure(): Boolean {
+    val segments = path
+    if (
+        segments != null &&
+            (segments.firstOrNull() as? JsonPrimitive)?.content == "user" &&
+            (segments.getOrNull(1) as? JsonPrimitive)?.content in ProfileReadmeFields
+    )
+        return true
+    val text = message ?: return false
+    return ProfileReadmeFieldName.containsMatchIn(text) &&
+        (failureType in ProfileValidationFailures ||
+            text.startsWith("Cannot query field ", ignoreCase = true))
+}
+
+private fun GithubPageException.preventsReadmeRequest(): Boolean =
+    when (githubFailure()) {
+        GithubFailure.RateLimited,
+        GithubFailure.Transient -> true
+        else -> false
+    }
+
+private val ProfileReadmeFields = setOf("readme", "profileReadme", "showProfileReadme")
+private val ProfileReadmeFieldName =
+    Regex("\\b(?:readme|profileReadme|showProfileReadme)\\b", RegexOption.IGNORE_CASE)
+private val ProfileValidationFailures =
+    setOf("VALIDATION_ERROR", "GRAPHQL_VALIDATION_FAILED", "undefinedField")
 
 internal fun ProfileQueryUser.toProfile(): ProfileDto {
     val profileReadme = profileReadme?.takeIf { showProfileReadme != false }

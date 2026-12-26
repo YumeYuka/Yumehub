@@ -1,10 +1,25 @@
 package moe.yumeyuka.yumehub.data.repository
 
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import moe.yumeyuka.yumehub.data.api.GitHubApi
+import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.data.auth.SessionFailures
+import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
+import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
+import moe.yumeyuka.yumehub.data.cache.MutationKey
+import moe.yumeyuka.yumehub.data.cache.MutationKind
+import moe.yumeyuka.yumehub.data.cache.WritePhase
+import moe.yumeyuka.yumehub.data.network.GithubRequestPolicy
 import moe.yumeyuka.yumehub.data.network.NetworkModule
 import moe.yumeyuka.yumehub.data.network.SingleSubmission
+import moe.yumeyuka.yumehub.data.storage.mmkv.MMKVProvider
+import moe.yumeyuka.yumehub.data.storage.mmkv.MemoryStorage
+import moe.yumeyuka.yumehub.data.storage.mmkv.PendingMutationStore
+import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
+import moe.yumeyuka.yumehub.data.storage.mmkv.testSnapshots
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -100,6 +115,62 @@ class MobileApiTest {
         )
         assertEquals("approved", deploymentReview(env, true, "ok").graphText("state"))
         checkWrites()
+    }
+
+    @Test
+    fun malformedForkNameCheckNeverSubmitsTheRestCommand() = runBlocking {
+        val tokens = TokenStore.forTesting(MemoryStorage(), "octo" to "fixture")
+        val memory = ConcurrentHashMap<String, MemoryStorage>()
+        val stores = MMKVProvider.inMemory { memory.computeIfAbsent(it) { MemoryStorage() } }
+        val policy = GithubRequestPolicy()
+        val client =
+            OkHttpClient.Builder()
+                .addInterceptor(
+                    NetworkModule.githubInterceptor("test", tokens, SessionFailures(), policy),
+                )
+                .addInterceptor { chain ->
+                    val sent = chain.request()
+                    requests.add(sent)
+                    Response.Builder()
+                        .request(sent)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("Malformed lookup")
+                        .body(
+                            """{"data":{"repository":{}}}"""
+                                .toResponseBody(NetworkModule.jsonMediaType),
+                        )
+                        .build()
+                }
+                .build()
+        val retrofit = NetworkModule.provideRetrofit(client, Json, tokens)
+        CachedDataRepository(tokens, stores, Json, testSnapshots(Json)).use { cache ->
+            val source =
+                RepositoryForkRepository(
+                    NetworkModule.provideGitHubApi(retrofit),
+                    tokens,
+                    cache,
+                    NetworkModule.provideGitHubGraphQlApi(retrofit, tokens, policy),
+                )
+            val session = requireNotNull(source.session())
+            val coordinator = source.mutations(session.account)
+            coordinator.ready.first { it }
+            val key = MutationKey(MutationKind.FORK, "octo/demo", RepositoryDto.serializer())
+            val receipt =
+                requireNotNull(
+                    coordinator.submitCommand(
+                        key,
+                        emptySet(),
+                        send = { source.create(session, "upstream", "source", "demo", false) },
+                        readBack = { null },
+                    ),
+                )
+            val outcome = receipt.await()
+            assertEquals(WritePhase.REJECTED, outcome.phase)
+            assertEquals(MutationCoordinator.MutationNotSubmitted, outcome.message)
+            assertTrue(PendingMutationStore(stores, Json).markers(session.account).isEmpty())
+        }
+        assertEquals(listOf("/graphql"), requests.map { it.url.encodedPath })
     }
 
     @Test

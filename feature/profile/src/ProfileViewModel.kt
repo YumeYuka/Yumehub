@@ -22,6 +22,7 @@ import moe.yumeyuka.yumehub.data.cache.MutationCoordinator
 import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.NullableValue
+import moe.yumeyuka.yumehub.data.cache.RemoteFetch
 import moe.yumeyuka.yumehub.data.cache.WriteOutcome
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.repository.ProfileRepository
@@ -118,17 +119,21 @@ internal class ProfileViewModel(private val repository: ProfileRepository) : Vie
         }
     }
 
-    fun refresh() {
+    fun refresh() = refresh(force = true)
+
+    fun refresh(force: Boolean) {
         if (mutableStatusEditor.value?.blocksRefresh == true) return
-        readmeJob?.cancel()
+        if (!force && readmeJob?.isActive == true) return
+        if (force) readmeJob?.cancel()
         val coord = coordinator
-        resource.refresh {
+        resource.refreshConfirmed(force) {
             val stamp = coord?.beginRead(statusKey)
             val loaded = repository.loadUserForAccount(account, account)
-            if (coord != null && stamp != null) {
-                coord.publishConfirmed(statusKey, stamp, NullableValue(loaded.status))
+            RemoteFetch.Fresh(loaded.keepReadmeFrom(resource.cached)) {
+                if (coord != null && stamp != null) {
+                    coord.publishConfirmed(statusKey, stamp, NullableValue(loaded.status))
+                }
             }
-            loaded.keepReadmeFrom(resource.cached)
         }
     }
 

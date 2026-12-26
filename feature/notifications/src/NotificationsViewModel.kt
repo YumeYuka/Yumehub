@@ -161,10 +161,14 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         }
     }
 
+    fun checkVisible() {
+        repository.refresh(account, mutableUiState.value.query())
+    }
+
     fun revalidate() {
         failedWindow = null
         val state = mutableUiState.value
-        repository.refresh(account, state.query())
+        repository.refresh(account, state.query(), force = true)
     }
 
     fun reconcileUncertain() {
@@ -280,11 +284,7 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         observationJob = viewModelScope.launch {
             observed.state.collect { if (resource === observed) applySnapshot(it) }
         }
-        if (
-            refresh && (observed.state.value.data == null || observed.state.value.updatedAt == 0L)
-        ) {
-            repository.refresh(account, query)
-        }
+        if (refresh) repository.refresh(account, query)
     }
 
     private fun applySnapshot(
@@ -296,7 +296,7 @@ class NotificationsViewModel(private val repository: NotificationsRepository) : 
         loadedThroughPage = snapshot?.loadedThroughPage ?: 0
         nextPage = snapshot?.takeIf { it.nextCursor != null }?.let { it.loadedThroughPage + 1 }
         // 失效的磁盘窗口必须先重读，不能继续使用操作前的游标。
-        pagingPaused = snapshot?.pagingPaused == true || snapshot != null && cached.updatedAt == 0L
+        pagingPaused = snapshot?.pagingPaused == true || snapshot != null && cached.invalidated
         val baseNotifications = snapshot?.notifications.orEmpty()
         val notifications = baseNotifications.mapNotNull { notification ->
             val threadId = notification.threadId ?: return@mapNotNull notification

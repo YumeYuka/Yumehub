@@ -1,6 +1,7 @@
 package moe.yumeyuka.yumehub.data.api.dto
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -22,4 +23,5 @@ data class GraphQlError(
     val message: String? = null,
     val type: String? = null,
     val extensions: JsonObject? = null,
+    val path: JsonArray? = null,
 )

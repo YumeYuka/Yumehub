@@ -84,14 +84,14 @@ fun WorkDetailPage(
         )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     // 轮询只在页面真在前台时做静默核对；不要走 refresh()，它会作废时间线与评论分页。
-    // 首屏由 ViewModel init 发起，这里不能再抢一次强刷：invalidate() 会取消仍在飞的首个请求，
-    // 让它重发同一份查询，PR 详情因此白白多等一整轮。
+    // 首屏由 ViewModel init 发起；可见性只提供后续校验机会。
     PageRefreshEffect(
         viewModel,
         DataDomain.Work,
         refreshOnFirstActivation = false,
         enabled = !state.submitting && state.redirectKind == null,
         pollWhileVisible = state.item?.state == "open",
+        checksFreshness = true,
         onRefresh = viewModel::revalidate,
     )
     val strings = LocalAppStrings.current.WorkDetail
