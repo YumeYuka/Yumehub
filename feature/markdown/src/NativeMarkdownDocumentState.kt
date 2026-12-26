@@ -85,8 +85,14 @@ internal data class CachedNativeMarkdownDocument(
     val geometry: DocumentGeometry = DocumentGeometry(),
 )
 
-/** 路由仍存活时保留已解析正文，避免 LazyColumn 回收阅读 item 后再次请求和解析。 */
 internal class NativeMarkdownDocumentCacheViewModel : ViewModel() {
+    val documents = NativeMarkdownDocumentCache()
+}
+
+// 只共享由业务缓存提供完整 HTML 的 README。草稿、预览和需要网络解析的正文仍归路由持有。
+private val readmeDocuments = NativeMarkdownDocumentCache()
+
+internal class NativeMarkdownDocumentCache {
     private val documents =
         LinkedHashMap<NativeMarkdownDocumentCacheKey, CachedNativeMarkdownDocument>(
             MaxRetainedMarkdownDocuments,
@@ -174,8 +180,13 @@ internal fun rememberNativeMarkdownDocument(
     val request = content.copy(scrollToAnchor = null)
     val viewerLogin = repository.viewerLogin
     val dark = GlasmioTheme.colors.isDark
-    val documentCache: NativeMarkdownDocumentCacheViewModel =
-        viewModel(key = "github-markdown-document-cache")
+    val documentCache =
+        if (virtualized && request.readme && !request.preview && request.html != null) {
+            readmeDocuments
+        } else {
+            viewModel<NativeMarkdownDocumentCacheViewModel>(key = "github-markdown-document-cache")
+                .documents
+        }
     val session = repository.sessionRevision.value
     var retry by remember(request) { mutableIntStateOf(0) }
     val revision =

@@ -122,8 +122,8 @@ internal class ProfileViewModel(private val repository: ProfileRepository) : Vie
         if (mutableStatusEditor.value?.blocksRefresh == true) return
         readmeJob?.cancel()
         val coord = coordinator
-        val stamp = coord?.beginRead(statusKey)
-        resource.refresh(force = true) {
+        resource.refresh {
+            val stamp = coord?.beginRead(statusKey)
             val loaded = repository.loadUserForAccount(account, account)
             if (coord != null && stamp != null) {
                 coord.publishConfirmed(statusKey, stamp, NullableValue(loaded.status))
@@ -136,7 +136,7 @@ internal class ProfileViewModel(private val repository: ProfileRepository) : Vie
         val profile = resource.cached ?: return
         if (
             profile.readmeResolved ||
-                resource.state.value.loading ||
+                resource.state.value.refreshing ||
                 readmeJob?.isCompleted == false
         )
             return
@@ -149,7 +149,7 @@ internal class ProfileViewModel(private val repository: ProfileRepository) : Vie
                     repository.account == account &&
                         !current.readmeResolved &&
                         result.readmeResolved &&
-                        !resource.state.value.loading
+                        !resource.state.value.refreshing
                 ) {
                     resource.update(current.withReadme(result))
                 }

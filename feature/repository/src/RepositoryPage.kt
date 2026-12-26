@@ -204,7 +204,7 @@ fun RepositoryPage(
     val currentRef = state.selectedRef ?: details?.defaultBranch?.let { "refs/heads/$it" }
     val pageKey =
         when (state.page) {
-            RepositoryDetailPage.Readme -> "readme:$currentRef"
+            RepositoryDetailPage.Readme -> "readme:${state.selectedRef}"
             RepositoryDetailPage.Overview -> "overview"
         }
     // 没有外壳注入时仍分别保留概览和 README 的滚动位置。
@@ -260,9 +260,9 @@ fun RepositoryPage(
         }
     CompositionLocalProvider(LocalPageLinkHandler provides repositoryLinkHandler) {
         val activeRepo = (state.repository as? RepositoryLoad.Ready)?.value
-        val activeRef = state.selectedRef ?: activeRepo?.defaultBranch?.let { "refs/heads/$it" }
-        val activeRepoRoot = activeRepo?.contentRoot(activeRef)
         val readyReadme = (state.readme as? RepositoryLoad.Ready)?.value
+        val activeRef = readyReadme?.readmeRef ?: currentRef
+        val activeRepoRoot = repositoryUrl.contentRoot(activeRef)
         val readyReadmeHtml = readyReadme?.html?.takeIf(String::isNotBlank)
         var anchorRequestVersion by remember { mutableIntStateOf(0) }
         val readmeDocument =
@@ -280,22 +280,24 @@ fun RepositoryPage(
                     anchorRequestVersion++
                 },
             )
+        val readmeStart =
+            when (state.page) {
+                RepositoryDetailPage.Overview ->
+                    if (state.repository is RepositoryLoad.Error) 2 else 3
+                RepositoryDetailPage.Readme -> if (activeRepo != null) 2 else 1
+            }
         LaunchedEffect(
             currentReadmeAnchor,
             anchorRequestVersion,
             readmeDocument?.ready,
             state.page,
+            readmeStart,
         ) {
             val anchor = currentReadmeAnchor ?: return@LaunchedEffect
             val doc = readmeDocument?.takeIf { it.ready } ?: return@LaunchedEffect
             doc.expandAncestorsForAnchor(anchor)
             val blockIndex = doc.anchorBlockIndex(anchor) ?: return@LaunchedEffect
-            val baseIndex =
-                when (state.page) {
-                    RepositoryDetailPage.Overview -> 3
-                    RepositoryDetailPage.Readme -> if (activeRepo != null) 2 else 1
-                }
-            listState.animateScrollToItem(baseIndex + blockIndex)
+            listState.animateScrollToItem(readmeStart + blockIndex)
         }
         AppPage(
             title =
@@ -357,7 +359,7 @@ fun RepositoryPage(
                 if (!overviewActions) {
                     readmeDocument?.ReadingTools(
                         listState,
-                        if (activeRepo != null) 2 else 1,
+                        readmeStart,
                         currentReadmeAnchor,
                     )
                 }
@@ -561,8 +563,8 @@ fun RepositoryPage(
                 },
                 onOpenSource = { path ->
                     if (host.navigationEnabled) {
-                        if (path.isNullOrBlank()) latestOpenWorkspaces(currentRef, "", false, null)
-                        else latestOpenWorkspaces(currentRef, path, true, null)
+                        if (path.isNullOrBlank()) latestOpenWorkspaces(activeRef, "", false, null)
+                        else latestOpenWorkspaces(activeRef, path, true, null)
                     }
                 },
                 readmeAnchor = currentReadmeAnchor,

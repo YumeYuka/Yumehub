@@ -65,14 +65,14 @@ internal class UserProfileViewModel(
     private val nodeId: String?,
     private val dashboard: DashboardFeedRepository,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(UserProfileState())
+    private val account = repository.account
+    private val resource = repository.userResource(account, login, nodeId)
+    private val mutableState = MutableStateFlow(UserProfileState(profile = resource.cached))
     val state = mutableState.asStateFlow()
     private val mutableFollowMessages = Channel<String>(Channel.BUFFERED)
     val followMessages = mutableFollowMessages.receiveAsFlow()
-    private val account = repository.account
-    private var confirmedProfile: ProfileDto? = null
-    private val following =
-        repository.followingResource(account, login.ifBlank { nodeId.orEmpty() })
+    private val confirmedProfile: ProfileDto?
+        get() = resource.cached
     private var coordinator: MutationCoordinator? = null
     private var followObserverJob: Job? = null
     private var observedTargetLogin: String? = null
@@ -83,15 +83,18 @@ internal class UserProfileViewModel(
 
     init {
         viewModelScope.launch {
-            following.state.collect { relationship ->
-                val coord = coordinator
-                val key = observedTargetLogin?.let(::followKeyFor)
-                val activeWrite = key?.let { coord?.current(it) }
-                if (
-                    activeWrite == null ||
-                        (activeWrite.desired == null && activeWrite.phase == WritePhase.IDLE)
-                ) {
-                    mutableState.update { it.copy(following = relationship.data) }
+            resource.state.collect { snapshot ->
+                val profile = snapshot.data
+                if (profile == null) {
+                    followObserverJob?.cancel()
+                    mutableState.value =
+                        UserProfileState(
+                            failure = snapshot.error,
+                            unavailable = snapshot.error is ProfileUnavailableException,
+                        )
+                } else {
+                    ensureFollowObserver(profile.login)
+                    projectProfile()
                 }
             }
         }
@@ -106,8 +109,9 @@ internal class UserProfileViewModel(
                 }
             if (repository.account == account && loaded != null) {
                 coordinator = loaded
-                (confirmedProfile?.login ?: login.takeIf(String::isNotBlank))?.let {
-                    ensureFollowObserver(it)
+                confirmedProfile?.let {
+                    ensureFollowObserver(it.login)
+                    projectProfile()
                 }
             }
         }
@@ -129,129 +133,84 @@ internal class UserProfileViewModel(
         followObserverJob?.cancel()
         val key = followKeyFor(normalized)
         followObserverJob = viewModelScope.launch {
-            coord.observe(key).collect { write ->
-                if (repository.account != account) return@collect
-                val base = confirmedProfile
-                val projectedFollowing = write.visible ?: mutableState.value.following
-                val baseFollowing = base?.viewerIsFollowing ?: following.cached
-                val projectedProfile = base?.let { profile ->
-                    if (
-                        projectedFollowing != null &&
-                            baseFollowing != null &&
-                            !profile.isOrganization
-                    ) {
-                        val delta =
-                            (if (projectedFollowing) 1 else 0) - (if (baseFollowing) 1 else 0)
-                        profile.copy(
-                            followers = (profile.followers + delta).coerceAtLeast(0),
-                            viewerIsFollowing = projectedFollowing,
-                        )
-                    } else
-                        profile.copy(
-                            viewerIsFollowing = projectedFollowing ?: profile.viewerIsFollowing,
-                        )
-                }
-                mutableState.update {
-                    it.copy(
-                        profile = projectedProfile ?: it.profile,
-                        following = projectedFollowing,
-                        followSubmitting = write.phase == WritePhase.PENDING,
-                        followPhase = write.phase,
-                        followUncertain = write.phase == WritePhase.UNCERTAIN,
-                    )
-                }
-            }
+            val following = repository.followingResource(account, targetLogin)
+            launch { following.state.collect { projectProfile() } }
+            coord.observe(key).collect { projectProfile() }
+        }
+    }
+
+    // 缓存恢复、网络回包和写入状态都从同一个已确认基线投影，不能对已加减过的计数再次应用差值。
+    private fun projectProfile() {
+        if (repository.account != account) return
+        val profile = confirmedProfile ?: return
+        val write = coordinator?.current(followKeyFor(profile.login))
+        val base = profile.viewerIsFollowing
+        val selected =
+            write?.visible ?: base ?: repository.followingResource(account, profile.login).cached
+        val projected = if (selected == null) profile else profile.withFollowing(selected)
+        mutableState.update {
+            it.copy(
+                profile = projected,
+                failure = resource.state.value.error,
+                unavailable = false,
+                following = selected,
+                followSubmitting = write?.phase == WritePhase.PENDING,
+                followPhase = write?.phase ?: WritePhase.IDLE,
+                followUncertain = write?.phase == WritePhase.UNCERTAIN,
+            )
         }
     }
 
     fun load() {
-        if (loadJob?.isActive == true) return
+        if (loadJob?.isActive == true || repository.account != account) return
+        if (login.isBlank() && nodeId == null) {
+            mutableState.value = UserProfileState(unavailable = true)
+            return
+        }
         readmeJob?.cancel()
         loadJob = viewModelScope.launch {
-            mutableState.update { it.copy(failure = null) }
-            try {
-                if (repository.account != account) throw CancellationException("Account changed")
-                if (login.isBlank() && nodeId == null) throw ProfileUnavailableException()
-                val coord =
-                    coordinator
-                        ?: try {
-                            repository.mutations(account).also {
-                                if (repository.account == account) coordinator = it
-                            }
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            null
-                        }
-                val initialLogin = login.takeIf(String::isNotBlank)
-                val initialStamp =
-                    if (coord != null && initialLogin != null) {
-                        coord.beginRead(followKeyFor(initialLogin))
-                    } else null
+            val coord = coordinator
+            val request = resource.refresh {
+                val previous = resource.cached
+                val target = previous?.login ?: login.takeIf(String::isNotBlank)
+                val key = target?.let(::followKeyFor)
+                val stamp = key?.let { coord?.beginRead(it) }
                 val loaded = repository.loadUserForAccount(account, login, nodeId)
-                if (repository.account != account) throw CancellationException("Account changed")
-                val profile = loaded.keepReadmeFrom(confirmedProfile)
-                confirmedProfile = profile
-                mutableState.update { it.copy(profile = profile, unavailable = false) }
-                ensureFollowObserver(profile.login)
-                val key = followKeyFor(profile.login)
-                val resolvedFollowing =
-                    if (profile.isOrganization) {
-                        val orgStamp = initialStamp ?: coord?.beginRead(key)
-                        val orgFollowing =
-                            following.await(force = true) {
-                                dashboard.organizationFollowing(account, profile.login)
-                            }
-                        if (coord != null && orgStamp != null) {
-                            coord.publishConfirmed(key, orgStamp, orgFollowing)
-                        }
-                        orgFollowing
-                    } else {
-                        profile.viewerIsFollowing?.also { selected ->
-                            if (
-                                !isSelf &&
-                                    coord != null &&
-                                    initialStamp != null &&
-                                    coord.publishConfirmed(key, initialStamp, selected)
-                            ) {
-                                repository
-                                    .followingResource(account, profile.login)
-                                    .update(selected)
-                            }
-                        }
-                    }
-                val slotState = coord?.current(key)
-                val activeDesired = slotState?.visible ?: resolvedFollowing
-                val baseFollowing = resolvedFollowing
-                val projected =
-                    if (activeDesired != null && baseFollowing != null && !profile.isOrganization) {
-                        val delta = (if (activeDesired) 1 else 0) - (if (baseFollowing) 1 else 0)
-                        profile.copy(
-                            followers = (profile.followers + delta).coerceAtLeast(0),
-                            viewerIsFollowing = activeDesired,
-                        )
-                    } else profile
-                mutableState.update {
-                    it.copy(
-                        profile = projected,
-                        following = activeDesired ?: it.following,
-                        unavailable = false,
-                    )
+                val selected = loaded.viewerIsFollowing
+                if (
+                    selected != null &&
+                        !loaded.isOrganization &&
+                        !loaded.login.equals(account, true) &&
+                        coord != null &&
+                        key != null &&
+                        stamp != null &&
+                        key.target == loaded.login.lowercase(Locale.ROOT) &&
+                        coord.publishConfirmed(key, stamp, selected)
+                ) {
+                    repository.followingResource(account, loaded.login).update(selected)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: ProfileUnavailableException) {
-                confirmedProfile = null
-                mutableState.update { UserProfileState(unavailable = true) }
-            } catch (error: Exception) {
-                mutableState.update { it.copy(failure = error) }
+                loaded.keepReadmeFrom(previous)
+            }
+            request.join()
+            val profile = confirmedProfile ?: return@launch
+            if (!profile.isOrganization || repository.account != account) return@launch
+            val key = followKeyFor(profile.login)
+            repository.followingResource(account, profile.login).refresh {
+                val stamp = coord?.beginRead(key)
+                dashboard.organizationFollowing(account, profile.login).also { selected ->
+                    if (coord != null && stamp != null) coord.publishConfirmed(key, stamp, selected)
+                }
             }
         }
     }
 
     fun retryReadme() {
         val profile = confirmedProfile ?: return
-        if (loadJob?.isActive == true || readmeJob?.isCompleted == false || profile.readmeResolved)
+        if (
+            resource.state.value.refreshing ||
+                readmeJob?.isCompleted == false ||
+                profile.readmeResolved
+        )
             return
         readmeJob = viewModelScope.launch {
             mutableState.update { it.copy(readmeRetrying = true) }
@@ -260,11 +219,11 @@ internal class UserProfileViewModel(
                 if (
                     repository.account != account ||
                         confirmedProfile !== profile ||
+                        resource.state.value.refreshing ||
                         !result.readmeResolved
                 )
                     return@launch
-                confirmedProfile = profile.withReadme(result)
-                mutableState.update { it.copy(profile = it.profile?.withReadme(result)) }
+                resource.update(profile.withReadme(result))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -327,6 +286,10 @@ internal class UserProfileViewModel(
                                 repository.setFollowing(account, userId, nextFollowing)
                             }
                         repository.followingResource(account, profile.login).update(updated)
+                        val current = resource.cached
+                        if (current != null && current.nodeId == userId && !current.isOrganization) {
+                            resource.update(current.withFollowing(updated))
+                        }
                         updated
                     },
                     readBack = {
@@ -370,6 +333,12 @@ internal class UserProfileViewModel(
     }
 }
 
+private fun ProfileDto.withFollowing(selected: Boolean): ProfileDto {
+    if (isOrganization || viewerIsFollowing == selected) return this
+    val delta = if (viewerIsFollowing == null) 0 else if (selected) 1 else -1
+    return copy(viewerIsFollowing = selected, followers = (followers + delta).coerceAtLeast(0))
+}
+
 internal fun ProfileDto.withReadme(document: ProfileDto): ProfileDto =
     copy(
         readmeHtml = document.readmeHtml,
@@ -384,6 +353,7 @@ internal fun ProfileDto.keepReadmeFrom(previous: ProfileDto?): ProfileDto =
             readmeHtml.isNullOrBlank() &&
             previous != null &&
             previous.login.equals(login, ignoreCase = true) &&
+            previous.nodeId == nodeId &&
             previous.isOrganization == isOrganization &&
             !previous.readmeHtml.isNullOrBlank()
     ) {

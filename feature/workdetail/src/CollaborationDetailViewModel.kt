@@ -37,6 +37,7 @@ import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.PendingMutationSummary
 import moe.yumeyuka.yumehub.data.cache.WritePhase
+import moe.yumeyuka.yumehub.data.cache.repositoryContentCacheTag
 import moe.yumeyuka.yumehub.data.repository.GithubPageException
 import moe.yumeyuka.yumehub.data.repository.GithubReactionContent
 import moe.yumeyuka.yumehub.data.repository.GithubReactionGroup
@@ -1303,7 +1304,7 @@ internal class CollaborationDetailViewModel(
         val receipt =
             coord.submitCommand(
                 detail.keys.merge,
-                detail.mutationTags,
+                detail.mutationTags + repositoryContentCacheTag(owner, repo),
                 send = {
                     detail.merge(head, snapshot.baseRefName, method, message)
                     CommandAccepted

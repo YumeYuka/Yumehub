@@ -46,6 +46,10 @@ fun repositoryCacheTag(owner: String, name: String): CacheTag =
         "${owner.lowercase(Locale.ROOT)}/${name.lowercase(Locale.ROOT)}",
     )
 
+/** 分支内容只随提交、合并等内容变更失效，不跟随 Star、订阅和仓库简介。 */
+fun repositoryContentCacheTag(owner: String, name: String): CacheTag =
+    CacheTag(DataDomain.Content, "${owner.lowercase(Locale.ROOT)}/${name.lowercase(Locale.ROOT)}")
+
 fun workListCacheTag(owner: String, repository: String): CacheTag =
     CacheTag(
         DataDomain.Work,

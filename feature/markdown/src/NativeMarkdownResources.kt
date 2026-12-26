@@ -9,9 +9,9 @@ import moe.yumeyuka.markdown.compose.trimNativeHtmlLayoutCaches
  * here: active draw scopes may still own it after eviction.
  */
 object NativeMarkdownResources {
-    private val documents = WeakHashMap<NativeMarkdownDocumentCacheViewModel, Unit>()
+    private val documents = WeakHashMap<NativeMarkdownDocumentCache, Unit>()
 
-    internal fun register(owner: NativeMarkdownDocumentCacheViewModel) {
+    internal fun register(owner: NativeMarkdownDocumentCache) {
         documents[owner] = Unit
     }
 

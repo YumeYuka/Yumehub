@@ -30,13 +30,12 @@ import kotlinx.serialization.json.Json
 import moe.yumeyuka.yumehub.core.model.GithubWebOrigin
 import moe.yumeyuka.yumehub.core.model.codeLineOffset
 import moe.yumeyuka.yumehub.core.model.githubLineRange
-import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedResource
-import moe.yumeyuka.yumehub.data.cache.DataDomain
 import moe.yumeyuka.yumehub.data.cache.MutationKey
 import moe.yumeyuka.yumehub.data.cache.MutationKind
 import moe.yumeyuka.yumehub.data.cache.WritePhase
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
+import moe.yumeyuka.yumehub.data.cache.repositoryContentCacheTag
 import moe.yumeyuka.yumehub.data.repository.RepositoryContentRepository
 import moe.yumeyuka.yumehub.data.repository.RepositoryContentTimeoutException
 import moe.yumeyuka.yumehub.data.repository.RepositoryTextContent
@@ -995,10 +994,7 @@ internal class WorkspacesViewModel(
         val commitKey = saveFileKey(ref, path)
         val tags =
             setOf(
-                CacheTag(
-                    DataDomain.Content,
-                    "${route.owner.lowercase(Locale.ROOT)}/${route.name.lowercase(Locale.ROOT)}",
-                ),
+                repositoryContentCacheTag(route.owner, route.name),
                 repositoryCacheTag(route.owner, route.name),
             )
         saving = true

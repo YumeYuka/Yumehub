@@ -77,6 +77,17 @@ class ProfileRepository(
             tags = setOf(CacheTag(DataDomain.Profile, null)),
         )
 
+    fun userResource(account: String, login: String, nodeId: String?): CachedResource<ProfileDto> {
+        val normalized = login.lowercase()
+        val target = if (nodeId != null) "node:$nodeId" else "login:$normalized"
+        return cache.resource(
+            account = account,
+            key = "user-profile.v1:$target",
+            serializer = ProfileDto.serializer(),
+            tags = setOf(CacheTag(DataDomain.Profile, normalized.takeIf(String::isNotBlank))),
+        )
+    }
+
     fun refresh(account: String, force: Boolean = false) =
         resource(account).refresh(force) { load(account) }
 

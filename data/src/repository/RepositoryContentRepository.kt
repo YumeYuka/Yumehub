@@ -21,9 +21,11 @@ import moe.yumeyuka.yumehub.core.model.GithubWebHost
 import moe.yumeyuka.yumehub.data.api.GitHubApi
 import moe.yumeyuka.yumehub.data.api.GitHubGraphQlApi
 import moe.yumeyuka.yumehub.data.api.dto.RepositoryDto
+import moe.yumeyuka.yumehub.data.cache.CacheTag
 import moe.yumeyuka.yumehub.data.cache.CachedDataRepository
 import moe.yumeyuka.yumehub.data.cache.CachedResource
 import moe.yumeyuka.yumehub.data.cache.repositoryCacheTag
+import moe.yumeyuka.yumehub.data.cache.repositoryContentCacheTag
 import moe.yumeyuka.yumehub.data.network.useStreamingBody
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import okhttp3.HttpUrl
@@ -80,10 +82,11 @@ class RepositoryContentRepository(
             account,
             owner,
             name,
-            "readme-graphql",
+            "readme-graphql-v2",
             ref,
             "",
             RepositoryTextContent.serializer(),
+            tag = repositoryContentCacheTag(owner, name),
         )
 
     fun preview(account: String, owner: String, name: String, ref: String, path: String) =
@@ -145,9 +148,13 @@ class RepositoryContentRepository(
             queryRepository(account, owner, name, RepositoryReadmeQuery) {
                 if (branch != null) put("branchName", branch)
             }
+        val resolvedRef =
+            ref ?: node.graphNullableObject("defaultBranchRef")?.let {
+                "refs/heads/${it.graphRequiredText("name")}"
+            }
         val readme = node["readme"]
         if (readme == JsonNull) {
-            RepositoryTextContent(null, node.graphRequiredText("url"))
+            RepositoryTextContent(null, node.graphRequiredText("url"), readmeRef = resolvedRef)
         } else {
             val payload = readme as? JsonObject ?: throw GithubPageException()
             val path =
@@ -162,11 +169,18 @@ class RepositoryContentRepository(
                     .addPathSegment(node.graphObject("owner").graphRequiredText("login"))
                     .addPathSegment(node.graphRequiredText("name"))
                     .addPathSegment("blob")
-                    .addPathSegments(branch ?: "HEAD")
+                    .addPathSegments(
+                        when {
+                            resolvedRef == null -> "HEAD"
+                            resolvedRef.startsWith("refs/heads/") ->
+                                resolvedRef.removePrefix("refs/heads/")
+                            else -> resolvedRef.removePrefix("refs/tags/")
+                        },
+                    )
                     .addPathSegments(path)
                     .build()
                     .toString()
-            RepositoryTextContent(null, pageUrl, path = path, html = html)
+            RepositoryTextContent(null, pageUrl, path = path, html = html, readmeRef = resolvedRef)
         }
     }
 
@@ -192,7 +206,7 @@ class RepositoryContentRepository(
                     extra()
                 },
             )
-            .graphObject("repository")
+            .repositoryResource()
 
     /** 先废弃旧请求，再写入已确认提交成功的正文，避免旧读取覆盖新 SHA。 */
     fun fileSaved(
@@ -208,6 +222,7 @@ class RepositoryContentRepository(
         file.update(content)
         if (ref != null) preview(account, owner, name, ref, path).invalidate()
         readme(account, owner, name, ref).invalidate()
+        if (ref != null) readme(account, owner, name, null).invalidate()
         details(account, owner, name).invalidate()
     }
 
@@ -219,6 +234,7 @@ class RepositoryContentRepository(
         ref: String?,
         path: String,
         serializer: KSerializer<T>,
+        tag: CacheTag = repositoryCacheTag(owner, name),
     ): CachedResource<T> {
         require(account.isNotBlank())
         // 长度与分隔符由 JSON 编码，ref/path 大小写及 null/空串都保持独立。
@@ -239,7 +255,7 @@ class RepositoryContentRepository(
             account = account,
             key = key,
             serializer = serializer,
-            tags = setOf(repositoryCacheTag(owner, name)),
+            tags = setOf(tag),
         )
     }
 
@@ -254,6 +270,7 @@ data class RepositoryTextContent(
     val sha: String? = null,
     val path: String? = null,
     val html: String? = null,
+    val readmeRef: String? = null,
 )
 
 class RepositoryContentTimeoutException : IOException("Repository content request timed out")
@@ -303,6 +320,7 @@ private val RepositoryReadmeQuery =
     query RepositoryReadme(${'$'}owner: String!, ${'$'}name: String!, ${'$'}branchName: String) {
         repository(owner: ${'$'}owner, name: ${'$'}name) {
             url name owner { login }
+            defaultBranchRef { name }
             readme(refName: ${'$'}branchName) { contentHTML path }
         }
     }

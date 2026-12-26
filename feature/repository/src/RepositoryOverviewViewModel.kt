@@ -233,11 +233,20 @@ internal class RepositoryOverviewViewModel(
     fun refresh(force: Boolean = false) {
         if (!active()) return
         val coord = coordinator
-        val stamp = coord?.beginRead(starKey)
         resource.refresh(force) {
+            val stamp = coord?.beginRead(starKey)
+            val subscriptionStamp = coord?.beginRead(subscriptionKey)
             source.load(account, owner, name).also { loaded ->
                 if (coord != null && stamp != null) {
                     coord.publishConfirmed(starKey, stamp, loaded.starred)
+                }
+                val subscription = loaded.subscription
+                if (coord != null && subscriptionStamp != null && subscription != null) {
+                    coord.publishConfirmed(
+                        subscriptionKey,
+                        subscriptionStamp,
+                        RepoSubscriptionPayload(subscription, loaded.subscriptionTypes.sorted()),
+                    )
                 }
             }
         }

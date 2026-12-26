@@ -53,6 +53,20 @@ internal fun LazyListScope.RepositoryDetailScreen(
 ) {
     val loaded = state.repository
     if (loaded is RepositoryLoad.Error) {
+        if ((state.readme as? RepositoryLoad.Ready)?.value?.html?.isNotBlank() == true) {
+            item(key = "repository-retry") {
+                RepositoryRetryRow(loaded.message, onRetryRepository)
+            }
+            repositoryReadmeItems(
+                strings = strings,
+                preview = state.readme,
+                readmeDocument = readmeDocument,
+                onOpenSource = onOpenSource,
+                onRetry = onRetryReadme,
+                overview = state.page == RepositoryDetailPage.Overview,
+            )
+            return
+        }
         item(key = "repository-error") {
             ReadFailureState(
                 offline = loaded.cause?.isEmptyStateNetworkFailure() == true,
@@ -317,8 +331,8 @@ internal fun RepositoryRetryRow(message: String, onRetry: () -> Unit) {
     )
 }
 
-internal fun RepositoryDto.contentRoot(ref: String?): String? {
-    val root = htmlUrl?.trimEnd('/') ?: return null
+internal fun String.contentRoot(ref: String?): String? {
+    val root = trimEnd('/')
     val branch = ref?.takeIf(String::isNotBlank) ?: return null
     val prefix = if (branch.startsWith("refs/heads/")) "refs/heads/" else "refs/tags/"
     val name = branch.removePrefix(prefix)

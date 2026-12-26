@@ -19,6 +19,7 @@ import moe.yumeyuka.yumehub.data.repository.RepositoryContentTimeoutException
 import moe.yumeyuka.yumehub.data.repository.RepositoryTextContent
 import moe.yumeyuka.yumehub.data.repository.WorkspacesRepository
 import moe.yumeyuka.yumehub.data.repository.WorkspacesTimeoutException
+import moe.yumeyuka.yumehub.data.repository.invalidatesCachedContent
 import moe.yumeyuka.yumehub.data.storage.mmkv.TokenStore
 import moe.yumeyuka.yumehub.locale.CurrentAppStrings
 import retrofit2.HttpException
@@ -101,14 +102,16 @@ class RepositoryDetailViewModel(
     fun switchRef(ref: String) {
         if (!isCurrentAccount(activeAccount)) return
         if (ref == currentRef()) return
-        loadReadme(selectedRef = ref)
+        val defaultRef = currentRepository()?.defaultBranch?.let { "refs/heads/$it" }
+        loadReadme(selectedRef = ref.takeUnless { it == defaultRef })
     }
 
     fun retryRepository() = loadRepository(force = true)
 
     fun refresh() {
         loadRepository(force = true)
-        loadReadme(force = true)
+        // 页面激活和仓库关系变更也会走这里；只重新校验过期或被提交失效的正文。
+        loadReadme()
     }
 
     fun retryReadme() = loadReadme(force = true)
@@ -117,11 +120,11 @@ class RepositoryDetailViewModel(
         force: Boolean = false,
         selectedRef: String? = mutableUiState.value.selectedRef,
     ) {
-        if (currentRepository() == null) return
+        if (!isCurrentAccount(activeAccount)) return
         val account = activeAccount
         val session = accountGeneration
-        val ref = selectedRef ?: currentRepository()?.defaultBranch?.let { "refs/heads/$it" }
-        val resource = contentRepository.readme(account, owner, repository, ref)
+        // null 是默认分支的稳定缓存键，GitHub 在同一次查询里返回实际分支和正文。
+        val resource = contentRepository.readme(account, owner, repository, selectedRef)
         readmeObserver?.cancel()
         mutableUiState.value =
             mutableUiState.value.copy(
@@ -131,13 +134,17 @@ class RepositoryDetailViewModel(
         readmeObserver = viewModelScope.launch {
             resource.state.collect { snapshot ->
                 if (
-                    session == accountGeneration && isCurrentAccount(account) && ref == currentRef()
+                    session == accountGeneration &&
+                        isCurrentAccount(account) &&
+                        selectedRef == mutableUiState.value.selectedRef
                 ) {
                     mutableUiState.value = mutableUiState.value.copy(readme = snapshot.toLoad())
                 }
             }
         }
-        resource.refresh(force) { contentRepository.loadReadme(account, owner, repository, ref) }
+        resource.refresh(force) {
+            contentRepository.loadReadme(account, owner, repository, selectedRef)
+        }
     }
 
     fun openReadme() = setPage(RepositoryDetailPage.Readme)
@@ -177,13 +184,14 @@ class RepositoryDetailViewModel(
             }
         }
         resource.refresh(force = force) { source.loadDetails(account, owner, repository) }
+        if (readmeObserver == null) loadReadme()
     }
 
     private fun projectRepository(state: CachedDataState<RepositoryDto>) {
         val previous = currentRepository()
+        val current = state.data
         val repositoryState = state.toLoad()
-        val current = (repositoryState as? RepositoryLoad.Ready)?.value
-        if (current == null) {
+        if (state.error?.invalidatesCachedContent() == true) {
             readmeObserver?.cancel()
             readmeObserver = null
             mutableUiState.value =
@@ -195,11 +203,12 @@ class RepositoryDetailViewModel(
         }
         mutableUiState.value = mutableUiState.value.copy(repository = repositoryState)
         if (
-            readmeObserver == null ||
-                (previous?.defaultBranch != current.defaultBranch &&
-                    mutableUiState.value.selectedRef == null)
+            previous != null &&
+                current != null &&
+                previous.defaultBranch != current.defaultBranch &&
+                mutableUiState.value.selectedRef == null
         ) {
-            loadReadme()
+            loadReadme(force = true)
         }
     }
 
@@ -245,14 +254,8 @@ class RepositoryDetailViewModel(
         val content = data
         val failure = error?.takeUnless { it is CancellationException }
         val message = failure?.readErrorMessage()
-        if (
-            failure is HttpException &&
-                (failure.code() == 401 || failure.code() == 403 || failure.code() == 404)
-        ) {
-            return RepositoryLoad.Error(requireNotNull(message), failure)
-        }
         return when {
-            content != null -> RepositoryLoad.Ready(content, loading, message)
+            content != null -> RepositoryLoad.Ready(content, refreshing, message)
             message != null && !loading -> RepositoryLoad.Error(message, failure)
             else -> RepositoryLoad.Loading
         }
