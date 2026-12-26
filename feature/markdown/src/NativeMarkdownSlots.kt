@@ -138,7 +138,6 @@ private fun NativeMarkdownIcon(request: NativeHtmlIconRequest, modifier: Modifie
             "chevron-right",
             "collapsed",
             "disclosure-collapsed" -> Lucide.ChevronRight
-            "text-wrap" -> Lucide.TextWrap
             "copy" -> Lucide.Copy
             "check" -> Lucide.Check
             "link",

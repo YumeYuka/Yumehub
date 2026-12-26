@@ -43,8 +43,6 @@ internal fun rememberNativeMarkdownStyles(
                     retry = strings.Common.Retry,
                     copyCode = strings.Markdown.CopyCode,
                     copiedCode = strings.Markdown.CopiedCode,
-                    wrapCode = strings.Markdown.WrapCode,
-                    unwrapCode = strings.Markdown.UnwrapCode,
                 ),
         )
     }

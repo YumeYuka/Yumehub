@@ -36,7 +36,7 @@ class NativeMarkdownBlocksTest {
     private val style =
         HtmlStyles(
             HtmlPalette(Color.Black, Color.Gray, Color.White, Color.Blue, Color.Gray, Color.White),
-            strings = HtmlStrings(copyCode = "Copy", wrapCode = "Wrap", unwrapCode = "Unwrap"),
+            strings = HtmlStrings(copyCode = "Copy"),
         )
 
     @Test
@@ -301,20 +301,19 @@ A-&gt;&gt;B: Request</pre>""",
     }
 
     @Test
-    fun wrappingIsPerBlockAndReversible() {
+    fun longCodeScrollsHorizontallyWithoutMovingTheCopyButton() {
         val line = "val sample = " + "1234567890".repeat(6)
         val content =
-            GithubHtmlParser.parse(
-                """<pre><code class="language-kotlin">$line</code></pre><pre>separate</pre>""",
-            )
+            GithubHtmlParser.parse("""<pre><code class="language-kotlin">$line</code></pre>""")
         compose.setContent { NativeHtmlDocument(content, style, Modifier.width(220.dp)) }
-        fun height() = compose.onNodeWithText(line).fetchSemanticsNode().size.height
-        val previous = height()
-        compose.onAllNodesWithContentDescription("Wrap")[0].performClick()
-        compose.onAllNodesWithContentDescription("Wrap").assertCountEquals(1)
-        assertTrue(height() > previous)
-        compose.onNodeWithContentDescription("Unwrap").performClick()
-        assertEquals(previous, height())
+        val copy = compose.onNodeWithContentDescription("Copy")
+        val before = copy.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val key = SemanticsProperties.HorizontalScrollAxisRange
+        val code = compose.onNode(SemanticsMatcher.keyIsDefined(key))
+        code.performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertTrue(code.fetchSemanticsNode().config[key].value() > 0f)
+        assertEquals(before, copy.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
