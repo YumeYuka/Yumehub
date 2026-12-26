@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -77,7 +76,7 @@ internal val NavigationBarClearance = NavigationBarSurfaceHeight + BottomBarBott
 /**
  * 已登录外壳：只负责脚手架、玻璃采样源和路由环境。
  *
- * 外壳不订阅路由栈。底栏属于主根路由（见 [MainScreen]），随主根一起转场。
+ * 底栏属于各标签的根页面，与页面一起参与详情转场。
  */
 @Composable
 internal fun AppNavigationShell(
@@ -92,14 +91,6 @@ internal fun AppNavigationShell(
 ) {
     val keepBottomBarExpanded by
         settingsViewModel.keepBottomBarExpanded.collectAsStateWithLifecycle()
-    val predictiveBackPercent by
-        settingsViewModel.predictiveBackMaxProgress.collectAsStateWithLifecycle()
-
-    // The amplitude is applied per gesture, so the slider takes effect without a restart.
-    LaunchedEffect(predictiveBackPercent) {
-        navigationComponent.updatePredictiveBackPercent(predictiveBackPercent)
-    }
-
     // MeiloX wiring: page content is recorded into its own layer; the bar samples only the
     // visible tab's layer over a static material, so hidden tabs never bleed into it.
     val home = rememberLayerBackdrop()

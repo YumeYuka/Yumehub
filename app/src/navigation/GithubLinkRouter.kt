@@ -16,13 +16,13 @@ import moe.yumeyuka.yumehub.feature.workdetail.WorkDetailRoute
 import moe.yumeyuka.yumehub.feature.worklist.WorkListRoute
 import moe.yumeyuka.yumehub.feature.workspaces.WorkspacesRoute
 
-/** 唯一 URL→页面映射。所有目标最终通过已有 navigator 进入同一条 Decompose 栈。 */
+/** 系统深链和页面链接共用同一套路由映射。 */
 internal fun AppNavigationComponent.openLink(url: String): Boolean {
     val target = parseGithubLink(url) ?: return false
     if (state.locked) return true
     when (target) {
-        GithubLinkTarget.Home -> openMainTab(MainTab.Home)
-        GithubLinkTarget.Notifications -> openMainTab(MainTab.Notifications)
+        GithubLinkTarget.Home -> navigator.openMainTab(MainTab.Home)
+        GithubLinkTarget.Notifications -> navigator.openMainTab(MainTab.Notifications)
         is GithubLinkTarget.Profile ->
             navigator.push(
                 UserProfileRoute(

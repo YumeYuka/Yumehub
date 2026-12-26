@@ -246,18 +246,21 @@ private fun Bundle.route(): AppRoute? {
     }
 }
 
-internal data class RestoredNavigation(val tab: MainTab, val routes: List<AppRoute>)
+internal data class RestoredNavigation(val tab: MainTab, val entries: List<RouteEntry>)
 
 internal fun AppNavigationComponent.saveNavigation(session: String): Bundle? {
     if (session != navigationSessionId) return null
     val entries = ArrayList<Bundle>()
-    for (entry in routeStack.value.value.items.drop(1).takeLast(24)) {
-        val route = entry.instance.route
+    val stack = navigator.activeStack
+    for (index in maxOf(1, stack.size - 24) until stack.size) {
+        val entry = stack[index]
+        val route = entry.route
         val saved = if (route is WorkspacesRoute) route.routeForRestoration() else route
         val args = saved.arguments() ?: break
+        args.putString("entryId", entry.id)
         entries.add(args)
     }
-    return bundleOf("session" to session, "tab" to mainTab.name).apply {
+    return bundleOf("session" to session, "tab" to navigator.mainTab.name).apply {
         putParcelableArrayList("routes", entries)
     }
 }
@@ -265,21 +268,22 @@ internal fun AppNavigationComponent.saveNavigation(session: String): Bundle? {
 internal fun Bundle.restoreNavigation(session: String): RestoredNavigation? {
     if (session != getString("session")) return null
     var tab = MainTab.entries.firstOrNull { it.name == getString("tab") } ?: MainTab.Home
-    val routes = ArrayList<AppRoute>()
+    val entries = ArrayList<RouteEntry>()
     for (entry in getParcelableArrayList("routes", Bundle::class.java).orEmpty()) {
         // 旧版把个人主页压入详情栈；它现在是根标签，后面的设置等详情仍需恢复。
         if (entry.getString("type") == "profile") {
             tab = MainTab.Profile
-            routes.clear()
+            entries.clear()
             continue
         }
-        routes.add(
+        val route =
             try {
                 entry.route()
             } catch (_: IllegalArgumentException) {
                 null
-            } ?: break,
-        )
+            } ?: break
+        val id = entry.getString("entryId")
+        entries.add(if (id == null) RouteEntry(route) else RouteEntry(route, id))
     }
-    return RestoredNavigation(tab, routes)
+    return RestoredNavigation(tab, entries)
 }

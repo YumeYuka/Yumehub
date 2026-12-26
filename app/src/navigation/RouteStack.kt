@@ -1,5 +1,9 @@
 package moe.yumeyuka.yumehub.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
@@ -7,258 +11,203 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.rememberLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.Scene
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
-import com.arkivanov.decompose.ComponentContext
-import com.arkivanov.decompose.extensions.compose.stack.Children
-import com.arkivanov.decompose.extensions.compose.stack.animation.StackAnimation
-import com.arkivanov.decompose.extensions.compose.subscribeAsState
-import com.arkivanov.decompose.router.stack.ChildStack
-import com.arkivanov.decompose.router.stack.childStack
-import com.arkivanov.decompose.value.Value
-import com.arkivanov.essenty.lifecycle.doOnDestroy
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
-import moe.yumeyuka.yumehub.feature.editor.EditorRoute
-import moe.yumeyuka.yumehub.ui.navigation.HeaderMotionController
-import moe.yumeyuka.yumehub.ui.navigation.AppPageState
-import moe.yumeyuka.yumehub.ui.navigation.AppRoute
-import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
-import moe.yumeyuka.yumehub.ui.navigation.LocalHeaderEntryKey
-import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackdrop
+import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScaffold
+import io.github.neoruaa.glasmio.scaffold.GlasmioPageTitle
+import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioDecoratedNavDisplay
+import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
+import io.github.neoruaa.glasmio.scaffold.navigation.iosPopTransitionSpec
+import io.github.neoruaa.glasmio.scaffold.navigation.iosPredictivePopTransitionSpec
+import io.github.neoruaa.glasmio.scaffold.navigation.iosTransitionSpec
+import moe.yumeyuka.yumehub.ui.component.LocalEditorFocusReady
+import moe.yumeyuka.yumehub.ui.navigation.AppBackHandler
 import moe.yumeyuka.yumehub.ui.navigation.LocalAppPageState
+import moe.yumeyuka.yumehub.ui.navigation.LocalCardMotionEnabled
+import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackHandlers
+import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackdrop
+import moe.yumeyuka.yumehub.ui.navigation.LocalPageHeader
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 import moe.yumeyuka.yumehub.ui.navigation.LocalSkeletonEntrance
+import moe.yumeyuka.yumehub.ui.navigation.PageHeader
 import moe.yumeyuka.yumehub.ui.navigation.recordSkeletonEntrance
 
-/** 以条目引用区分每次入栈；路由参数相同的页面也拥有独立子组件和页面状态。 */
-internal class RouteEntry(
-    val route: AppRoute,
-    val onEntered: (() -> Unit)? = null,
-)
+private val tabKeys = MainTab.entries.mapTo(mutableSetOf<Any>()) { it.name }
+private val emptyHeader = GlasmioHeaderSpec(title = "")
 
-/** 一条真实的 Decompose 子栈，以及向它发命令的 navigator。 */
-@Immutable
-internal class RouteStack(
-    val navigator: AppNavigator,
-    val value: Value<ChildStack<RouteEntry, RouteChild>>,
-)
+private fun isTabChange(from: Any, to: Any) = from in tabKeys && to in tabKeys
 
-internal val LocalRouteChild =
-    staticCompositionLocalOf<RouteChild> { error("LocalRouteChild 未提供") }
+private fun AnimatedContentTransitionScope<Scene<RouteEntry>>.changesTab() =
+    isTabChange(initialState.entries.last().contentKey, targetState.entries.last().contentKey)
 
-/**
- * 栈内一个配置对应的组件。
- *
- * 被覆盖的页面会离开组合，回来时重新组合；页面 ViewModel 与滚动状态留在这里，随配置真实出栈才释放。
- */
-@Stable
-internal class RouteChild(
-    val route: AppRoute,
-    private val navigator: AppNavigator,
-    componentContext: ComponentContext,
-    private val onEntered: (() -> Unit)?,
-) : ComponentContext by componentContext, ViewModelStoreOwner {
-    override val viewModelStore = ViewModelStore()
-
-    val pageState = AppPageState()
-
-    // 出栈先销毁 Decompose 子组件，退场页面在最后一帧后才离开组合。
-    private var destroyed = false
-    private var mounted = 0
-    private var entered = false
-
-    /**
-     * 是否为栈顶配置。只由 [routeStack] 的栈观察者写入，页面按需订阅自己的归属，不必订阅整条栈。
-     *
-     * 不取 Essenty 的 RESUMED：保留组件的生命周期跟随 Activity 前后台，后台完成的操作会因此被判成「不在栈顶」而无法导航。
-     */
-    var isTop by mutableStateOf(false)
-
-    init {
-        lifecycle.doOnDestroy {
-            isTop = false
-            destroyed = true
-            if (route is EditorRoute) route.session.dispose()
-            if (mounted == 0) viewModelStore.clear()
+@Composable
+internal fun AppNavContainer(component: AppNavigationComponent, modifier: Modifier = Modifier) {
+    val locked = component.state.locked
+    // 提交时系统返回由外层消费，页面和 NavDisplay 均不参与预测手势。
+    AppBackHandler(enabled = locked) {}
+    val dispatcher = rememberNavigationEventDispatcherOwner(enabled = !locked)
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcher) {
+        val navigator = component.navigator
+        key(component.navigationSessionId) {
+            NavigationDisplay(navigator, locked, modifier)
         }
     }
+}
 
-    @Composable
-    fun Content() {
-        DisposableEffect(this) {
-            mounted++
-            onDispose {
-                mounted--
-                if (destroyed && mounted == 0) viewModelStore.clear()
+@Composable
+private fun NavigationDisplay(navigator: AppNavigator, locked: Boolean, modifier: Modifier) {
+    val motion =
+        remember(navigator) {
+            GlasmioNavHeaderMotion(navigator.current.id) { from, to, pop ->
+                when {
+                    isTabChange(from, to) -> GlasmioNavigationOperation.Tab
+                    pop -> GlasmioNavigationOperation.Pop
+                    else -> GlasmioNavigationOperation.Push
+                }
             }
         }
-        val top = isTop
-        // 非栈顶（被覆盖、退场中、预测返回露出的下层）降低生命周期并停用页面级返回处理。
-        val lifecycleOwner =
-            rememberLifecycleOwner(
-                maxLifecycle = if (top) Lifecycle.State.RESUMED else Lifecycle.State.CREATED,
-            )
-        val parentDispatcherOwner =
-            checkNotNull(LocalNavigationEventDispatcherOwner.current) {
-                "RouteChild 必须由提供 NavigationEventDispatcher 的宿主托管"
-            }
-        val dispatcherOwner = rememberChildDispatcherOwner(parentDispatcherOwner, enabled = top)
-        val entrance = pageState.skeletonEntrance
-        val entryReady = LocalRouteEntryReady.current
-        LaunchedEffect(top, entryReady) {
-            if (top && entryReady && !entered) {
-                entered = true
-                onEntered?.invoke()
-            }
-        }
-        val entryKey: Any? = if (route is MainTabsRoute) null else LocalHeaderEntryKey.current
-        CompositionLocalProvider(
-            LocalLifecycleOwner provides lifecycleOwner,
-            LocalNavigationEventDispatcherOwner provides dispatcherOwner,
-            LocalViewModelStoreOwner provides this,
-            LocalRouteChild provides this,
-            LocalCardMotionEnabled provides (top && LocalCardMotionEnabled.current),
-            LocalAppPageState provides pageState,
-            LocalSkeletonEntrance provides entrance,
-            LocalHeaderEntryKey provides entryKey,
-        ) {
-            val input =
-                if (top) Modifier
-                else
-                    Modifier.clearAndSetSemantics {}
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) awaitPointerEvent(PointerEventPass.Initial)
-                                    .changes
-                                    .forEach { it.consume() }
+    val headers = remember(navigator) { mutableStateMapOf<Any, PageHeader>() }
+    val direction = LocalLayoutDirection.current
+    val density = LocalDensity.current.density
+    val focus = LocalFocusManager.current
+    val selected = navigator.mainTab
+    val topTabs = LocalNavigationShellArgs.current.topTabs && navigator.activeStack.size == 1
+    DisposableEffect(selected) { onDispose { focus.clearFocus(force = true) } }
+
+    GlasmioNavigationScaffold(
+        modifier = modifier,
+        motion = motion,
+        header = { headers[it]?.spec ?: emptyHeader },
+        topBarPreferredWidth = if (topTabs) 400.dp else null,
+        topBar = if (topTabs) ({ _ -> MainTopTabs(navigator) }) else null,
+    ) {
+        // 所有标签独立装饰，未选中的根仍持有自己的 SaveableState 和 ViewModelStore。
+        val tabs =
+            MainTab.entries.associateWith { tab ->
+                key(tab) {
+                    rememberDecoratedNavEntries(
+                        backStack = navigator.stacks.getValue(tab),
+                        entryDecorators =
+                            listOf(
+                                rememberSaveableStateHolderNavEntryDecorator<RouteEntry>(),
+                                rememberViewModelStoreNavEntryDecorator<RouteEntry>(),
+                            ),
+                    ) { entry ->
+                        NavEntry(key = entry, contentKey = entry.id) {
+                            val header = remember(entry) { PageHeader() }
+                            DisposableEffect(entry) {
+                                headers[entry.id] = header
+                                onDispose { headers.remove(entry.id) }
+                            }
+                            CompositionLocalProvider(LocalPageHeader provides header) {
+                                RouteContent(entry, navigator, motion)
                             }
                         }
-            Box(
-                Modifier.fillMaxSize()
-                    .clipToBounds()
-                    .background(GlasmioTheme.colors.groupedBackground)
-                    .focusProperties { onEnter = { if (!top) cancelFocusChange() } }
-                    .focusGroup()
-                    .then(
-                        if (top && entryReady) Modifier.recordSkeletonEntrance(entrance)
-                        else Modifier,
-                    )
-                    .then(input),
-            ) {
-                if (route is MainTabsRoute) MainScreen(navigator)
-                else {
-                    val backdrop = rememberLayerBackdrop()
-                    CompositionLocalProvider(
-                        LocalPageBackdrop provides backdrop,
-                        LocalBlurBackdrop provides backdrop,
-                    ) {
-                        AppRouteContent(route, navigator)
                     }
                 }
             }
-        }
+        val stack = tabs.getValue(selected)
+        val entries = if (selected == MainTab.Home) stack else tabs.getValue(MainTab.Home) + stack
+        val current = navigator.current
+        GlasmioDecoratedNavDisplay(
+            entries = entries,
+            motion = motion,
+            modifier = Modifier.fillMaxSize(),
+            retainedTabKeys = tabKeys,
+            swipeBackEnabled = stack.size > 1 && !locked && !current.backHandlers.active,
+            onBack = {
+                if (navigator.current === current && !current.backHandlers.active) navigator.pop()
+            },
+            transitionSpec = {
+                if (changesTab()) fadeIn() togetherWith fadeOut()
+                else iosTransitionSpec<RouteEntry>(direction, density).invoke(this)
+            },
+            popTransitionSpec = {
+                if (changesTab()) fadeIn() togetherWith fadeOut()
+                else iosPopTransitionSpec<RouteEntry>(direction, density).invoke(this)
+            },
+            predictivePopTransitionSpec = { edge ->
+                if (changesTab()) fadeIn() togetherWith fadeOut()
+                else
+                    iosPredictivePopTransitionSpec<RouteEntry>(direction, density)
+                        .invoke(this, edge)
+            },
+        )
     }
 }
 
-/** 在已有组件上下文上创建子栈；路由不跨进程恢复，无须序列化。 */
-internal fun AppNavigator.routeStack(
-    componentContext: ComponentContext,
-    initialRoutes: List<AppRoute>,
-): Value<ChildStack<RouteEntry, RouteChild>> {
-    val stack =
-        componentContext.childStack(
-            source = navigation,
-            serializer = null,
-            initialStack = { initialRoutes.map(::RouteEntry) },
-            handleBackButton = true,
-        ) { entry, childContext ->
-            RouteChild(
-                route = entry.route,
-                navigator = this,
-                componentContext = childContext,
-                onEntered = entry.onEntered,
-            )
-        }
-    bind(stack)
-    // 先于任何 Compose 订阅注册：栈一变，归属标记与栈值在同一次快照里更新。订阅与保留组件同寿命，无须取消。
-    stack.subscribe { current ->
-        current.backStack.forEach { it.instance.isTop = false }
-        current.active.instance.isTop = true
-    }
-    return stack
-}
-
-/** 渲染当前的 Decompose 子栈，这里不另存第二份路由历史。 */
 @Composable
-internal fun RouteStackHost(
-    stack: RouteStack,
-    animation: StackAnimation<RouteEntry, RouteChild>,
-    headerMotion: HeaderMotionController? = null,
-    modifier: Modifier = Modifier,
+private fun RouteContent(
+    entry: RouteEntry,
+    navigator: AppNavigator,
+    motion: GlasmioNavHeaderMotion,
 ) {
-    val childStack by stack.value.subscribeAsState()
-    val activeConfig = childStack.active.configuration
-    val activeKey: Any =
-        if (activeConfig.route is MainTabsRoute) {
-            LocalNavigationShellArgs.current.component.mainTab
-        } else {
-            activeConfig
-        }
-    if (headerMotion != null) {
-        val depthRef = remember { intArrayOf(childStack.items.size) }
-        val prevKeyRef = remember { arrayOf<Any>(activeKey) }
-        LaunchedEffect(activeKey, childStack.items.size) {
-            val prevKey = prevKeyRef[0]
-            val prevDepth = depthRef[0]
-            val nextDepth = childStack.items.size
-            if (prevKey != activeKey) {
-                val operation =
-                    when {
-                        prevKey is MainTab && activeKey is MainTab ->
-                            GlasmioNavigationOperation.Tab
-                        nextDepth < prevDepth -> GlasmioNavigationOperation.Pop
-                        else -> GlasmioNavigationOperation.Push
-                    }
-                if (headerMotion.frame.value.phase == GlasmioNavigationPhase.Idle) {
-                    headerMotion.beginNavigation(prevKey, activeKey, operation)
-                }
-                headerMotion.finish(activeKey)
+    val top by remember(entry) { derivedStateOf { navigator.current === entry } }
+    val settled by
+        remember(entry, motion) {
+            derivedStateOf {
+                val frame = motion.frame.value
+                frame.phase == GlasmioNavigationPhase.Idle && frame.toEntryKey == entry.id
             }
-            prevKeyRef[0] = activeKey
-            depthRef[0] = nextDepth
         }
+    val active = top && settled
+    LaunchedEffect(entry, active) {
+        if (active && !entry.entered) entry.markEntered()
     }
-    // 内容 lambda 不能捕获任何外壳状态：预测返回以它为 key 记住 movableContent，实例一变整棵页面树就会重建。
-    // 页面需要的环境都经 CompositionLocal 读取。
-    Children(stack = childStack, modifier = modifier.fillMaxSize(), animation = animation) { child
-        ->
-        val childKey: Any? =
-            if (child.configuration.route is MainTabsRoute) null else child.configuration
-        CompositionLocalProvider(LocalHeaderEntryKey provides childKey) {
-            child.instance.Content()
+    val dispatcher = rememberNavigationEventDispatcherOwner(enabled = top)
+    val tab = entry.route.mainTab()
+    val backdrop =
+        if (tab == null) rememberLayerBackdrop()
+        else LocalNavigationShellArgs.current.pageBackdrops.getValue(tab)
+    val entrance = entry.pageState.skeletonEntrance
+    CompositionLocalProvider(
+        LocalNavigationEventDispatcherOwner provides dispatcher,
+        LocalPageBackHandlers provides entry.backHandlers,
+        LocalAppPageState provides entry.pageState,
+        LocalPageBackdrop provides backdrop,
+        LocalBlurBackdrop provides backdrop,
+        LocalRouteEntryReady provides (entry.entered || settled || !top),
+        LocalCardMotionEnabled provides active,
+        LocalEditorFocusReady provides active,
+        LocalSkeletonEntrance provides entrance,
+    ) {
+        Box(
+            Modifier.fillMaxSize()
+                .clipToBounds()
+                .background(GlasmioTheme.colors.groupedBackground)
+                .focusProperties { onEnter = { if (!top) cancelFocusChange() } }
+                .focusGroup()
+                .then(if (top) Modifier else Modifier.clearAndSetSemantics {})
+                .then(if (active) Modifier.recordSkeletonEntrance(entrance) else Modifier),
+        ) {
+            if (tab == null) AppRouteContent(entry, navigator)
+            else MainScreen(tab, entry, navigator)
+            GlasmioPageTitle(entry.id)
         }
     }
 }

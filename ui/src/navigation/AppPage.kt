@@ -20,10 +20,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderGroup
+import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderScrollState
+import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.yumeyucca.lucide.ChevronLeft
 import io.github.yumeyucca.lucide.Lucide
@@ -120,21 +120,20 @@ fun AppPage(
     }
     DisposableEffect(host.onDispose) { onDispose { host.onDispose() } }
 
-    val headerMotion = LocalHeaderMotion.current
-    val headerEntryKey = LocalHeaderEntryKey.current
-    val sharedBackdrop =
-        if (headerMotion != null && headerEntryKey != null) {
-            LocalPageBackdrop.current ?: rememberLayerBackdrop()
-        } else {
-            null
-        }
+    val header = LocalPageHeader.current
+    val topBarState =
+        if (editorContent == null && showTitle && pageStateHolder != null) {
+            val titleScrollKey =
+                if (viewportContent != null) pageStateHolder.listState else pageState
+            pageStateHolder.topBarState(titleScrollKey)
+        } else null
     val latestLocked = rememberUpdatedState(locked)
     val latestOnBack = rememberUpdatedState(onBack)
     val latestHost = rememberUpdatedState(host)
     val backLabel = LocalAppStrings.current.Common.Back
 
     val leadingGroup =
-        if (back && headerMotion != null && headerEntryKey != null) {
+        if (back && header != null) {
             val backEnabled = !locked && host.backButtonEnabled
             remember(backLabel, backEnabled) {
                 listOf(
@@ -158,22 +157,30 @@ fun AppPage(
             }
         } else emptyList()
 
-    if (headerMotion != null && headerEntryKey != null) {
+    if (header != null) {
         val actionsSink =
             if (headerActions == null) {
-                val sink = remember(headerMotion, headerEntryKey) { HeaderActionsSink() }
+                val sink = remember(header) { HeaderActionsSink() }
                 CompositionLocalProvider(LocalHeaderActionsSink provides sink) {
                     Box(Modifier.size(0.dp)) { actions() }
                 }
                 sink
             } else null
         PublishPageHeader(
-            headerMotion,
-            headerEntryKey,
+            header,
+            when {
+                host.hasTopTabs || editorTitle != null -> ""
+                editorContent != null -> title
+                else -> smallTitle ?: if (showTitle) title else ""
+            },
+            remember(topBarState) {
+                topBarState?.let { state ->
+                    GlasmioHeaderScrollState(collapseProgress = { state.collapsedFraction })
+                }
+            },
             leadingGroup,
             headerActions,
             actionsSink,
-            sharedBackdrop,
         )
     }
 
@@ -189,81 +196,72 @@ fun AppPage(
             leading()
         }
     }
-    val provideBackdrop = sharedBackdrop ?: LocalPageBackdrop.current
-    CompositionLocalProvider(LocalPageBackdrop provides provideBackdrop) {
-        if (editorContent != null) {
-            EditorViewport(
-                title = title,
-                navigation = navigation,
-                actions = actions,
-                content = editorContent,
-                titleContent = editorTitle,
-            )
-        } else {
-            // A viewport can change its inner list without leaving the page.
-            val topBarState =
-                if (showTitle && pageStateHolder != null) {
-                    val titleScrollKey =
-                        if (viewportContent != null) pageStateHolder.listState else pageState
-                    pageStateHolder.topBarState(titleScrollKey)
-                } else null
-            AppListPage(
-                title = title,
-                showTitle = showTitle,
-                smallTitle = if (host.hasTopTabs) "" else smallTitle,
-                titleSuffix = titleSuffix,
-                largeTitleOptions =
-                    LargeTitleOptions(
-                        loading = titleLoading,
-                        leading = titleLeading,
-                        subtitle = titleSubtitle,
-                        maxLines = titleMaxLines,
-                        style = titleStyle,
-                        eyebrow = titleEyebrow,
-                        trailing = titleTrailing,
-                        footer = titleFooter,
-                        onClick = titleOnClick,
-                    ),
-                listState = pageState,
-                topBarState = topBarState,
-                bottomPadding = host.bottomPadding,
-                navigation = navigation,
-                actions = {
-                    if (headerMotion == null || headerEntryKey == null) {
-                        actions()
-                    }
-                },
-                horizontalPadding = horizontalPadding,
-                itemSpacing = itemSpacing,
-                backgroundColor = backgroundColor,
-                contentHeader = contentHeader,
-                bottomContent = bottomContent,
-                viewportContent = viewportContent,
-                content = content,
-            )
-        }
+    if (editorContent != null) {
+        EditorViewport(
+            title = title,
+            navigation = navigation,
+            actions = actions,
+            content = editorContent,
+            titleContent = editorTitle,
+        )
+    } else {
+        AppListPage(
+            title = title,
+            showTitle = showTitle,
+            smallTitle = if (host.hasTopTabs) "" else smallTitle,
+            titleSuffix = titleSuffix,
+            largeTitleOptions =
+                LargeTitleOptions(
+                    loading = titleLoading,
+                    leading = titleLeading,
+                    subtitle = titleSubtitle,
+                    maxLines = titleMaxLines,
+                    style = titleStyle,
+                    eyebrow = titleEyebrow,
+                    trailing = titleTrailing,
+                    footer = titleFooter,
+                    onClick = titleOnClick,
+                ),
+            listState = pageState,
+            topBarState = topBarState,
+            bottomPadding = host.bottomPadding,
+            navigation = navigation,
+            actions = {
+                if (header == null) {
+                    actions()
+                }
+            },
+            horizontalPadding = horizontalPadding,
+            itemSpacing = itemSpacing,
+            backgroundColor = backgroundColor,
+            contentHeader = contentHeader,
+            bottomContent = bottomContent,
+            viewportContent = viewportContent,
+            content = content,
+        )
     }
 }
 
 @Composable
 private fun PublishPageHeader(
-    motion: HeaderMotionController,
-    entryKey: Any,
+    header: PageHeader,
+    title: String,
+    scrollState: GlasmioHeaderScrollState?,
     leading: List<GlasmioHeaderGroup>,
     headerActions: List<GlasmioHeaderAction>?,
     actionsSink: HeaderActionsSink?,
-    backdrop: LayerBackdrop?,
 ) {
     // A toolbar child can recompose without AppPage. Read its snapshot state in this sibling.
     val actions = headerActions ?: actionsSink?.actions.orEmpty()
     val spec =
-        NavigationHeaderSpec(
+        GlasmioHeaderSpec(
+            title = title,
+            scrollState = scrollState,
             leading = leading,
             trailing =
                 if (actions.isEmpty()) emptyList()
                 else listOf(GlasmioHeaderGroup(key = "primary", actions = actions)),
-            backdrop = backdrop,
             colors = GlasmioTheme.colors,
         )
-    SideEffect { motion.updateSpec(entryKey, spec) }
+    SideEffect { header.spec = spec }
 }

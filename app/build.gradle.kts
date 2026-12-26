@@ -201,6 +201,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.activity.compose)
 
     // Compose UI.
@@ -225,10 +226,6 @@ dependencies {
     implementation(libs.glasmio.scaffold)
     implementation(libs.glasmio.icons)
     implementation(libs.lucide.compose)
-
-    // Decompose 导航栈（与 YumeBox 同款）：子组件生命周期、返回处理与栈转场。
-    implementation(libs.decompose)
-    implementation(libs.decompose.extensions.compose)
 
     // OAuth and networking.
     implementation(libs.appauth)

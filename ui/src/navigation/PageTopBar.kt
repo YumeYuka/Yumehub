@@ -47,14 +47,14 @@ internal fun PageTopBar(
     navigation: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val sharedHeader = LocalHeaderMotion.current != null && LocalHeaderEntryKey.current != null
+    val sharedHeader = LocalPageHeader.current != null
     CompositionLocalProvider(
         LocalGlassSurfaceBrightness provides 1f,
         LocalGlassSurfaceStyle provides GlassSurfaceStyle.Navigation,
         LocalContentColor provides GlasmioTheme.colors.content,
     ) {
         MiuixGlassTopAppBar(
-            title = title,
+            title = if (sharedHeader) "" else title,
             largeTitle = largeTitle,
             largeTitleSuffix = largeTitleSuffix,
             largeTitleOptions = largeTitleOptions,

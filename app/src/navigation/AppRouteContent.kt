@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.arkivanov.decompose.router.stack.navigate
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import kotlinx.coroutines.flow.StateFlow
@@ -118,31 +117,27 @@ internal class PageInteractionLocks(private val state: AppNavigationState) {
 /**
  * 路由表：只负责把路由键映射到 feature 的整页组件，并向页面注入 [AppPageHost]。
  *
- * 外壳环境经 [LocalNavigationShellArgs] 读取，所属子组件经 [LocalRouteChild] 读取；页面自己持有 `AppPage`、标题
- * 与操作，这里不重复顶栏、列表状态与返回逻辑。
+ * 外壳环境经 [LocalNavigationShellArgs] 读取，页面自己持有 `AppPage`、标题与操作。
  */
 @Composable
-internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
+internal fun AppRouteContent(entry: RouteEntry, navigator: AppNavigator) {
+    val route = entry.route
     val args = LocalNavigationShellArgs.current
     val openInBrowser = rememberExternalUriOpener()
     val latestArgs by rememberUpdatedState(args)
-    val child = LocalRouteChild.current
     val tab = route.mainTab()
-    val pageOwner = remember(child, route, navigator) { Any() }
+    val pageOwner = remember(entry) { Any() }
     val releasePage =
         remember(args.pageReports, pageOwner) { { args.pageReports.release(pageOwner) } }
-    // 归属按子组件身份实时判断：退场中的旧页已不在栈顶，相同 route 的新页不会被它误认。
-    // 标签根还要求自己是当前主标签。两处读取都是可订阅状态，页面重回栈顶时会重新上报。
+    // 按条目身份检查，避免旧页退场回调操作同参数的新页或另一个账号的栈。
     val isCurrent: () -> Boolean =
-        remember(child, tab) {
-            { child.isTop && (tab == null || latestArgs.component.mainTab == tab) }
-        }
+        remember(entry) { { latestArgs.component.navigator.current === entry } }
     // 返回按钮只随提交锁禁用，栈顶校验由 host.backEnabled 在动作执行时补上，避免退场灰化。
     // 页面自身发起的跳转只要求仍在栈顶，避免事件回调早于锁释放的重组时被丢弃。
     val canNavigateBack: () -> Boolean = remember { { !latestArgs.component.state.locked } }
     val canNavigate: () -> Boolean = remember(isCurrent) { { isCurrent() } }
     val tryOpenLink: (String) -> Boolean =
-        remember(child, navigator, openInBrowser) {
+        remember(entry, navigator, openInBrowser) {
             { url ->
                 canNavigate() &&
                     (latestArgs.component.openLink(url) ||
@@ -180,7 +175,7 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
     // host 只能按真正会变的入参重建，否则 CompositionLocal 每次都换人。
     val hasTopTabs = tab != null && args.topTabs
     val host =
-        remember(child, route, navigator, bottomPadding, hasTopTabs, args.pageReports, pageOwner) {
+        remember(entry, navigator, bottomPadding, hasTopTabs, args.pageReports, pageOwner) {
             AppPageHost(
                 bottomPadding = bottomPadding,
                 backEnabled = tab == null,
@@ -489,12 +484,7 @@ internal fun AppRouteContent(route: AppRoute, navigator: AppNavigator) {
                     },
                     onResolveKind = { kind ->
                         if (canNavigate()) {
-                            navigator.navigation.navigate { entries ->
-                                if (entries.lastOrNull()?.route !== route) entries
-                                else
-                                    entries.dropLast(1) +
-                                        RouteEntry(route.copy(kind = kind, title = null))
-                            }
+                            navigator.replaceTop(entry, route.copy(kind = kind, title = null))
                         }
                     },
                 )

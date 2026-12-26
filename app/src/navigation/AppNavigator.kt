@@ -3,71 +3,94 @@ package moe.yumeyuka.yumehub.navigation
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.arkivanov.decompose.DelicateDecomposeApi
-import com.arkivanov.decompose.router.stack.ChildStack
-import com.arkivanov.decompose.router.stack.StackNavigation
-import com.arkivanov.decompose.router.stack.navigate
-import com.arkivanov.decompose.router.stack.pop
-import com.arkivanov.decompose.router.stack.push
-import com.arkivanov.decompose.value.Value
+import java.util.UUID
+import moe.yumeyuka.yumehub.feature.editor.EditorRoute
+import moe.yumeyuka.yumehub.ui.navigation.AppPageState
 import moe.yumeyuka.yumehub.ui.navigation.AppRoute
+import moe.yumeyuka.yumehub.ui.navigation.PageBackHandlers
 
-/** Compose state shared between the shell and the routes. */
 @Stable
 internal class AppNavigationState {
-    /** Blocks navigation while a page is busy, e.g. while a comment is being submitted. */
     var locked by mutableStateOf(false)
-
-    /** 底栏只观察主页列表，详情列表不能重绑主页收缩动画。 */
     val mainListStates = mutableStateMapOf<MainTab, LazyListState>()
 }
 
-/**
- * 向唯一的 Decompose 子栈发送命令：pop 与 returnToRoot 受提交锁保护，push 由调用方把关。
- *
- * 这里不保留路由历史的 Compose 镜像：子栈是唯一事实来源，读栈都在回调里即时进行。持有 navigator 的外壳和主页 因此不会因为 push / pop 重组。
- */
+/** 相同参数可以多次入栈；Navigation 3 的 contentKey 只标识这一次打开。 */
+internal class RouteEntry(
+    val route: AppRoute,
+    val id: String = UUID.randomUUID().toString(),
+    private var onEntered: (() -> Unit)? = null,
+) {
+    val pageState = AppPageState()
+    val backHandlers = PageBackHandlers()
+    var entered by mutableStateOf(false)
+        private set
+
+    fun markEntered() {
+        entered = true
+        val callback = onEntered
+        onEntered = null
+        callback?.invoke()
+    }
+
+    fun dispose() {
+        if (route is EditorRoute) route.session.dispose()
+    }
+}
+
+/** 各标签的根条目常驻。只有当前标签能打开详情，切换标签前必须先回到根。 */
 @Stable
-internal class AppNavigator(private val state: AppNavigationState) {
-    val navigation = StackNavigation<RouteEntry>()
+internal class AppNavigator(private val state: AppNavigationState, restored: RestoredNavigation?) {
+    var mainTab by mutableStateOf(restored?.tab ?: MainTab.Home)
+        private set
 
-    private var stack: Value<ChildStack<RouteEntry, *>>? = null
+    val stacks =
+        MainTab.entries.associateWith { tab ->
+            mutableStateListOf(RouteEntry(tab.rootRoute(), id = tab.name)).apply {
+                if (tab == mainTab && restored != null) addAll(restored.entries)
+            }
+        }
 
-    /** 由创建子栈的组件调用一次。 */
-    fun bind(stack: Value<ChildStack<RouteEntry, *>>) {
-        this.stack = stack
-    }
+    val activeStack
+        get() = stacks.getValue(mainTab)
 
-    /** 调用时刻的栈深，不是可订阅状态。 */
-    val atRoot: Boolean
-        get() = (stack?.value?.items?.size ?: 0) <= 1
+    val current: RouteEntry
+        get() = activeStack.last()
 
-    /**
-     * 每次前进创建独立栈条目；即使目标参数相同，也保留来源页和已有历史。
-     *
-     * 不检查提交锁：调用方（路由表）负责判断当前页是否仍在栈顶。锁的释放要靠一次重组，页面在提交 完成的事件回调里发起的 push 可能早于这次重组，在这里拦会把跳转静默丢掉。
-     */
-    @OptIn(DelicateDecomposeApi::class)
+    // 提交成功后的页面跳转可能早于解锁重组，调用方只需校验条目仍是栈顶。
     fun push(route: AppRoute, onEntered: (() -> Unit)? = null) {
-        navigation.push(RouteEntry(route, onEntered))
+        activeStack.add(RouteEntry(route, onEntered = onEntered))
     }
 
-    fun pop(): Boolean {
-        if (state.locked || atRoot) return false
-        navigation.pop()
-        return true
+    fun replaceTop(entry: RouteEntry, route: AppRoute) {
+        val stack = activeStack
+        if (stack.size > 1 && stack.last() === entry) {
+            stack.set(stack.lastIndex, RouteEntry(route)).dispose()
+        }
     }
 
-    fun returnToRoot() {
+    fun pop() {
         if (state.locked) return
-        navigation.navigate { it.take(1) }
+        val stack = activeStack
+        if (stack.size > 1) stack.removeAt(stack.lastIndex).dispose() else mainTab = MainTab.Home
     }
 
-    /** 会话结束不受提交锁限制；整条栈换成新的根配置，旧子组件随之销毁。 */
-    fun reset(root: AppRoute) {
-        navigation.navigate { listOf(RouteEntry(root)) }
+    fun selectTab(tab: MainTab) {
+        if (!state.locked && activeStack.size == 1) mainTab = tab
+    }
+
+    fun openMainTab(tab: MainTab) {
+        if (state.locked) return
+        clearDetails()
+        mainTab = tab
+    }
+
+    fun clearDetails() {
+        val stack = activeStack
+        while (stack.size > 1) stack.removeAt(stack.lastIndex).dispose()
     }
 }

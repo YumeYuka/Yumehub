@@ -544,7 +544,7 @@ fun RepositoryPage(
                 onLoadRefs = { if (host.navigationEnabled) viewModel.loadRefs() },
                 onRetryRepository = { if (host.navigationEnabled) viewModel.retryRepository() },
                 onRetryReadme = { if (host.navigationEnabled) viewModel.retryReadme() },
-                // 转场输入由 Decompose 拦截，栈顶归属只校验回调，避免整组控件切换到禁用色。
+                // 转场输入由 Glasmio 拦截，栈顶归属只校验回调，避免整组控件切换到禁用色。
                 enabled = true,
                 onOpenIssues = {
                     if (host.navigationEnabled)

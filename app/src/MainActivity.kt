@@ -19,10 +19,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.withStarted
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
-import com.arkivanov.decompose.retainedComponent
 import io.github.neoruaa.glasmio.glass.render.configureGlassDynamicRange
 import kotlinx.coroutines.launch
 import moe.yumeyuka.yumehub.data.storage.mmkv.SettingsStore
@@ -80,16 +82,15 @@ class MainActivity : ComponentActivity() {
                 !settingsStore.reduceTransparency.state.value
         configureGlassDynamicRange(window, hdrEnabled = initialHdrOutput)
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        // Decompose registers its back callback before Compose registers page handlers.
-        navigationComponent = retainedComponent { componentContext ->
-            AppNavigationComponent(
-                componentContext = componentContext,
-                predictiveBackEnabledAtLaunch = settingsStore.predictiveBackEnabled.state.value,
-                predictiveBackPercent = settingsStore.predictiveBackMaxProgress.state.value,
-                restored =
-                    tokens.navigationSessionId?.let { savedNavigation?.restoreNavigation(it) },
-            )
+        val factory = viewModelFactory {
+            initializer {
+                AppNavigationComponent(
+                    restored =
+                        tokens.navigationSessionId?.let { savedNavigation?.restoreNavigation(it) },
+                )
+            }
         }
+        navigationComponent = ViewModelProvider(this, factory)[AppNavigationComponent::class.java]
         savedNavigation = null
         navigationComponent.initializeLink(startupLink)
         startupLink = null

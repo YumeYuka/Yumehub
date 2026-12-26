@@ -161,8 +161,6 @@ internal fun MiuixTopAppBarLayout(
             targetValue = titleColor,
             animationSpec = tween(durationMillis = 50),
         )
-    val headerMotion = LocalHeaderMotion.current
-    val headerEntryKey = LocalHeaderEntryKey.current
 
     Layout(
         {
@@ -398,18 +396,6 @@ internal fun MiuixTopAppBarLayout(
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
                 .pointerInput(Unit) { detectTapGestures { /* Consume click */ } },
     ) { measurables, constraints ->
-        val horizontalInsetPx = (navigationIconPadding + 4.dp).roundToPx()
-        val sharedLeadingWidth =
-            if (headerMotion != null && headerEntryKey != null) {
-                val measured = headerMotion.leadingWidthPx(headerEntryKey)
-                if (measured > 0) measured + horizontalInsetPx else 0
-            } else 0
-        val sharedTrailingWidth =
-            if (headerMotion != null && headerEntryKey != null) {
-                val measured = headerMotion.trailingWidthPx(headerEntryKey)
-                if (measured > 0) measured + horizontalInsetPx else 0
-            } else 0
-
         val navigationIconPlaceable =
             measurables
                 .fastFirst { it.layoutId == "navigationIcon" }
@@ -420,8 +406,8 @@ internal fun MiuixTopAppBarLayout(
                 .fastFirst { it.layoutId == "actionIcons" }
                 .measure(constraints.copy(minWidth = 0, minHeight = 0))
 
-        val reservedLeadingWidth = maxOf(navigationIconPlaceable.width, sharedLeadingWidth)
-        val reservedTrailingWidth = maxOf(actionIconsPlaceable.width, sharedTrailingWidth)
+        val reservedLeadingWidth = navigationIconPlaceable.width
+        val reservedTrailingWidth = actionIconsPlaceable.width
 
         val maxTitleWidth =
             if (constraints.maxWidth == Constraints.Infinity) {

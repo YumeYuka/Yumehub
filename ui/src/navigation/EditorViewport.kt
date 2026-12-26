@@ -101,9 +101,7 @@ internal fun EditorViewport(
                 contentModifier =
                     Modifier.onSizeChanged { barState.heightOffset = barState.heightOffsetLimit },
                 navigation = {
-                    val sharedHeader =
-                        LocalHeaderMotion.current != null && LocalHeaderEntryKey.current != null
-                    if (!sharedHeader) {
+                    if (LocalPageHeader.current == null) {
                         Box(
                             Modifier.onSizeChanged {
                                 navigationWidth = maxOf(reservedActionWidth, it.width)
@@ -114,9 +112,7 @@ internal fun EditorViewport(
                     }
                 },
                 actions = {
-                    val sharedHeader =
-                        LocalHeaderMotion.current != null && LocalHeaderEntryKey.current != null
-                    if (!sharedHeader) {
+                    if (LocalPageHeader.current == null) {
                         Row(
                             Modifier.onSizeChanged {
                                 actionsWidth = maxOf(reservedActionWidth, it.width)
