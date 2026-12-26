@@ -11,6 +11,18 @@ git clone --recurse-submodules https://github.com/YumeYuka/Yumehub.git
 For an existing checkout, run `git submodule update --init --recursive`.
 See the [README](README.md) for an overview of the project.
 
+When updating Glasmio, publish the commit to the fork in `.gitmodules` first.
+Stage `third_party/glasmio` at that exact commit, not the latest branch tip.
+After committing, test the same checkout CI uses without relying on your local
+submodule objects:
+
+```bash
+git clone --recurse-submodules . ../Yumehub-check
+```
+
+Use `git push --recurse-submodules=check` to catch unpublished submodule
+commits before pushing the parent branch.
+
 ## Build and validation
 
 Use the Gradle wrapper. Run targeted tests and builds for your changes:

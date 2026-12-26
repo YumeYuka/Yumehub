@@ -35,7 +35,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          submodules: recursive
+          persist-credentials: false
+
+      - name: Check out pinned Glasmio
+        run: |
+          revision="$(git rev-parse HEAD:third_party/glasmio)"
+          echo "Glasmio: $revision"
+          if ! git submodule update --init --recursive --checkout; then
+            echo "::error file=.gitmodules::Cannot check out Glasmio $revision. Verify the submodule URL and publish the pinned commit before pushing Yumehub."
+            exit 1
+          fi
 
       - name: Setup Java
         uses: actions/setup-java@v6.3.0
@@ -47,7 +56,7 @@ jobs:
         uses: android-actions/setup-android@v4.0.4
         with:
           packages: >-
-            platform-tools platforms;android-37.2 build-tools;37.0.0
+            platform-tools platforms;android-37.1 platforms;android-37.2 build-tools;37.0.0
             ndk;27.1.12297006 cmake;3.22.1
 
       - name: Cache Gradle
