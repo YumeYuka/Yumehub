@@ -28,7 +28,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -40,8 +39,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.github.panpf.sketch.AsyncImage
-import com.github.panpf.sketch.rememberAsyncImageState
+import com.github.panpf.sketch.SingletonSketch
 import com.github.panpf.sketch.request.ImageResult
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioButton
@@ -77,6 +75,7 @@ internal fun rememberNativeMarkdownSlots(
     val currentDocument by rememberUpdatedState(isCurrentDocument)
     val interactive by rememberUpdatedState(isInteractive)
     val latestMediaActive by rememberUpdatedState(mediaActive)
+    val bitmapMotionAllowed by rememberUpdatedState(rememberMarkdownBitmapMotionAllowed())
     val resourceNamespace =
         cacheNamespace ?: remember(resourceRevision) { UUID.randomUUID().toString() }
     return remember(resourceRevision, resourceNamespace, viewport) {
@@ -89,6 +88,7 @@ internal fun rememberNativeMarkdownSlots(
                     resourceRevision,
                     resourceNamespace,
                     { latestMediaActive },
+                    { bitmapMotionAllowed },
                 ) {
                     currentDocument()
                 }
@@ -197,9 +197,17 @@ private fun NativeMarkdownImage(
     resourceRevision: Any?,
     resourceNamespace: String? = null,
     mediaActive: () -> Boolean,
+    bitmapMotionAllowed: () -> Boolean,
     isCurrentDocument: () -> Boolean,
 ) {
-    key(resourceRevision, resourceNamespace, request.nodeKey, request.url, request.svg) {
+    key(
+        resourceRevision,
+        resourceNamespace,
+        request.nodeKey,
+        request.url,
+        request.fallbackUrl,
+        request.svg,
+    ) {
         var open by remember { mutableStateOf(false) }
         val latestActive by rememberUpdatedState(mediaActive)
         NativeMarkdownImageContent(
@@ -212,29 +220,12 @@ private fun NativeMarkdownImage(
             },
             resourceRevision,
             resourceNamespace,
-            { !open && latestActive() },
+            mediaActive,
+            bitmapMotionAllowed,
+            open,
+            { open = false },
             isCurrentDocument,
         )
-        if (open && isCurrentDocument()) {
-            MarkdownImageViewer(onDismiss = { open = false }, isCurrent = isCurrentDocument) {
-                target,
-                report ->
-                NativeMarkdownImageContent(
-                    request.copy(
-                        width = null,
-                        height = null,
-                        inline = false,
-                        onIntrinsicSize = report,
-                        onError = null,
-                    ),
-                    target,
-                    resourceRevision,
-                    resourceNamespace,
-                    mediaActive,
-                    isCurrentDocument,
-                )
-            }
-        }
     }
 }
 
@@ -245,6 +236,9 @@ private fun NativeMarkdownImageContent(
     resourceRevision: Any?,
     resourceNamespace: String? = null,
     mediaActive: () -> Boolean,
+    bitmapMotionAllowed: () -> Boolean,
+    viewerOpen: Boolean,
+    dismissViewer: () -> Unit,
     isCurrentDocument: () -> Boolean,
 ) {
     if (!isCurrentDocument()) return
@@ -311,14 +305,14 @@ private fun NativeMarkdownImageContent(
         }
     when (val loaded = source) {
         is NativeMarkdownImageSource.Svg -> {
-            NativeSvgImage(
-                source = loaded.image,
-                request = request,
-                modifier = modifier,
-                active = mediaActive(),
-                isCurrentDocument = isCurrentDocument,
-                failureText = strings.Markdown.ImageLoadFailed,
-                failureStyle = GlasmioTheme.textStyles.footnote,
+            NativeMarkdownSvgPresentation(
+                loaded,
+                request,
+                modifier,
+                mediaActive,
+                viewerOpen,
+                dismissViewer,
+                isCurrentDocument,
             )
             return
         }
@@ -371,74 +365,108 @@ private fun NativeMarkdownImageContent(
     var currentUrl by
         remember(imageNamespace, primaryUrl, fallbackUrl) { mutableStateOf(initialUrl) }
     key(imageNamespace, currentUrl) {
-        val cachedSize =
-            remember(imageNamespace, currentUrl) {
-                NativeMarkdownImageMetaCache.getBitmapSize(imageNamespace, currentUrl)
-            }
-        var intrinsicReported by
-            remember(imageNamespace, currentUrl) { mutableStateOf(cachedSize != null) }
-        LaunchedEffect(cachedSize) {
-            if (cachedSize != null && currentDocument()) {
-                latestRequest.onIntrinsicSize?.invoke(cachedSize.width, cachedSize.height)
-            }
-        }
-        val state = rememberAsyncImageState()
-        val imageRequest =
-            remember(context, currentUrl, imageNamespace) {
-                nativeMarkdownImageRequest(context, currentUrl, imageNamespace)
-            }
-        val result = state.result
-        val failed = result is ImageResult.Error && currentUrl == (fallbackUrl ?: primaryUrl)
-        LaunchedEffect(resourceRevision) {
-            if (currentDocument() && state.result is ImageResult.Error) state.restart()
-        }
-        LaunchedEffect(result, resourceRevision) {
-            if (!currentDocument()) return@LaunchedEffect
-            when (result) {
-                is ImageResult.Success -> {
-                    if (!intrinsicReported) {
-                        intrinsicReported = true
-                        val size = IntSize(result.imageInfo.width, result.imageInfo.height)
-                        NativeMarkdownImageMetaCache.putBitmapSize(imageNamespace, currentUrl, size)
-                        if (currentUrl != primaryUrl) {
-                            NativeMarkdownImageMetaCache.putBitmapSize(
-                                imageNamespace,
-                                primaryUrl,
-                                size,
-                            )
-                        }
-                        latestRequest.onIntrinsicSize?.invoke(size.width, size.height)
-                    }
-                }
-                is ImageResult.Error -> {
-                    if (
-                        currentUrl == primaryUrl && fallbackUrl != null && fallbackUrl != primaryUrl
-                    ) {
-                        NativeMarkdownImageMetaCache.putResolvedUrl(
-                            imageNamespace,
-                            primaryUrl,
-                            fallbackUrl,
+        val url = currentUrl
+        val result by
+            produceState<ImageResult?>(null, context.applicationContext, resourceRevision) {
+                val appContext = context.applicationContext
+                value =
+                    SingletonSketch.get(appContext)
+                        .execute(
+                            nativeMarkdownImageRequest(appContext, url, imageNamespace),
                         )
-                        currentUrl = fallbackUrl
-                    } else {
-                        latestRequest.onError?.invoke(strings.Markdown.ImageLoadFailed)
-                    }
+            }
+        val success = result as? ImageResult.Success
+        val failed = result as? ImageResult.Error
+        val svg = (success?.image as? MarkdownSvgSketchImage)?.source
+        LaunchedEffect(result) {
+            if (!currentDocument()) return@LaunchedEffect
+            if (success != null) {
+                if (svg != null) {
+                    NativeMarkdownImageMetaCache.putSource(
+                        NativeMarkdownImageMetaCache.remoteSourceKey(imageNamespace, url),
+                        svg,
+                    )
+                } else {
+                    val size = IntSize(success.imageInfo.width, success.imageInfo.height)
+                    NativeMarkdownImageMetaCache.putBitmapSize(imageNamespace, url, size)
+                    latestRequest.onIntrinsicSize?.invoke(size.width, size.height)
                 }
-                else -> Unit
+                NativeMarkdownImageMetaCache.putResolvedUrl(imageNamespace, primaryUrl, url)
+            } else if (failed != null) {
+                if (url == primaryUrl && fallbackUrl != null && fallbackUrl != primaryUrl) {
+                    currentUrl = fallbackUrl
+                } else {
+                    latestRequest.onError?.invoke(strings.Markdown.ImageLoadFailed)
+                }
             }
         }
-        Box(modifier, propagateMinConstraints = true) {
-            AsyncImage(
-                request = imageRequest,
-                contentDescription = request.alt,
-                state = state,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = contentScale,
-                alignment = Alignment.Center,
-                filterQuality = FilterQuality.High,
+        if (svg != null) {
+            NativeMarkdownSvgPresentation(
+                svg,
+                request,
+                modifier,
+                mediaActive,
+                viewerOpen,
+                dismissViewer,
+                isCurrentDocument,
             )
-            if (failed && currentDocument())
-                LoadFailureToast(result, strings.Markdown.ImageLoadFailed)
+        } else {
+            NativeMarkdownBitmapPresentation(
+                success?.image,
+                success?.imageInfo?.let { IntSize(it.width, it.height) },
+                request.alt,
+                modifier,
+                contentScale,
+                viewerOpen,
+                dismissViewer,
+                isCurrentDocument,
+                active = { mediaActive() && bitmapMotionAllowed() },
+            )
+            if (failed != null && url == (fallbackUrl ?: primaryUrl) && currentDocument()) {
+                LoadFailureToast(failed, strings.Markdown.ImageLoadFailed)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeMarkdownSvgPresentation(
+    source: NativeMarkdownImageSource.Svg,
+    request: NativeHtmlImageRequest,
+    modifier: Modifier,
+    mediaActive: () -> Boolean,
+    viewerOpen: Boolean,
+    dismissViewer: () -> Unit,
+    isCurrentDocument: () -> Boolean,
+) {
+    val failure = LocalAppStrings.current.Markdown.ImageLoadFailed
+    val style = GlasmioTheme.textStyles.footnote
+    NativeSvgImage(
+        source.image,
+        request,
+        modifier,
+        active = !viewerOpen && mediaActive(),
+        isCurrentDocument = isCurrentDocument,
+        failureText = failure,
+        failureStyle = style,
+    )
+    if (viewerOpen) {
+        MarkdownImageViewer(dismissViewer, isCurrentDocument) { target, report ->
+            NativeSvgImage(
+                source.image,
+                request.copy(
+                    width = null,
+                    height = null,
+                    inline = false,
+                    onIntrinsicSize = report,
+                    onError = null,
+                ),
+                target,
+                active = mediaActive(),
+                isCurrentDocument = isCurrentDocument,
+                failureText = failure,
+                failureStyle = style,
+            )
         }
     }
 }
@@ -567,11 +595,13 @@ internal fun NativeMarkdownMediaPlayer(
             }
             val posterUrl = request.posterUrl
             if (!request.audio && !hasPlayed && posterUrl != null) {
+                val motionAllowed = rememberMarkdownBitmapMotionAllowed()
                 NativeMarkdownImage(
                     request = NativeHtmlImageRequest(url = posterUrl),
                     modifier = Modifier.fillMaxSize(),
                     resourceRevision = request.url,
                     mediaActive = { active },
+                    bitmapMotionAllowed = { motionAllowed },
                     isCurrentDocument = isCurrentDocument,
                 )
             }

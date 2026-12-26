@@ -22,6 +22,7 @@ composeBom = "2026.09.00"
 paging = "3.5.3"
 mmkv = "2.4.3"
 sketch = "4.7.0"
+sketchFrameAnimation = "3.0.5"
 
 coroutines = "1.11.0"
 serialization = "1.13.0"
@@ -76,6 +77,9 @@ sketch-http-okhttp = { module = "io.github.panpf.sketch4:sketch-http-okhttp", ve
 sketch-svg = { module = "io.github.panpf.sketch4:sketch-svg", version.ref = "sketch" }
 sketch-animated-gif = { module = "io.github.panpf.sketch4:sketch-animated-gif", version.ref = "sketch" }
 sketch-animated-webp = { module = "io.github.panpf.sketch4:sketch-animated-webp", version.ref = "sketch" }
+sketch-frame-apng = { module = "com.github.penfeizhou.android.animation:apng", version.ref = "sketchFrameAnimation" }
+sketch-frame-gif = { module = "com.github.penfeizhou.android.animation:gif", version.ref = "sketchFrameAnimation" }
+sketch-frame-webp = { module = "com.github.penfeizhou.android.animation:awebp", version.ref = "sketchFrameAnimation" }
 androidx-paging-runtime = { group = "androidx.paging", name = "paging-runtime", version.ref = "paging" }
 androidx-paging-compose = { group = "androidx.paging", name = "paging-compose", version.ref = "paging" }
 

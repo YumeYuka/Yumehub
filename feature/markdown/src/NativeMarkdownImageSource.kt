@@ -1,5 +1,12 @@
 package moe.yumeyuka.yumehub.feature.markdown
 
+import com.github.panpf.sketch.Image
+import com.github.panpf.sketch.decode.Decoder
+import com.github.panpf.sketch.decode.ImageInfo
+import com.github.panpf.sketch.fetch.FetchResult
+import com.github.panpf.sketch.request.ImageData
+import com.github.panpf.sketch.request.RequestContext
+import com.github.panpf.sketch.util.Size
 import java.io.IOException
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
@@ -19,6 +26,7 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okio.buffer
 
 internal sealed interface NativeMarkdownImageSource {
     data object Loading : NativeMarkdownImageSource
@@ -33,15 +41,11 @@ internal sealed interface NativeMarkdownImageSource {
 }
 
 internal fun isKnownBitmapImageUrl(url: String): Boolean {
-    val path = url.substringBefore('?').substringBefore('#')
-    val dot = path.lastIndexOf('.')
-    if (dot >= 0 && dot > path.lastIndexOf('/')) {
-        val ext = path.substring(dot + 1).lowercase()
-        if (ext == "svg") return false
-        if (ext in BitmapExtensions) return true
-    }
-    val host = nativeMarkdownHttpsUri(url)?.host?.lowercase() ?: return false
-    return host in KnownBitmapHosts
+    val uri = nativeMarkdownHttpsUri(url) ?: return false
+    val name = uri.path.orEmpty().substringAfterLast('/')
+    val extension = name.substringAfterLast('.', "").lowercase()
+    return extension in BitmapExtensions ||
+        (extension.isEmpty() && uri.host.lowercase() in KnownBitmapHosts)
 }
 
 /**
@@ -173,6 +177,86 @@ internal suspend fun loadNativeMarkdownImageSource(
         )
     }
 }
+
+/** Inspect Sketch's actual bytes too: an HTTPS path suffix is a routing hint, not a type. */
+internal data object MarkdownSvgSketchDecoder : Decoder.Factory {
+    override val key: String = "MarkdownSvgSketchDecoder"
+    override val sortWeight: Int = 1
+
+    override fun create(requestContext: RequestContext, fetchResult: FetchResult): Decoder? {
+        val header = fetchResult.headerBytes
+        // Only XML can take this route. Don't UTF-8 scan binary formats or trust their MIME label.
+        val start =
+            if (
+                header.getOrNull(0) == 0xef.toByte() &&
+                    header.getOrNull(1) == 0xbb.toByte() &&
+                    header.getOrNull(2) == 0xbf.toByte()
+            )
+                3
+            else 0
+        val first = (start until header.size).firstOrNull { header[it] !in XmlWhitespace }
+        if (first != null && header[first] != '<'.code.toByte()) return null
+        if (header.isEmpty()) return null
+        val data = fetchResult.dataSource
+        val image =
+            data.openSource().buffer().use { stream ->
+                stream.request(8192)
+                val prefix = stream.buffer.snapshot(minOf(stream.buffer.size, 8192L).toInt()).utf8()
+                if (
+                    classifySvgResponse(true, fetchResult.mimeType, prefix, -1) !=
+                        SvgResponseKind.SVG
+                ) {
+                    return null
+                }
+                if (stream.request(1_000_001))
+                    throw IOException("SVG exceeds the Markdown size limit")
+                val document =
+                    sanitizeSvgDocument(stream.readUtf8())
+                        ?: throw IOException("Invalid Markdown SVG")
+                MarkdownSvgSketchImage(NativeMarkdownImageSource.Svg(document))
+            }
+        val info = ImageInfo(image.width, image.height, "image/svg+xml")
+        return object : Decoder {
+            override suspend fun getImageInfo(): ImageInfo = info
+
+            override suspend fun decode(): ImageData =
+                ImageData(
+                    image,
+                    info,
+                    data.dataFrom,
+                    requestContext.computeResize(Size(info.width, info.height)),
+                    null,
+                    null,
+                )
+        }
+    }
+}
+
+internal class MarkdownSvgSketchImage(val source: NativeMarkdownImageSource.Svg) : Image {
+    override val width: Int
+        get() = source.image.intrinsicSize?.width ?: 300
+
+    override val height: Int
+        get() = source.image.intrinsicSize?.height ?: 150
+
+    override val byteCount: Long
+        get() = source.document.markup.length * 2L
+
+    // Only the SVG source cache accounts for timelines and poster markup.
+    override val shareable: Boolean
+        get() = false
+
+    override fun checkValid(): Boolean = true
+
+    // This is a per-request carrier, not a shareable decoded bitmap. Don't log the SVG body.
+    override fun equals(other: Any?): Boolean = this === other
+
+    override fun hashCode(): Int = System.identityHashCode(this)
+
+    override fun toString(): String = "MarkdownSvgSketchImage(${width}x$height)"
+}
+
+private val XmlWhitespace = byteArrayOf(9, 10, 13, 32)
 
 internal suspend fun parseNativeMarkdownSvg(source: String): NativeMarkdownImageSource =
     withContext(Dispatchers.Default) {

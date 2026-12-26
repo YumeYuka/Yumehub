@@ -93,6 +93,7 @@ internal fun Modifier.imageViewerGestures(
 internal fun MarkdownImageViewer(
     onDismiss: () -> Unit,
     isCurrent: () -> Boolean,
+    // The caller owns the decoded image; the viewer only supplies a second presentation surface.
     image: @Composable (Modifier, (Int, Int) -> Unit) -> Unit,
 ) {
     val strings = LocalAppStrings.current

@@ -117,60 +117,45 @@ internal object NativeMarkdownImageCoordinator {
         fallbackUrl: String? = null,
         context: Context? = null,
     ): NativeMarkdownImageSource {
-        val primaryKey = NativeMarkdownImageMetaCache.remoteSourceKey(namespace, primaryUrl)
-        NativeMarkdownImageMetaCache.getSource(primaryKey)?.let {
+        if (nativeMarkdownHttpsUri(primaryUrl) == null) return NativeMarkdownImageSource.Failed
+        val fallback = fallbackUrl?.takeIf {
+            it != primaryUrl && nativeMarkdownHttpsUri(it) != null
+        }
+        val cache = NativeMarkdownImageMetaCache
+        val primaryKey = cache.remoteSourceKey(namespace, primaryUrl)
+        cache.getSource(primaryKey)?.let {
             return it
         }
-        val resolved =
-            awaitSingleFlight(primaryKey) {
-                if (nativeMarkdownHttpsUri(primaryUrl) == null) {
-                    NativeMarkdownImageSource.Failed
-                } else {
-                    val disk =
-                        if (
-                            context != null &&
-                                namespace.startsWith("persist:") &&
-                                !isKnownBitmapImageUrl(primaryUrl)
-                        )
-                            MarkdownSvgDiskCache(context.cacheDir.resolve("markdown-svg"))
-                        else null
-                    val primaryResult =
-                        probeNativeMarkdownImageSource(client, primaryUrl, namespace, disk)
-                    if (primaryResult !== NativeMarkdownImageSource.Failed) {
-                        NativeMarkdownImageMetaCache.putSource(primaryKey, primaryResult)
-                        primaryResult
-                    } else {
-                        val fallback = fallbackUrl?.takeIf {
-                            it != primaryUrl && nativeMarkdownHttpsUri(it) != null
-                        }
-                        if (fallback != null) {
-                            val fallbackKey =
-                                NativeMarkdownImageMetaCache.remoteSourceKey(namespace, fallback)
-                            val fallbackResult =
-                                NativeMarkdownImageMetaCache.getSource(fallbackKey)
-                                    ?: probeNativeMarkdownImageSource(
-                                        client,
-                                        fallback,
-                                        namespace,
-                                        disk,
-                                    )
-                            if (fallbackResult !== NativeMarkdownImageSource.Failed) {
-                                NativeMarkdownImageMetaCache.putSource(fallbackKey, fallbackResult)
-                                NativeMarkdownImageMetaCache.putSource(primaryKey, fallbackResult)
-                                NativeMarkdownImageMetaCache.putResolvedUrl(
-                                    namespace,
-                                    primaryUrl,
-                                    fallback,
-                                )
-                            }
-                            fallbackResult
-                        } else {
-                            NativeMarkdownImageSource.Failed
-                        }
-                    }
+        if (fallback != null && cache.getResolvedUrl(namespace, primaryUrl) == fallback) {
+            cache.getSource(cache.remoteSourceKey(namespace, fallback))?.let {
+                return it
+            }
+        }
+
+        suspend fun probe(url: String): NativeMarkdownImageSource {
+            val key = cache.remoteSourceKey(namespace, url)
+            return awaitSingleFlight(key) {
+                val disk =
+                    if (
+                        context != null &&
+                            namespace.startsWith("persist:") &&
+                            !isKnownBitmapImageUrl(url)
+                    )
+                        MarkdownSvgDiskCache(context.cacheDir.resolve("markdown-svg"))
+                    else null
+                probeNativeMarkdownImageSource(client, url, namespace, disk).also {
+                    cache.putSource(key, it)
                 }
             }
-        return resolved
+        }
+        val primary = probe(primaryUrl)
+        if (primary !== NativeMarkdownImageSource.Failed || fallback == null) return primary
+        // A responsive fallback belongs to this request, not every occurrence of the primary URL.
+        return probe(fallback).also {
+            if (it !== NativeMarkdownImageSource.Failed) {
+                cache.putResolvedUrl(namespace, primaryUrl, fallback)
+            }
+        }
     }
 
     private suspend fun awaitSingleFlight(
@@ -328,53 +313,43 @@ private suspend fun prefetchOneMarkdownImage(
         }
         NativeMarkdownImageSource.Bitmap -> {
             val resolvedUrl =
-                NativeMarkdownImageMetaCache.getResolvedUrl(cacheNamespace, primaryUrl)
-                    ?: primaryUrl
+                NativeMarkdownImageMetaCache.getResolvedUrl(cacheNamespace, primaryUrl)?.takeIf {
+                    it == primaryUrl || it == fallbackUrl
+                } ?: primaryUrl
             if (NativeMarkdownImageMetaCache.getBitmapSize(cacheNamespace, resolvedUrl) != null) {
                 return
             }
             val sketch = SingletonSketch.get(appContext)
-            val result =
-                sketch.execute(nativeMarkdownImageRequest(appContext, resolvedUrl, cacheNamespace))
-            when (result) {
-                is ImageResult.Success -> {
-                    val size = IntSize(result.imageInfo.width, result.imageInfo.height)
-                    NativeMarkdownImageMetaCache.putBitmapSize(cacheNamespace, resolvedUrl, size)
-                    if (resolvedUrl != primaryUrl) {
-                        NativeMarkdownImageMetaCache.putBitmapSize(cacheNamespace, primaryUrl, size)
+            suspend fun warm(url: String): Boolean {
+                val result =
+                    sketch.execute(nativeMarkdownImageRequest(appContext, url, cacheNamespace))
+                        as? ImageResult.Success ?: return false
+                val svg = (result.image as? MarkdownSvgSketchImage)?.source
+                if (svg != null) {
+                    NativeMarkdownImageMetaCache.putSource(
+                        NativeMarkdownImageMetaCache.remoteSourceKey(cacheNamespace, url),
+                        svg,
+                    )
+                    speculativeRenders.withPermit {
+                        svg.image.prefetch(density, appContext.resources.displayMetrics.widthPixels)
                     }
+                } else {
+                    NativeMarkdownImageMetaCache.putBitmapSize(
+                        cacheNamespace,
+                        url,
+                        IntSize(result.imageInfo.width, result.imageInfo.height),
+                    )
                 }
-                is ImageResult.Error -> {
-                    if (
-                        resolvedUrl == primaryUrl &&
-                            fallbackUrl != null &&
-                            fallbackUrl != primaryUrl
-                    ) {
-                        val retryResult =
-                            sketch.execute(
-                                nativeMarkdownImageRequest(appContext, fallbackUrl, cacheNamespace),
-                            )
-                        if (retryResult is ImageResult.Success) {
-                            val size =
-                                IntSize(retryResult.imageInfo.width, retryResult.imageInfo.height)
-                            NativeMarkdownImageMetaCache.putResolvedUrl(
-                                cacheNamespace,
-                                primaryUrl,
-                                fallbackUrl,
-                            )
-                            NativeMarkdownImageMetaCache.putBitmapSize(
-                                cacheNamespace,
-                                fallbackUrl,
-                                size,
-                            )
-                            NativeMarkdownImageMetaCache.putBitmapSize(
-                                cacheNamespace,
-                                primaryUrl,
-                                size,
-                            )
-                        }
-                    }
-                }
+                NativeMarkdownImageMetaCache.putResolvedUrl(cacheNamespace, primaryUrl, url)
+                return true
+            }
+            if (
+                !warm(resolvedUrl) &&
+                    resolvedUrl == primaryUrl &&
+                    fallbackUrl != null &&
+                    fallbackUrl != primaryUrl
+            ) {
+                warm(fallbackUrl)
             }
         }
         NativeMarkdownImageSource.Loading,

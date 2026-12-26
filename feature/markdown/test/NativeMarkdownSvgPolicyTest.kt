@@ -25,5 +25,8 @@ class NativeMarkdownSvgPolicyTest {
         assertFalse(isKnownBitmapImageUrl("https://avatars.githubusercontent.com/u/12345.svg"))
         assertFalse(isKnownBitmapImageUrl("https://camo.githubusercontent.com/abc/68747470"))
         assertFalse(isKnownBitmapImageUrl("https://readme-typing-svg.demolab.com?lines=Hi"))
+        assertFalse(isKnownBitmapImageUrl("https://example.com/svg?name=photo.png"))
+        assertFalse(isKnownBitmapImageUrl("https://photo.png"))
+        assertFalse(isKnownBitmapImageUrl("http://example.com/photo.png"))
     }
 }

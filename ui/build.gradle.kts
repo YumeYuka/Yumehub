@@ -55,6 +55,9 @@ dependencies {
     implementation(libs.sketch.svg)
     implementation(libs.sketch.animated.gif)
     implementation(libs.sketch.animated.webp)
+    implementation(libs.sketch.frame.apng)
+    implementation(libs.sketch.frame.gif)
+    implementation(libs.sketch.frame.webp)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.xz)
