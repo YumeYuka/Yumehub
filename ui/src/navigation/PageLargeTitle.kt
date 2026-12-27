@@ -37,7 +37,6 @@ import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.createAnimatedBlurComposeRenderEffect
 import moe.yumeyuka.yumehub.ui.component.placeholders.TextLinePlaceholder
 import moe.yumeyuka.yumehub.ui.component.skeleton.SkeletonSwap
-import moe.yumeyuka.yumehub.ui.theme.LocalTopBarBlurEnabled
 
 @Composable
 internal fun PageLargeTitle(
@@ -52,7 +51,7 @@ internal fun PageLargeTitle(
     val largeTitleStyle = options.style
     val largeTitleMaxLines = options.maxLines
     val titleColor = GlasmioTheme.colors.content
-    val blur = LocalTopBarBlurEnabled.current && GlasmioTheme.appearance.usesBackdrop
+    val blur = GlasmioTheme.appearance.usesBackdrop
     Column(
         modifier =
             Modifier.fillMaxWidth()
@@ -62,7 +61,7 @@ internal fun PageLargeTitle(
                     scaleX = 1f - 0.04f * progress
                     scaleY = scaleX
                     transformOrigin = TransformOrigin(0f, 0.5f)
-                    val radius = if (blur) 6.dp.toPx() * progress else 0f
+                    val radius = if (blur && progress < 1f) 6.dp.toPx() * progress else 0f
                     clip = radius >= 0.5f
                     renderEffect =
                         if (clip)

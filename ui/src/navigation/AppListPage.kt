@@ -41,14 +41,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosPageHorizontalPadding
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
-import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderScrollState
 import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
 import io.github.neoruaa.glasmio.scaffold.GlasmioScaffold
@@ -56,25 +53,6 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownCardRetention
 import moe.yumeyuka.yumehub.ui.component.LocalMarkdownSelectionHosted
 import moe.yumeyuka.yumehub.ui.component.MarkdownCardRetention
-import moe.yumeyuka.yumehub.ui.theme.LocalTopBarBlurEnabled
-
-/** 页面内容统一外边距；分组行仍保留 Glasmio 的 16dp 内部对齐。 */
-private val PageHorizontalPadding = 12.dp
-
-internal fun listPageContentPadding(
-    topBarPadding: PaddingValues,
-    horizontalPadding: Dp,
-    bottomPadding: Dp,
-): PaddingValues =
-    object : PaddingValues {
-        override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = horizontalPadding
-
-        override fun calculateTopPadding(): Dp = topBarPadding.calculateTopPadding() + 10.dp
-
-        override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = horizontalPadding
-
-        override fun calculateBottomPadding(): Dp = bottomPadding + 24.dp
-    }
 
 /** 与 Glasmio Demo 相同，短列表也要能让首项大标题完整滚出。 */
 @Composable
@@ -117,7 +95,7 @@ internal fun AppListPage(
     largeTitleOptions: LargeTitleOptions = LargeTitleOptions(),
     navigation: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
-    horizontalPadding: Dp = PageHorizontalPadding,
+    horizontalPadding: Dp = IosPageHorizontalPadding,
     itemSpacing: Dp = 10.dp,
     backgroundColor: Color? = null,
     contentHeader: (@Composable () -> Unit)? = null,
@@ -126,7 +104,6 @@ internal fun AppListPage(
     content: LazyListScope.() -> Unit,
 ) {
     val pageBackground = backgroundColor ?: GlasmioTheme.colors.groupedBackground
-    val blur = LocalTopBarBlurEnabled.current && GlasmioTheme.appearance.usesBackdrop
     // 栈内的共享顶栏在正文之外取样。只有同页悬浮栏才需要不含自身的独立录制。
     val localBackdrop =
         if (
@@ -144,35 +121,16 @@ internal fun AppListPage(
         if (bottomContent == null) 0.dp else with(density) { bottomContentHeight.toDp() }
     val markdownCards =
         if (viewportContent == null) remember(listState) { MarkdownCardRetention() } else null
+    val headerBottom = LocalPageHeaderBottom.current
     CompositionLocalProvider(LocalMarkdownCardRetention provides markdownCards) {
-        GlasmioScaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = pageBackground,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
-                CompositionLocalProvider(LocalGlassBackdrop provides barBackdrop) {
-                    PageTopBar(
-                        title = smallTitle ?: if (showTitle) title else "",
-                        collapseProgress = scrollState.collapseProgress,
-                        scrollEdgeProgress = scrollState.scrollEdgeProgress,
-                        solidBackground = if (blur) null else pageBackground,
-                        navigation = navigation,
-                        actions = actions,
-                    )
-                }
-            },
-        ) { topBarPadding ->
+        val body: @Composable (Dp) -> Unit = { top ->
             val padding =
-                remember(
-                    topBarPadding,
-                    horizontalPadding,
-                    effectiveBottomPadding,
-                    bottomClearance,
-                ) {
-                    listPageContentPadding(
-                        topBarPadding,
-                        horizontalPadding,
-                        effectiveBottomPadding + bottomClearance,
+                remember(top, horizontalPadding, effectiveBottomPadding, bottomClearance) {
+                    PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = top,
+                        bottom = effectiveBottomPadding + bottomClearance + 24.dp,
                     )
                 }
             val listPadding =
@@ -183,13 +141,9 @@ internal fun AppListPage(
                 GlasmioPageBody(
                     contentPadding = listPadding,
                     scrollBarState = if (viewportContent == null) listState else null,
-                    topBarBlurProgress = if (blur) scrollState.scrollEdgeProgress else ({ 0f }),
+                    topBarBlurProgress = scrollState.scrollEdgeProgress,
                     backgroundColor = pageBackground,
-                    modifier =
-                        if (localBackdrop == null) Modifier
-                        else
-                            Modifier.layerBackdrop(localBackdrop, reuseContent = true)
-                                .trackBackdropPosition(localBackdrop),
+                    backdrop = localBackdrop,
                 ) { bodyPadding ->
                     val largeTitle: (@Composable () -> Unit)? =
                         if (showTitle) {
@@ -199,9 +153,7 @@ internal fun AppListPage(
                                     largeTitleSuffix = titleSuffix,
                                     options = largeTitleOptions,
                                     collapseProgress = scrollState.collapseProgress,
-                                    horizontalPadding =
-                                        (IosPageHorizontalPadding - horizontalPadding)
-                                            .coerceAtLeast(0.dp),
+                                    horizontalPadding = 4.dp,
                                 )
                             }
                         } else null
@@ -234,6 +186,27 @@ internal fun AppListPage(
                         }
                     }
                 }
+            }
+        }
+        if (headerBottom != null) {
+            Box(modifier.fillMaxSize()) { body(headerBottom) }
+        } else {
+            GlasmioScaffold(
+                modifier = modifier.fillMaxSize(),
+                containerColor = pageBackground,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    CompositionLocalProvider(LocalGlassBackdrop provides barBackdrop) {
+                        PageTopBar(
+                            title = smallTitle ?: if (showTitle) title else "",
+                            collapseProgress = scrollState.collapseProgress,
+                            navigation = navigation,
+                            actions = actions,
+                        )
+                    }
+                },
+            ) {
+                body(it.calculateTopPadding() + 10.dp)
             }
         }
     }

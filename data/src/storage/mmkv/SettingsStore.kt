@@ -13,8 +13,7 @@ enum class ThemeMode {
     Dark,
 }
 
-/** GitHub green; kept as a plain ARGB int so the storage layer stays UI-free. */
-const val DefaultAccentColorArgb: Int = 0xFF3FB950.toInt()
+const val DefaultAccentColorArgb: Int = 0xFFFF3B30.toInt()
 
 class SettingsStore internal constructor(storage: KeyValueStorage) :
     MMKVPreference(mmkv = storage) {
@@ -55,7 +54,6 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
     val liquidGlassEnabled by boolFlow(true)
     val glassDiffusion by floatFlow(0.5f)
     val reduceTransparency by boolFlow(false)
-    val topBarBlurEnabled by boolFlow(true)
     val keepBottomBarExpanded by boolFlow(false)
     val glassHdrEnabled by boolFlow(false)
     val exploreFeedFilters by
@@ -76,7 +74,6 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
         liquidGlassEnabled
         glassDiffusion
         reduceTransparency
-        topBarBlurEnabled
         keepBottomBarExpanded
         glassHdrEnabled
         homeWorkItems

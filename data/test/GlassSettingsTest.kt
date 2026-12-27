@@ -6,9 +6,9 @@ import org.junit.Test
 
 class GlassSettingsTest {
     @Test
-    fun defaultsUseTheDemoGlassAndScrollEdgeBlur() {
+    fun defaultsUseLiquidGlassAndTheStandardAccent() {
         val settings = SettingsStore.forTesting(MemoryStorage())
-        assertTrue(settings.topBarBlurEnabled.state.value)
+        org.junit.Assert.assertEquals(0xFFFF3B30.toInt(), settings.accentColor.state.value)
         assertFalse(settings.reduceTransparency.state.value)
         assertTrue(settings.liquidGlassEnabled.state.value)
     }
@@ -16,11 +16,9 @@ class GlassSettingsTest {
     @Test
     fun savedAppearanceChoicesOverrideTheDefaults() {
         val storage = MemoryStorage()
-        storage.encode("topBarBlurEnabled", false)
         storage.encode("reduceTransparency", true)
         storage.encode("liquidGlassEnabled", false)
         val settings = SettingsStore.forTesting(storage)
-        assertFalse(settings.topBarBlurEnabled.state.value)
         assertTrue(settings.reduceTransparency.state.value)
         assertFalse(settings.liquidGlassEnabled.state.value)
     }

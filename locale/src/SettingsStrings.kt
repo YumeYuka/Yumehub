@@ -36,9 +36,6 @@ public data class SettingsStrings(
     val SignOut: String,
     val ConfirmSignOut: String,
     val SignOutHint: String,
-    val TopBarBlur: String,
-    val TopBarBlurDefault: String,
-    val TopBarBlurReduceTransparencyOn: String,
 )
 
 internal val ZhHansSettingsStrings: SettingsStrings =
@@ -78,14 +75,10 @@ internal val ZhHansSettingsStrings: SettingsStrings =
         SignOut = "退出登录",
         ConfirmSignOut = "退出登录？",
         SignOutHint = "再次使用此账号需要重新登录。",
-        TopBarBlur = "顶栏渐进模糊",
-        TopBarBlurDefault = "滚动时逐渐模糊顶栏下方的内容",
-        TopBarBlurReduceTransparencyOn = "降低透明度已开启",
     )
 
 internal val EnSettingsStrings: SettingsStrings =
     SettingsStrings(
-        TopBarBlur = "Top bar progressive blur",
         AppLanguage = "App language",
         System = "System default",
         Chinese = "简体中文",
@@ -121,6 +114,4 @@ internal val EnSettingsStrings: SettingsStrings =
         SignOut = "Sign out",
         ConfirmSignOut = "Sign out?",
         SignOutHint = "You'll need to sign in again to use this account.",
-        TopBarBlurDefault = "Gradually blur content behind the top bar as you scroll",
-        TopBarBlurReduceTransparencyOn = "Reduce transparency is on",
     )
