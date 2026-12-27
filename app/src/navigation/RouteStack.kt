@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -24,8 +25,9 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
-import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
@@ -50,11 +52,27 @@ private val RouteEntry.sceneKey: String
     get() = if (route.mainTab() != null) MainTabsKey else id
 
 @Composable
+private fun rememberRouteDispatcherOwner(enabled: Boolean): NavigationEventDispatcherOwner {
+    val parent = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
+    val owner =
+        remember(parent) {
+            object : NavigationEventDispatcherOwner {
+                override val navigationEventDispatcher = NavigationEventDispatcher(parent)
+            }
+        }
+    val dispatcher = owner.navigationEventDispatcher
+    // 在本次组合提交时同步更新，避免异步更新在父分发器销毁后才执行。
+    SideEffect { dispatcher.isEnabled = enabled }
+    DisposableEffect(dispatcher) { onDispose { dispatcher.dispose() } }
+    return owner
+}
+
+@Composable
 internal fun AppNavContainer(component: AppNavigationComponent, modifier: Modifier = Modifier) {
     val locked = component.state.locked
     // 提交时系统返回由外层消费，页面和 NavDisplay 均不参与预测手势。
     AppBackHandler(enabled = locked) {}
-    val dispatcher = rememberNavigationEventDispatcherOwner(enabled = !locked)
+    val dispatcher = rememberRouteDispatcherOwner(enabled = !locked)
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcher) {
         val navigator = component.navigator
         key(component.navigationSessionId) {
@@ -166,7 +184,7 @@ private fun RouteContent(
     LaunchedEffect(entry, active) {
         if (active && !entry.entered) entry.markEntered()
     }
-    val dispatcher = rememberNavigationEventDispatcherOwner(enabled = top)
+    val dispatcher = rememberRouteDispatcherOwner(enabled = top)
     CompositionLocalProvider(
         LocalNavigationEventDispatcherOwner provides dispatcher,
         LocalPageBackHandlers provides entry.backHandlers,
