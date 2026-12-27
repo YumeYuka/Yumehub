@@ -52,11 +52,10 @@ class SettingsStore internal constructor(storage: KeyValueStorage) :
 
     val themeMode by enumFlow(ThemeMode.System)
     val accentColor by intFlow(DefaultAccentColorArgb)
-    val liquidGlassEnabled by boolFlow(false)
+    val liquidGlassEnabled by boolFlow(true)
     val glassDiffusion by floatFlow(0.5f)
-    // 默认开启：玻璃合成在低端机/长列表滚动下开销明显，默认走纯色更稳。
-    val reduceTransparency by boolFlow(true)
-    val topBarBlurEnabled by boolFlow(false)
+    val reduceTransparency by boolFlow(false)
+    val topBarBlurEnabled by boolFlow(true)
     val keepBottomBarExpanded by boolFlow(false)
     val glassHdrEnabled by boolFlow(false)
     val exploreFeedFilters by

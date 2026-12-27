@@ -43,7 +43,7 @@ val AccentPalette: List<Color> =
         Color(0xFF8E8E93),
     )
 
-internal val LocalTopBarBlurEnabled = compositionLocalOf { false }
+internal val LocalTopBarBlurEnabled = compositionLocalOf { true }
 
 @Composable
 fun detailTitleStyle(weight: FontWeight): TextStyle =
@@ -57,10 +57,10 @@ fun detailTitleStyle(weight: FontWeight): TextStyle =
 fun YumehubTheme(
     isDark: Boolean = isSystemInDarkTheme(),
     accent: Color = Color(DefaultAccentColorArgb),
-    liquidGlassEnabled: Boolean = false,
+    liquidGlassEnabled: Boolean = true,
     glassDiffusion: Float = DefaultGlassDiffusion,
     reduceTransparency: Boolean = false,
-    topBarBlurEnabled: Boolean = false,
+    topBarBlurEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     ProvideAppStrings {

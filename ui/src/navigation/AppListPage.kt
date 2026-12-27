@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
@@ -68,12 +69,40 @@ internal fun listPageContentPadding(
     object : PaddingValues {
         override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = horizontalPadding
 
-        override fun calculateTopPadding(): Dp = topBarPadding.calculateTopPadding() + 12.dp
+        override fun calculateTopPadding(): Dp = topBarPadding.calculateTopPadding() + 10.dp
 
         override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = horizontalPadding
 
         override fun calculateBottomPadding(): Dp = bottomPadding + 24.dp
     }
+
+/** 与 Glasmio Demo 相同，短列表也要能让首项大标题完整滚出。 */
+@Composable
+private fun rememberTitleScrollPadding(
+    state: LazyListState,
+    padding: PaddingValues,
+): PaddingValues {
+    val density = LocalDensity.current
+    val minimumBottom by
+        remember(state, density) {
+            derivedStateOf {
+                val layout = state.layoutInfo
+                val items = layout.visibleItemsInfo
+                val last = items.lastOrNull() ?: return@derivedStateOf 0.dp
+                if (last.index != layout.totalItemsCount - 1) return@derivedStateOf 0.dp
+                val firstBody =
+                    items.getOrNull(1 - items.first().index) ?: return@derivedStateOf 0.dp
+                val bodyHeight = last.offset + last.size - firstBody.offset
+                with(density) { (layout.viewportEndOffset - bodyHeight).coerceAtLeast(0).toDp() }
+            }
+        }
+    if (minimumBottom <= padding.calculateBottomPadding()) return padding
+    return remember(padding, minimumBottom) {
+        object : PaddingValues by padding {
+            override fun calculateBottomPadding() = minimumBottom
+        }
+    }
+}
 
 @Composable
 internal fun AppListPage(
@@ -146,9 +175,13 @@ internal fun AppListPage(
                         effectiveBottomPadding + bottomClearance,
                     )
                 }
+            val listPadding =
+                if (showTitle && viewportContent == null)
+                    rememberTitleScrollPadding(listState, padding)
+                else padding
             Box(Modifier.fillMaxSize()) {
                 GlasmioPageBody(
-                    contentPadding = padding,
+                    contentPadding = listPadding,
                     scrollBarState = if (viewportContent == null) listState else null,
                     topBarBlurProgress = if (blur) scrollState.scrollEdgeProgress else ({ 0f }),
                     backgroundColor = pageBackground,
@@ -157,7 +190,7 @@ internal fun AppListPage(
                         else
                             Modifier.layerBackdrop(localBackdrop, reuseContent = true)
                                 .trackBackdropPosition(localBackdrop),
-                ) {
+                ) { bodyPadding ->
                     val largeTitle: (@Composable () -> Unit)? =
                         if (showTitle) {
                             {
@@ -166,25 +199,21 @@ internal fun AppListPage(
                                     largeTitleSuffix = titleSuffix,
                                     options = largeTitleOptions,
                                     collapseProgress = scrollState.collapseProgress,
-                                    modifier =
-                                        Modifier.padding(
-                                            horizontal =
-                                                (IosPageHorizontalPadding - horizontalPadding)
-                                                    .coerceAtLeast(0.dp),
-                                            vertical = 6.dp,
-                                        ),
+                                    horizontalPadding =
+                                        (IosPageHorizontalPadding - horizontalPadding)
+                                            .coerceAtLeast(0.dp),
                                 )
                             }
                         } else null
                     if (viewportContent != null) {
-                        Column(Modifier.fillMaxSize().padding(padding)) {
+                        Column(Modifier.fillMaxSize().padding(bodyPadding)) {
                             largeTitle?.invoke()
                             viewportContent()
                         }
                     } else {
                         PageRows(
                             listState = listState,
-                            padding = padding,
+                            padding = bodyPadding,
                             horizontalPadding = horizontalPadding,
                             itemSpacing = itemSpacing,
                             largeTitle = largeTitle,

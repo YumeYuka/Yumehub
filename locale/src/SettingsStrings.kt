@@ -79,7 +79,7 @@ internal val ZhHansSettingsStrings: SettingsStrings =
         ConfirmSignOut = "退出登录？",
         SignOutHint = "再次使用此账号需要重新登录。",
         TopBarBlur = "顶栏渐进模糊",
-        TopBarBlurDefault = "默认关闭",
+        TopBarBlurDefault = "滚动时逐渐模糊顶栏下方的内容",
         TopBarBlurReduceTransparencyOn = "降低透明度已开启",
     )
 
@@ -121,6 +121,6 @@ internal val EnSettingsStrings: SettingsStrings =
         SignOut = "Sign out",
         ConfirmSignOut = "Sign out?",
         SignOutHint = "You'll need to sign in again to use this account.",
-        TopBarBlurDefault = "Off by default",
+        TopBarBlurDefault = "Gradually blur content behind the top bar as you scroll",
         TopBarBlurReduceTransparencyOn = "Reduce transparency is on",
     )

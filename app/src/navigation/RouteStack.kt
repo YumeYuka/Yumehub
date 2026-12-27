@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -25,8 +24,6 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigationevent.NavigationEventDispatcher
-import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
@@ -43,6 +40,7 @@ import moe.yumeyuka.yumehub.ui.navigation.LocalPageBackHandlers
 import moe.yumeyuka.yumehub.ui.navigation.LocalPageHeader
 import moe.yumeyuka.yumehub.ui.navigation.LocalRouteEntryReady
 import moe.yumeyuka.yumehub.ui.navigation.PageHeader
+import moe.yumeyuka.yumehub.ui.navigation.rememberRouteDispatcherOwner
 
 private const val MainTabsKey = "MainTabs"
 private val retainedKeys = setOf<Any>(MainTabsKey)
@@ -50,22 +48,6 @@ private val emptyHeader = GlasmioHeaderSpec(title = "")
 
 private val RouteEntry.sceneKey: String
     get() = if (route.mainTab() != null) MainTabsKey else id
-
-@Composable
-private fun rememberRouteDispatcherOwner(enabled: Boolean): NavigationEventDispatcherOwner {
-    val parent = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
-    val owner =
-        remember(parent) {
-            object : NavigationEventDispatcherOwner {
-                override val navigationEventDispatcher = NavigationEventDispatcher(parent)
-            }
-        }
-    val dispatcher = owner.navigationEventDispatcher
-    // 在本次组合提交时同步更新，避免异步更新在父分发器销毁后才执行。
-    SideEffect { dispatcher.isEnabled = enabled }
-    DisposableEffect(dispatcher) { onDispose { dispatcher.dispose() } }
-    return owner
-}
 
 @Composable
 internal fun AppNavContainer(component: AppNavigationComponent, modifier: Modifier = Modifier) {
